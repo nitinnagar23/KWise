@@ -1087,10 +1087,10 @@ fun QuickAddCustomerDialog(
                         enabled = name.isNotBlank(),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = DialogBrandGreen,
-                            contentColor = Color.White,
-                            disabledContainerColor = DialogBrandGreen.copy(alpha = 0.4f),
-                            disabledContentColor = Color.White.copy(alpha = 0.7f)
+                            containerColor = com.example.ui.theme.KwPrimary,
+                            contentColor = com.example.ui.theme.KwOnPrimary,
+                            disabledContainerColor = com.example.ui.theme.KwPrimary.copy(alpha = 0.4f),
+                            disabledContentColor = com.example.ui.theme.KwOnPrimary.copy(alpha = 0.7f)
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier

@@ -87,6 +87,7 @@ import com.example.util.BudgetSplitItemInput
 import com.example.util.BudgetSplitMode
 import com.example.util.BudgetSplitRowResult
 import com.example.util.CurrencyUtils
+import com.example.util.safeStartActivity
 import com.example.util.SecurityUtils
 import com.example.util.applyLeftoverToRow
 import com.example.util.splitBudget
@@ -418,7 +419,7 @@ fun EstimateCalculatorScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
-        contentWindowInsets = if (onBack == null) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             // Sticky Bottom Bar with Total Kg, Total Amount, Share and Make Sale
@@ -534,7 +535,11 @@ fun EstimateCalculatorScreen(
                                     putExtra(Intent.EXTRA_TEXT, text)
                                     type = "text/plain"
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, shareTitleLabel))
+                                safeStartActivity(
+                                    context,
+                                    Intent.createChooser(sendIntent, shareTitleLabel),
+                                    "No app found to share estimate"
+                                )
                             },
                             enabled = hasValidSaleItems,
                             modifier = Modifier
@@ -542,9 +547,9 @@ fun EstimateCalculatorScreen(
                                 .height(50.dp)
                                 .testTag("share_estimate_button"),
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.5.dp, EstimateBrandGreen),
+                            border = BorderStroke(1.5.dp, com.example.ui.theme.KwPrimary),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = EstimateBrandGreen)
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = com.example.ui.theme.KwPrimary)
                         ) {
                             Text(
                                 text = tr("Share", "शेयर करें"),
@@ -566,8 +571,8 @@ fun EstimateCalculatorScreen(
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = EstimateBrandGreen,
-                                contentColor = Color.White
+                                containerColor = com.example.ui.theme.KwPrimary,
+                                contentColor = com.example.ui.theme.KwOnPrimary
                             )
                         ) {
                             Text(
@@ -1831,7 +1836,10 @@ fun EstimateCalculatorScreen(
                             }
                         },
                         enabled = (useWalkInCustomer || selectedCustomer != null) && activeTotalPrice > BigDecimal.ZERO,
-                        colors = ButtonDefaults.buttonColors(containerColor = CGreenPrimary, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = com.example.ui.theme.KwPrimary,
+                            contentColor = com.example.ui.theme.KwOnPrimary
+                        )
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1936,7 +1944,10 @@ fun EstimateCalculatorScreen(
                                     }
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = CGreenPrimary, contentColor = Color.White)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = com.example.ui.theme.KwPrimary,
+                                contentColor = com.example.ui.theme.KwOnPrimary
+                            )
                         ) {
                             Text(tr("Authorize", "अनुमति दें"), fontWeight = FontWeight.Bold)
                         }

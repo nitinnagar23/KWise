@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -358,6 +359,7 @@ fun CloseDayScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             Surface(
                 color = FlatDarkCard,
@@ -952,6 +954,7 @@ fun DayClosedSummaryScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             Surface(
                 color = FlatDarkCard,
@@ -1319,6 +1322,7 @@ fun ExpenseCategoriesScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             Surface(
                 color = FlatDarkCard,

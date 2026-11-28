@@ -7,34 +7,82 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
-// Theme-aware status colours (UI guidelines §2.1, §2.2, §6.1).
-// These read KwThemeState so every existing usage adapts to light/dark without code changes:
-//   light = "text on white" / tint values, dark = "text on dark" / tint values.
+// KhataWise Color Palette Guidelines v2 (Obsidian Pine Dark & Warm Alabaster Light)
+// Reading KwThemeState.isDark makes every theme-aware token react cleanly on theme switch.
 object KwThemeState {
     var isDark by mutableStateOf(false)
 }
 
 private fun pick(light: Long, dark: Long): Color = Color(if (KwThemeState.isDark) dark else light)
 
-// Green: money in, paid, OK, primary
-val CGreen: Color get() = pick(0xFF0B6B49, 0xFF34D399)
-val CGreenPrimary: Color get() = Color(0xFF0B7A55)            // strong green (buttons, toggles), same in both themes
-val CGreenContainer: Color get() = pick(0xFFDDF5EA, 0xFF12372B)
-val OnCGreenContainer: Color get() = pick(0xFF0B6B49, 0xFF6EE7B7)
+// =========================================================================
+// KhataWise v2 Core Tokens (Guidelines §2, §3, §4, §5, §6, §9, §11)
+// =========================================================================
 
-// Amber: warning, low stock, rates, pending
-val CAmber: Color get() = pick(0xFFB45309, 0xFFF59E0B)
-val CAmberContainer: Color get() = pick(0xFFFDEBD0, 0xFF3A2E12)
-val OnCAmberContainer: Color get() = pick(0xFF7C3A06, 0xFFFCD34D)
-val CAmberBg: Color get() = pick(0xFFFFF4E5, 0xFF33270F)
-val CAmberBorder: Color get() = pick(0xFFF2D3A4, 0xFF5A4417)
+// Surfaces & Hairlines
+val KwBg: Color get() = pick(0xFFF7F4EE, 0xFF0C100E)           // Warm Alabaster / Obsidian Pine canvas
+val KwCard: Color get() = pick(0xFFFFFFFF, 0xFF141A17)         // Cards, list rows, bottom nav
+val KwRaised: Color get() = pick(0xFFF0EDE6, 0xFF1C2420)       // Inputs, segmented controls, steppers
+val KwBorder: Color get() = pick(0xFFE3DDD1, 0xFF26312C)       // 1px hairlines & card framing
 
-// Red: udhari, due, overdue, money out, danger
-val CRedUdhari: Color get() = pick(0xFFB91C1C, 0xFFF87171)
-val CRedUdhariBg: Color get() = pick(0xFFFDE4E4, 0xFF3B1D1F)
-val CRedUdhariBorder: Color get() = pick(0xFFF5C2C2, 0xFF6B2B2E)
+// Typography Ink
+val KwText: Color get() = pick(0xFF141F1A, 0xFFF4F1EA)         // Headings, amounts, hero total (never pure white/black)
+val KwTextSecondary: Color get() = pick(0xFF4D5B54, 0xFFA7B2AC)// Village, father's name, subtitles, text on Raised
+val KwTextMuted: Color get() = pick(0xFF66716B, 0xFF7E8B84)    // Hints & metadata on Canvas/Card (not on Raised)
 
-// Proper MaterialTheme.colorScheme role mappings (no fragile luminance checks)
+// Primary Action (Jade / Forest)
+val KwPrimary: Color get() = pick(0xFF0A5C44, 0xFF24B486)      // Solid buttons, active nav & tabs
+val KwOnPrimary: Color get() = pick(0xFFFFFFFF, 0xFF04281D)    // Text & icons on Primary (8.0:1 light / 6.0:1 dark)
+
+// Wheat Gold Accent (§6: Today's Rates, 2px hero hairline, avatar initials, pro badges ONLY)
+val KwGoldText: Color get() = pick(0xFF8A5F10, 0xFFD9B675)     // Gold text (5.1:1 light / 9.2:1 dark)
+val KwGoldLine: Color get() = pick(0xFF9A6B16, 0xFFD9B675)     // Gold hairlines & icons
+val KwGoldPillBg: Color
+    get() = if (KwThemeState.isDark) Color(0xFFD9B675).copy(alpha = 0.12f) else Color(0xFF9A6B16).copy(alpha = 0.10f)
+val KwGoldPillBorder: Color get() = KwGoldLine.copy(alpha = 0.25f)
+
+// Semantic Money States (§4 & §5)
+// 1. Clear / Paid — Jade Green
+val KwClear: Color get() = pick(0xFF126F51, 0xFF52C99A)
+val KwClearPillBg: Color
+    get() = if (KwThemeState.isDark) Color(0xFF52C99A).copy(alpha = 0.12f) else Color(0xFFE8F5EF)
+val KwClearPillBorder: Color get() = KwClear.copy(alpha = 0.25f)
+
+// 2. Has Udhari (Pending) — Terracotta
+val KwUdhari: Color get() = pick(0xFFB85014, 0xFFE68A47)
+val KwUdhariPillBg: Color
+    get() = if (KwThemeState.isDark) Color(0xFFE68A47).copy(alpha = 0.12f) else Color(0xFFFDF2EA)
+val KwUdhariPillBorder: Color get() = KwUdhari.copy(alpha = 0.25f)
+
+// 3. Overdue — Ruby
+val KwOverdue: Color get() = pick(0xFFB0163A, 0xFFEC6478)
+val KwOverduePillBg: Color
+    get() = if (KwThemeState.isDark) Color(0xFFEC6478).copy(alpha = 0.12f) else Color(0xFFFDF0F3)
+val KwOverduePillBorder: Color get() = KwOverdue.copy(alpha = 0.25f)
+
+// =========================================================================
+// Legacy-Compatible Semantic Aliases (automatically mapped to v2 tokens)
+// =========================================================================
+
+// Green: clear, paid, OK, primary action
+val CGreen: Color get() = KwClear
+val CGreenPrimary: Color get() = KwPrimary
+val CGreenContainer: Color get() = KwClearPillBg
+val OnCGreenContainer: Color get() = KwClear
+
+// Terracotta / Amber: pending udhari, low stock, pending warning
+val CAmber: Color get() = KwUdhari
+val CAmberContainer: Color get() = KwUdhariPillBg
+val OnCAmberContainer: Color get() = KwUdhari
+val CAmberBg: Color get() = KwUdhariPillBg
+val CAmberBorder: Color get() = KwUdhariPillBorder
+
+// Ruby / Red: overdue, danger, money out
+val CRedUdhari: Color get() = KwOverdue
+val CRedUdhariBg: Color get() = KwOverduePillBg
+val CRedUdhariBorder: Color get() = KwOverduePillBorder
+
+// Proper MaterialTheme.colorScheme role mappings
 val FlatDarkBg: Color
     @Composable
     get() = MaterialTheme.colorScheme.background
@@ -84,42 +132,42 @@ val NavyButtonText: Color
     get() = MaterialTheme.colorScheme.onTertiaryContainer
 
 // Compatibility tokens
-val ForestGreenPrimary = CGreenPrimary
-val ForestGreenLight = Color(0xFF2D6A4F)
-val ForestGreenDark = Color(0xFF081C15)
-val ForestGreenContainer: Color get() = CGreenContainer
-val OnForestGreenContainer: Color get() = OnCGreenContainer
+val ForestGreenPrimary: Color get() = KwPrimary
+val ForestGreenLight = Color(0xFF24B486)
+val ForestGreenDark = Color(0xFF04281D)
+val ForestGreenContainer: Color get() = KwClearPillBg
+val OnForestGreenContainer: Color get() = KwClear
 
-// Secondary warm wheat/harvest amber
-val AmberWheatSecondary: Color get() = CAmber
-val AmberWheatContainer: Color get() = CAmberContainer
-val OnAmberWheatContainer: Color get() = OnCAmberContainer
+// Secondary warm wheat/terracotta
+val AmberWheatSecondary: Color get() = KwUdhari
+val AmberWheatContainer: Color get() = KwUdhariPillBg
+val OnAmberWheatContainer: Color get() = KwUdhari
 
-// Tertiary terracotta
-val TerracottaTertiary: Color get() = CRedUdhari
-val TerracottaContainer: Color get() = CRedUdhariBg
+// Tertiary ruby/overdue
+val TerracottaTertiary: Color get() = KwOverdue
+val TerracottaContainer: Color get() = KwOverduePillBg
 
 // Neutrals
-val CreamBackground: Color get() = pick(0xFFF6F8FB, 0xFF0F1720)
-val SurfaceWhite: Color get() = pick(0xFFFFFFFF, 0xFF1A2330)
-val SurfaceVariantWarm: Color get() = pick(0xFFF1F5F9, 0xFF243040)
-val OutlineWarm: Color get() = pick(0xFFE3E8F0, 0xFF2A3646)
+val CreamBackground: Color get() = KwBg
+val SurfaceWhite: Color get() = KwCard
+val SurfaceVariantWarm: Color get() = KwRaised
+val OutlineWarm: Color get() = KwBorder
 
-// Dark Palette
-val ForestGreenPrimaryDark: Color get() = CGreen
-val DarkBackground = Color(0xFF0F1720)
-val DarkSurface = Color(0xFF1A2330)
-val DarkSurfaceVariant = Color(0xFF1A2330)
-val DarkOutline = Color(0xFF2A3646)
+// Obsidian Pine Dark Palette constants
+val ForestGreenPrimaryDark: Color get() = KwPrimary
+val DarkBackground = Color(0xFF0C100E)
+val DarkSurface = Color(0xFF141A17)
+val DarkSurfaceVariant = Color(0xFF1C2420)
+val DarkOutline = Color(0xFF26312C)
 
 // Functional Status Colors
-val StatusGreen: Color get() = CGreen
-val StatusGreenBg: Color get() = CGreenContainer
-val StatusAmber: Color get() = CAmber
-val StatusAmberBg: Color get() = CAmberContainer
-val StatusRed: Color get() = CRedUdhari
-val StatusRedBg: Color get() = CRedUdhariBg
-val StatusBlue: Color get() = pick(0xFF134E8A, 0xFF93C5FD)
+val StatusGreen: Color get() = KwClear
+val StatusGreenBg: Color get() = KwClearPillBg
+val StatusAmber: Color get() = KwUdhari
+val StatusAmberBg: Color get() = KwUdhariPillBg
+val StatusRed: Color get() = KwOverdue
+val StatusRedBg: Color get() = KwOverduePillBg
+val StatusBlue: Color get() = pick(0xFF0A5C44, 0xFF52C99A)
 val StatusBlueBg: Color
     @Composable
-    get() = NavyButtonBg
+    get() = KwRaised

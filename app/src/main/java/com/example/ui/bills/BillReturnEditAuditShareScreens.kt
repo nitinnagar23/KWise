@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import com.example.util.safeStartActivity
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -125,7 +126,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-private val BPageBg: Color get() = if (com.example.ui.theme.KwThemeState.isDark) Color(0xFF0F1720) else Color(0xFFF6F7F9)
+private val BPageBg: Color get() = com.example.ui.theme.KwBg
 private val BCardBorder: Color get() = kw(0xFFE2E8F0)
 private val BNavyText: Color get() = kw(0xFF0F172A)
 private val BSubtleText: Color get() = kw(0xFF64748B)
@@ -1362,7 +1363,11 @@ fun BillReturnFlowScreen(
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, shareMsg)
                         }
-                        context.startActivity(Intent.createChooser(intent, "Share Credit Note"))
+                        safeStartActivity(
+                            context,
+                            Intent.createChooser(intent, "Share Credit Note"),
+                            "No app found to share credit note"
+                        )
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = BBrandGreen,
@@ -2389,7 +2394,11 @@ fun AuditLogFullScreen(
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, csv)
                     }
-                    context.startActivity(Intent.createChooser(intent, "Export Audit Log"))
+                    safeStartActivity(
+                        context,
+                        Intent.createChooser(intent, "Export Audit Log"),
+                        "No app found to export audit log"
+                    )
                 },
                 modifier = Modifier
                     .size(44.dp)
@@ -3066,7 +3075,11 @@ private fun shareBillAsPdfOrText(
             context.startActivity(intent)
         } catch (_: Exception) {
             intent.setPackage(null)
-            context.startActivity(Intent.createChooser(intent, "Share Bill PDF"))
+            safeStartActivity(
+                context,
+                Intent.createChooser(intent, "Share Bill PDF"),
+                "No app found to share PDF"
+            )
         }
     } catch (_: Exception) {
         BillGenerator.shareTextBill(context, billData)

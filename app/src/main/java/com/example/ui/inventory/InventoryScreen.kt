@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -246,26 +247,18 @@ fun InventoryScreen(
                                     looseRatePerKg = new1KgRate,
                                     actor = currentUser
                                 )
-                            } catch (_: Throwable) {
-                                val sellPerKg = if (newBagPrice != null && !product.isLooseOnly && product.kgPerBag > BigDecimal.ONE) {
-                                    newBagPrice.divide(product.kgPerBag, 4, RoundingMode.HALF_UP)
-                                } else {
-                                    new1KgRate
-                                }
-                                repository.saveProduct(
-                                    product.copy(
-                                        sellingPricePerKg = sellPerKg,
-                                        looseSellingPricePerKg = new1KgRate,
-                                        updatedAt = System.currentTimeMillis(),
-                                        syncStatus = SyncStatus.PENDING
-                                    )
-                                )
+                                Toast.makeText(
+                                    context,
+                                    ratesUpdatedMsg,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    e.message ?: "Unable to update selling rates",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
-                            Toast.makeText(
-                                context,
-                                ratesUpdatedMsg,
-                                Toast.LENGTH_SHORT
-                            ).show()
                         }
                     }
                 )
@@ -432,28 +425,19 @@ fun InventoryScreen(
                                     paymentStatus = paymentMode.dbStatus,
                                     recordedByUserId = currentUser?.id ?: ""
                                 )
-                            } catch (_: Throwable) {
-                                val newStock = product.currentStockKg.add(totalReceivedKg)
-                                val newAvgCost = if (!isBagged) {
-                                    costPerBagOrKg
-                                } else {
-                                    costPerBagOrKg.divide(product.kgPerBag, 4, RoundingMode.HALF_UP)
-                                }
-                                repository.saveProduct(
-                                    product.copy(
-                                        currentStockKg = newStock,
-                                        averagePurchaseCostPerKg = newAvgCost,
-                                        updatedAt = System.currentTimeMillis(),
-                                        syncStatus = SyncStatus.PENDING
-                                    )
-                                )
+                                Toast.makeText(
+                                    context,
+                                    stockUpdatedMsg,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                subScreen = InventorySubScreen.ItemDetail(product.id)
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    e.message ?: "Unable to update stock",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
-                            Toast.makeText(
-                                context,
-                                stockUpdatedMsg,
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            subScreen = InventorySubScreen.ItemDetail(product.id)
                         }
                     },
                     onConfirmAdjust = { deltaKg, reason, note, photoUri, stockLossCost, addToExpenses ->
@@ -710,14 +694,15 @@ private fun InventoryListView(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             if (canManageInventory) {
                 FloatingActionButton(
                     onClick = onAddNewItem,
                     shape = RoundedCornerShape(16.dp),
-                    containerColor = InvBrandGreen,
-                    contentColor = Color.White,
-                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+                    containerColor = com.example.ui.theme.KwPrimary,
+                    contentColor = com.example.ui.theme.KwOnPrimary,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
                     modifier = Modifier.testTag("inventory_add_item_fab")
                 ) {
                     Row(

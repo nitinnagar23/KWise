@@ -408,7 +408,7 @@ class SettingsExtraPrefsStore(context: Context) {
 }
 
 // Shared design tokens matching the PDF's crisp warm off-white surface & forest green palette
-internal val KwPageBg: Color get() = if (com.example.ui.theme.KwThemeState.isDark) Color(0xFF0F1720) else Color(0xFFF6F5F0)
+internal val KwPageBg: Color get() = com.example.ui.theme.KwBg
 internal val KwCardBg: Color get() = kw(0xFFFFFFFF)
 internal val KwBorder: Color get() = kw(0xFFE5E4DC)
 internal val KwTextPrimary: Color get() = kw(0xFF111827)
@@ -2744,7 +2744,7 @@ private fun ThemePreviewCard(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFFF9FAFB))
+                                .background(Color(0xFFF7F4EE))
                                 .padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -2753,21 +2753,21 @@ private fun ThemePreviewCard(
                                     .width(34.dp)
                                     .height(5.dp)
                                     .clip(RoundedCornerShape(3.dp))
-                                    .background(KwGreen)
+                                    .background(Color(0xFF0A5C44))
                             )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(0.8f)
                                     .height(4.dp)
                                     .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0xFFD1D5DB))
+                                    .background(Color(0xFFE3DDD1))
                             )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(0.6f)
                                     .height(4.dp)
                                     .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0xFFE5E7EB))
+                                    .background(Color(0xFFF0EDE6))
                             )
                         }
                     }
@@ -2775,7 +2775,7 @@ private fun ThemePreviewCard(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFF0F1720))
+                                .background(Color(0xFF0C100E))
                                 .padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -2784,21 +2784,21 @@ private fun ThemePreviewCard(
                                     .width(34.dp)
                                     .height(5.dp)
                                     .clip(RoundedCornerShape(3.dp))
-                                    .background(Color(0xFF22C55E))
+                                    .background(Color(0xFF24B486))
                             )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(0.8f)
                                     .height(4.dp)
                                     .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0xFF334155))
+                                    .background(Color(0xFF26312C))
                             )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(0.6f)
                                     .height(4.dp)
                                     .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0xFF1E293B))
+                                    .background(Color(0xFF1C2420))
                             )
                         }
                     }
@@ -2808,7 +2808,7 @@ private fun ThemePreviewCard(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxSize()
-                                    .background(Color(0xFFF9FAFB))
+                                    .background(Color(0xFFF7F4EE))
                                     .padding(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -2817,21 +2817,21 @@ private fun ThemePreviewCard(
                                         .width(20.dp)
                                         .height(5.dp)
                                         .clip(RoundedCornerShape(3.dp))
-                                        .background(KwGreen)
+                                        .background(Color(0xFF0A5C44))
                                 )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(4.dp)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(Color(0xFFD1D5DB))
+                                        .background(Color(0xFFE3DDD1))
                                 )
                             }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxSize()
-                                    .background(Color(0xFF0F1720))
+                                    .background(Color(0xFF0C100E))
                                     .padding(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -2840,14 +2840,14 @@ private fun ThemePreviewCard(
                                         .width(20.dp)
                                         .height(5.dp)
                                         .clip(RoundedCornerShape(3.dp))
-                                        .background(Color(0xFF22C55E))
+                                        .background(Color(0xFF24B486))
                                 )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(4.dp)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(Color(0xFF334155))
+                                        .background(Color(0xFF26312C))
                                 )
                             }
                         }

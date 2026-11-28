@@ -22,11 +22,14 @@ import java.util.Date
 import java.util.Locale
 
 object BillGenerator {
-    private val dateFormat = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
-    private val shortDateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    private fun formatDateTime(millis: Long): String =
+        SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(millis))
+
+    private fun formatShortDate(millis: Long): String =
+        SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(millis))
 
     fun generatePurchaseInvoiceWhatsAppText(invoice: PurchaseInvoice): String {
-        val dateStr = dateFormat.format(Date(invoice.date))
+        val dateStr = formatDateTime(invoice.date)
         val sb = StringBuilder()
         sb.appendLine("📦 *KHATAWISE - PURCHASE INVOICE / खरीद बिल* 📦")
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
@@ -97,7 +100,7 @@ object BillGenerator {
         }
         val chooser = Intent.createChooser(intent, "Share Purchase Invoice via")
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(chooser)
+        safeStartActivity(context, chooser, "No app found to share invoice")
     }
 
     fun generateSupplierKhataWhatsAppText(
@@ -130,13 +133,13 @@ object BillGenerator {
                 when (entry) {
                     is SupplierLedgerEntry.InvoiceEntry -> {
                         val inv = entry.invoice
-                        val dStr = shortDateFormat.format(Date(inv.date))
+                        val dStr = formatShortDate(inv.date)
                         val invNum = if (inv.invoiceNumber.isNotBlank()) " #${inv.invoiceNumber}" else ""
                         sb.appendLine("📥 [$dStr] Invoice$invNum: +${CurrencyUtils.formatInr(inv.totalInvoiceCost)} (Paid: ${CurrencyUtils.formatInr(inv.paidAmount)})")
                     }
                     is SupplierLedgerEntry.PaymentEntry -> {
                         val pay = entry.payment
-                        val dStr = shortDateFormat.format(Date(pay.date))
+                        val dStr = formatShortDate(pay.date)
                         val modeStr = if (pay.paymentMode.isNotBlank()) " [${pay.paymentMode}]" else ""
                         val noteStr = if (pay.note.isNotBlank()) " - ${pay.note}" else ""
                         sb.appendLine("📤 [$dStr] Payment: -${CurrencyUtils.formatInr(pay.amount)}$modeStr$noteStr")
@@ -145,7 +148,7 @@ object BillGenerator {
             }
         }
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
-        sb.appendLine("Statement generated on ${dateFormat.format(Date())}")
+        sb.appendLine("Statement generated on ${formatDateTime(System.currentTimeMillis())}")
         return sb.toString()
     }
 
@@ -163,13 +166,14 @@ object BillGenerator {
         }
         val chooser = Intent.createChooser(intent, "Share Supplier Khata via")
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(chooser)
+        safeStartActivity(context, chooser, "No app found to share statement")
     }
 
-    fun generateWhatsAppText(bill: BillData): String {
-        val dateStr = dateFormat.format(Date(bill.date))
+    fun generateWhatsAppText(bill: BillData, shopName: String = "KhataWise"): String {
+        val dateStr = formatDateTime(bill.date)
+        val displayShop = shopName.trim().ifBlank { "KhataWise" }.uppercase(Locale.getDefault())
         val sb = StringBuilder()
-        sb.appendLine("🌾 *KHATAWISE - CATTLE FEED & GRAIN STORE* 🌾")
+        sb.appendLine("🌾 *$displayShop - CATTLE FEED & GRAIN STORE* 🌾")
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
         sb.appendLine("📄 *Bill No:* ${bill.billNumber}")
         sb.appendLine("📅 *Date:* $dateStr")
@@ -207,39 +211,41 @@ object BillGenerator {
         return sb.toString()
     }
 
-    fun shareTextBill(context: Context, bill: BillData) {
-        val text = generateWhatsAppText(bill)
+    fun shareTextBill(context: Context, bill: BillData, shopName: String = "KhataWise") {
+        val displayShop = shopName.trim().ifBlank { "KhataWise" }
+        val text = generateWhatsAppText(bill, displayShop)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "KhataWise Bill #${bill.billNumber}")
+            putExtra(Intent.EXTRA_SUBJECT, "$displayShop Bill #${bill.billNumber}")
             putExtra(Intent.EXTRA_TEXT, text)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val chooser = Intent.createChooser(intent, "Share Bill via")
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(chooser)
+        safeStartActivity(context, chooser, "No app found to share bill")
     }
 
     /**
      * Renders a high-resolution, crisp thermal/invoice receipt bitmap and shares it via FileProvider.
      */
-    fun sharePictureBill(context: Context, bill: BillData) {
-        val bitmap = renderBillBitmap(bill)
+    fun sharePictureBill(context: Context, bill: BillData, shopName: String = "KhataWise") {
+        val displayShop = shopName.trim().ifBlank { "KhataWise" }
+        val bitmap = renderBillBitmap(bill, displayShop)
         val imageUri = saveBitmapToCache(context, bitmap, "receipt_${bill.billNumber}.png")
 
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, imageUri)
-            putExtra(Intent.EXTRA_TEXT, "KhataWise Bill #${bill.billNumber} for ${bill.customerName}")
+            putExtra(Intent.EXTRA_TEXT, "$displayShop Bill #${bill.billNumber} for ${bill.customerName}")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val chooser = Intent.createChooser(intent, "Share Picture Bill")
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(chooser)
+        safeStartActivity(context, chooser, "No app found to share receipt image")
     }
 
-    private fun renderBillBitmap(bill: BillData): Bitmap {
+    private fun renderBillBitmap(bill: BillData, shopName: String = "KhataWise"): Bitmap {
         val width = 720
         // Calculate dynamic height
         val baseHeight = 620
@@ -276,7 +282,8 @@ object BillGenerator {
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("KHATAWISE", (width / 2).toFloat(), 80f, titlePaint)
+        val headerShopTitle = shopName.trim().ifBlank { "KhataWise" }.uppercase(Locale.getDefault()).take(26)
+        canvas.drawText(headerShopTitle, (width / 2).toFloat(), 80f, titlePaint)
 
         val subTitlePaint = Paint().apply {
             color = Color.parseColor("#E9C46A")

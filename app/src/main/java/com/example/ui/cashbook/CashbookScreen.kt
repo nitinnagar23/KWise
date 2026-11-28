@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -519,6 +520,7 @@ fun CashbookScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             Surface(
                 color = FlatDarkCard,
@@ -540,8 +542,8 @@ fun CashbookScreen(
                         },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = CbBrandGreen,
-                            contentColor = Color.White
+                            containerColor = com.example.ui.theme.KwPrimary,
+                            contentColor = com.example.ui.theme.KwOnPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
@@ -565,9 +567,10 @@ fun CashbookScreen(
                             showAddEntryDialog = true
                         },
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, com.example.ui.theme.KwOverduePillBorder),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = CbCrimsonRed,
-                            contentColor = Color.White
+                            containerColor = com.example.ui.theme.KwOverduePillBg,
+                            contentColor = com.example.ui.theme.KwOverdue
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier

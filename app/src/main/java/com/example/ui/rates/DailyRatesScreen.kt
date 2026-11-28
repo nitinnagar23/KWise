@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -88,6 +89,7 @@ import com.example.ui.theme.FlatTextMuted
 import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
 import com.example.util.CurrencyUtils
+import com.example.util.safeStartActivity
 import com.example.util.tr
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -317,12 +319,17 @@ fun DailyRatesScreen(
             putExtra(Intent.EXTRA_SUBJECT, "Today's Rates")
             putExtra(Intent.EXTRA_TEXT, sb.toString())
         }
-        context.startActivity(Intent.createChooser(sendIntent, "Share Rate List via"))
+        safeStartActivity(
+            context,
+            Intent.createChooser(sendIntent, "Share Rate List via"),
+            "No app found to share rate list"
+        )
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             if (canEditRates) {
                 Surface(
@@ -331,9 +338,9 @@ fun DailyRatesScreen(
                         isAddingNewRate = true
                     },
                     shape = RoundedCornerShape(18.dp),
-                    color = RatesBrandGreen,
-                    contentColor = Color.White,
-                    shadowElevation = 6.dp,
+                    color = com.example.ui.theme.KwPrimary,
+                    contentColor = com.example.ui.theme.KwOnPrimary,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .height(52.dp)
                         .testTag("add_commodity_fab")
@@ -346,14 +353,14 @@ fun DailyRatesScreen(
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Add rate",
-                            tint = Color.White,
+                            tint = com.example.ui.theme.KwOnPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = tr("Add rate", "नया भाव"),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = com.example.ui.theme.KwOnPrimary
                         )
                     }
                 }
@@ -571,10 +578,15 @@ private fun CommodityRateCard(
             (!isBagProduct && stockKg <= BigDecimal("50"))
         )
 
+    val stockBorder = when {
+        isOutOfStock -> com.example.ui.theme.KwOverduePillBorder
+        isLowStock -> com.example.ui.theme.KwUdhariPillBorder
+        else -> com.example.ui.theme.KwClearPillBorder
+    }
     val (stockLabel, stockBg, stockTextColor) = when {
-        isOutOfStock -> Triple(tr("Out of stock", "स्टॉक ख़त्म"), RatesCrimsonSoftBg, RatesCrimson)
-        isLowStock -> Triple(tr("Low stock", "कम स्टॉक"), RatesLowStockBg, RatesLowStockText)
-        else -> Triple(tr("In stock", "स्टॉक में"), RatesMintBg, RatesBrandGreen)
+        isOutOfStock -> Triple(tr("Out of stock", "स्टॉक ख़त्म"), com.example.ui.theme.KwOverduePillBg, com.example.ui.theme.KwOverdue)
+        isLowStock -> Triple(tr("Low stock", "कम स्टॉक"), com.example.ui.theme.KwUdhariPillBg, com.example.ui.theme.KwUdhari)
+        else -> Triple(tr("In stock", "स्टॉक में"), com.example.ui.theme.KwClearPillBg, com.example.ui.theme.KwClear)
     }
 
     val per1Kg = product.effectiveLooseRatePerKg.setScale(2, RoundingMode.HALF_UP)
@@ -605,7 +617,7 @@ private fun CommodityRateCard(
                 Text(
                     text = product.feedName,
                     fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = FlatTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -617,13 +629,14 @@ private fun CommodityRateCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = stockBg
+                        shape = RoundedCornerShape(50),
+                        color = stockBg,
+                        border = BorderStroke(1.dp, stockBorder)
                     ) {
                         Text(
                             text = stockLabel,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = stockTextColor,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                         )
@@ -693,7 +706,8 @@ private fun RateUnitTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(FlatDarkBg)
+            .background(com.example.ui.theme.KwRaised)
+            .border(1.dp, com.example.ui.theme.KwGoldPillBorder, RoundedCornerShape(10.dp))
             .padding(vertical = 10.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -701,7 +715,7 @@ private fun RateUnitTile(
         Text(
             text = label,
             style = TextStyle(
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 color = FlatTextSecondary,
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum"
@@ -713,7 +727,7 @@ private fun RateUnitTile(
             text = priceText,
             style = TextStyle(
                 fontSize = 17.sp,
-                color = FlatTextPrimary,
+                color = com.example.ui.theme.KwGoldText,
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum"
             ),
@@ -775,6 +789,7 @@ private fun EditRateFullScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             Column(
                 modifier = Modifier

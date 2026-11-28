@@ -103,7 +103,7 @@ import java.math.BigDecimal
 import java.util.UUID
 import androidx.compose.foundation.layout.PaddingValues
 
-private val EditPageBg: Color get() = if (com.example.ui.theme.KwThemeState.isDark) Color(0xFF0F1720) else Color(0xFFF6F7F9)
+private val EditPageBg: Color get() = com.example.ui.theme.KwBg
 private val EditCardBorder: Color get() = kw(0xFFE2E8F0)
 private val EditNavyText: Color get() = kw(0xFF0F172A)
 private val EditSubtleText: Color get() = kw(0xFF64748B)

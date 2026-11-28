@@ -214,7 +214,10 @@ fun GoogleSignInCard(
                                     }
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = CGreenPrimary),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CGreenPrimary,
+                                contentColor = com.example.ui.theme.KwOnPrimary
+                            ),
                             modifier = Modifier.testTag("sync_now_btn")
                         ) {
                             Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))

@@ -421,6 +421,6 @@ object BackupExportUtil {
         val chooser = Intent.createChooser(intent, chooserTitle).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        safeStartActivity(context, chooser, "No app found to share backup file")
     }
 }

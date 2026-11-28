@@ -408,8 +408,8 @@ fun DevicePairingDialog(
             Button(
                 onClick = onDismissRequest,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isClaimed) CGreenPrimary else Color(0xFF1E293B),
-                    contentColor = Color.White
+                    containerColor = if (isClaimed) CGreenPrimary else com.example.ui.theme.KwRaised,
+                    contentColor = if (isClaimed) com.example.ui.theme.KwOnPrimary else com.example.ui.theme.KwText
                 )
             ) {
                 Text(if (isClaimed) "Done" else "Close")

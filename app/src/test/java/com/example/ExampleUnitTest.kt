@@ -27,8 +27,8 @@ class ExampleUnitTest {
         assertEquals(Color.White, KwSurface)
 
         KwThemeState.isDark = true
-        assertEquals(Color(0xFF1A2330), kw(0xFFFFFFFF))
-        assertEquals(Color(0xFF1A2330), KwSurface)
+        assertEquals(Color(0xFF141A17), kw(0xFFFFFFFF))
+        assertEquals(Color(0xFF141A17), KwSurface)
     }
 
     @Test
@@ -38,22 +38,22 @@ class ExampleUnitTest {
         // Green tint (0xFFDDF3E8) should remain green-dominant in dark mode
         val greenTint = kw(0xFFDDF3E8)
         assertTrue("Green tint should stay green-dominant in dark mode", greenTint.green > greenTint.red && greenTint.green > greenTint.blue)
-        assertNotEquals("Green tint must not collapse to neutral gray", Color(0xFF243040), greenTint)
+        assertNotEquals("Green tint must not collapse to neutral gray", Color(0xFF1C2420), greenTint)
 
         // Red tint (0xFFFEE2E2) should remain red-dominant in dark mode
         val redTint = kw(0xFFFEE2E2)
         assertTrue("Red tint should stay red-dominant in dark mode", redTint.red > redTint.green && redTint.red > redTint.blue)
-        assertNotEquals("Red tint must not collapse to neutral gray", Color(0xFF243040), redTint)
+        assertNotEquals("Red tint must not collapse to neutral gray", Color(0xFF1C2420), redTint)
 
         // Blue tint (0xFFE0F2FE) should remain blue-dominant in dark mode
         val blueTint = kw(0xFFE0F2FE)
         assertTrue("Blue tint should stay blue-dominant in dark mode", blueTint.blue > blueTint.red)
-        assertNotEquals("Blue tint must not collapse to neutral gray", Color(0xFF243040), blueTint)
+        assertNotEquals("Blue tint must not collapse to neutral gray", Color(0xFF1C2420), blueTint)
 
         // Purple tint (0xFFEDE9FE) should remain blue/red-dominant over green in dark mode
         val purpleTint = kw(0xFFEDE9FE)
         assertTrue("Purple tint should stay purple-dominant in dark mode", purpleTint.blue > purpleTint.green && purpleTint.red > purpleTint.green)
-        assertNotEquals("Purple tint must not collapse to neutral gray", Color(0xFF243040), purpleTint)
+        assertNotEquals("Purple tint must not collapse to neutral gray", Color(0xFF1C2420), purpleTint)
     }
 
     @Test
@@ -63,6 +63,70 @@ class ExampleUnitTest {
             HighContrastDarkColorScheme.surfaceVariant,
             HighContrastDarkColorScheme.surfaceContainerLowest
         )
+    }
+
+    @Test
+    fun khataWiseV2PaletteTokensAndContrastMatchGuidelines() {
+        fun lin(c: Float): Double =
+            if (c <= 0.03928f) c / 12.92 else Math.pow(((c + 0.055) / 1.055), 2.4)
+        fun relLum(c: Color): Double =
+            0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue)
+        fun contrast(fg: Color, bg: Color): Double {
+            val l1 = maxOf(relLum(fg), relLum(bg))
+            val l2 = minOf(relLum(fg), relLum(bg))
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+
+        // Warm Alabaster (Light)
+        KwThemeState.isDark = false
+        assertEquals(Color(0xFFF7F4EE), com.example.ui.theme.KwBg)
+        assertEquals(Color(0xFFFFFFFF), com.example.ui.theme.KwCard)
+        assertEquals(Color(0xFFF0EDE6), com.example.ui.theme.KwRaised)
+        assertEquals(Color(0xFFE3DDD1), com.example.ui.theme.KwBorder)
+        assertEquals(Color(0xFF141F1A), com.example.ui.theme.KwText)
+        assertEquals(Color(0xFF4D5B54), com.example.ui.theme.KwTextSecondary)
+        assertEquals(Color(0xFF66716B), com.example.ui.theme.KwTextMuted)
+        assertEquals(Color(0xFF0A5C44), com.example.ui.theme.KwPrimary)
+        assertEquals(Color(0xFFFFFFFF), com.example.ui.theme.KwOnPrimary)
+        assertEquals(Color(0xFF8A5F10), com.example.ui.theme.KwGoldText)
+        assertEquals(Color(0xFF9A6B16), com.example.ui.theme.KwGoldLine)
+        assertEquals(Color(0xFF126F51), com.example.ui.theme.KwClear)
+        assertEquals(Color(0xFFB85014), com.example.ui.theme.KwUdhari)
+        assertEquals(Color(0xFFB0163A), com.example.ui.theme.KwOverdue)
+
+        assertTrue("Light Text on Canvas >= 12:1", contrast(com.example.ui.theme.KwText, com.example.ui.theme.KwBg) >= 12.0)
+        assertTrue("Light Secondary on Raised >= 5.5:1", contrast(com.example.ui.theme.KwTextSecondary, com.example.ui.theme.KwRaised) >= 5.5)
+        assertTrue("Light Muted on Card >= 4.5:1", contrast(com.example.ui.theme.KwTextMuted, com.example.ui.theme.KwCard) >= 4.5)
+        assertTrue("Light OnPrimary on Primary >= 7.5:1", contrast(com.example.ui.theme.KwOnPrimary, com.example.ui.theme.KwPrimary) >= 7.5)
+        assertTrue("Light GoldText on Card >= 4.5:1", contrast(com.example.ui.theme.KwGoldText, com.example.ui.theme.KwCard) >= 4.5)
+        assertTrue("Light Clear on Card >= 4.5:1", contrast(com.example.ui.theme.KwClear, com.example.ui.theme.KwCard) >= 4.5)
+        assertTrue("Light Udhari on Card >= 4.5:1", contrast(com.example.ui.theme.KwUdhari, com.example.ui.theme.KwCard) >= 4.5)
+        assertTrue("Light Overdue on Card >= 4.5:1", contrast(com.example.ui.theme.KwOverdue, com.example.ui.theme.KwCard) >= 4.5)
+
+        // Obsidian Pine (Dark)
+        KwThemeState.isDark = true
+        assertEquals(Color(0xFF0C100E), com.example.ui.theme.KwBg)
+        assertEquals(Color(0xFF141A17), com.example.ui.theme.KwCard)
+        assertEquals(Color(0xFF1C2420), com.example.ui.theme.KwRaised)
+        assertEquals(Color(0xFF26312C), com.example.ui.theme.KwBorder)
+        assertEquals(Color(0xFFF4F1EA), com.example.ui.theme.KwText)
+        assertEquals(Color(0xFFA7B2AC), com.example.ui.theme.KwTextSecondary)
+        assertEquals(Color(0xFF7E8B84), com.example.ui.theme.KwTextMuted)
+        assertEquals(Color(0xFF24B486), com.example.ui.theme.KwPrimary)
+        assertEquals(Color(0xFF04281D), com.example.ui.theme.KwOnPrimary)
+        assertEquals(Color(0xFFD9B675), com.example.ui.theme.KwGoldText)
+        assertEquals(Color(0xFF52C99A), com.example.ui.theme.KwClear)
+        assertEquals(Color(0xFFE68A47), com.example.ui.theme.KwUdhari)
+        assertEquals(Color(0xFFEC6478), com.example.ui.theme.KwOverdue)
+
+        assertTrue("Dark Text on Canvas >= 15:1", contrast(com.example.ui.theme.KwText, com.example.ui.theme.KwBg) >= 15.0)
+        assertTrue("Dark Secondary on Raised >= 6.5:1", contrast(com.example.ui.theme.KwTextSecondary, com.example.ui.theme.KwRaised) >= 6.5)
+        assertTrue("Dark Muted on Card >= 4.5:1", contrast(com.example.ui.theme.KwTextMuted, com.example.ui.theme.KwCard) >= 4.5)
+        assertTrue("Dark OnPrimary on Primary >= 5.5:1", contrast(com.example.ui.theme.KwOnPrimary, com.example.ui.theme.KwPrimary) >= 5.5)
+        assertTrue("Dark GoldText on Card >= 8.0:1", contrast(com.example.ui.theme.KwGoldText, com.example.ui.theme.KwCard) >= 8.0)
+        assertTrue("Dark Clear on Card >= 8.0:1", contrast(com.example.ui.theme.KwClear, com.example.ui.theme.KwCard) >= 8.0)
+        assertTrue("Dark Udhari on Card >= 6.0:1", contrast(com.example.ui.theme.KwUdhari, com.example.ui.theme.KwCard) >= 6.0)
+        assertTrue("Dark Overdue on Card >= 5.0:1", contrast(com.example.ui.theme.KwOverdue, com.example.ui.theme.KwCard) >= 5.0)
     }
 
     @Test

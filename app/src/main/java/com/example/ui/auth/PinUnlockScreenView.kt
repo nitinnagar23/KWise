@@ -65,7 +65,7 @@ import java.util.Locale
 
 internal val LoginBrandGreen: Color get() = kw(0xFF0E6F43)
 internal val LoginMintTop: Color get() = kw(0xFFE9F6F0)
-internal val LoginPageBg: Color get() = if (com.example.ui.theme.KwThemeState.isDark) Color(0xFF0F1720) else Color(0xFFF7F8FA)
+internal val LoginPageBg: Color get() = com.example.ui.theme.KwBg
 internal val LoginNavyText: Color get() = kw(0xFF0F172A)
 internal val LoginSubtleText: Color get() = kw(0xFF525866)
 internal val LoginCardBorder: Color get() = kw(0xFFE2E8F0)

@@ -82,6 +82,7 @@ import com.example.model.canEditCustomerBasic
 import com.example.reminder.ReminderScheduler
 import com.example.ui.components.DeleteCustomerConfirmationDialog
 import com.example.util.CurrencyUtils
+import com.example.util.safeStartActivity
 import com.example.util.ShopAnalytics
 import com.example.util.tr
 import kotlinx.coroutines.launch
@@ -93,7 +94,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private val DetailPageBg: Color get() = if (com.example.ui.theme.KwThemeState.isDark) Color(0xFF0F1720) else Color(0xFFF6F7F9)
+private val DetailPageBg: Color get() = com.example.ui.theme.KwBg
 private val DetailCardBorder: Color get() = kw(0xFFE2E8F0)
 private val DetailNavyText: Color get() = kw(0xFF0F172A)
 private val DetailSubtleText: Color get() = kw(0xFF64748B)
@@ -408,7 +409,7 @@ fun CustomerDetailScreen(
                     Surface(
                         onClick = {
                             val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$primaryPhone"))
-                            context.startActivity(intent)
+                            safeStartActivity(context, intent, "No phone app available")
                         },
                         modifier = Modifier
                             .size(44.dp)
@@ -566,7 +567,7 @@ fun CustomerDetailScreen(
                                         Surface(
                                             onClick = {
                                                 val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${tp.number}"))
-                                                context.startActivity(intent)
+                                                safeStartActivity(context, intent, "No phone app available")
                                             },
                                             shape = RoundedCornerShape(50),
                                             color = kw(0xFFF1F5F9)
@@ -1373,7 +1374,11 @@ private fun sendWhatsAppToCustomer(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, message)
         }
-        context.startActivity(Intent.createChooser(share, "Share on WhatsApp"))
+        safeStartActivity(
+            context,
+            Intent.createChooser(share, "Share on WhatsApp"),
+            "No app found to share message"
+        )
     }
 }
 

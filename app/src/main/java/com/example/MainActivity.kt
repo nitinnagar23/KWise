@@ -252,9 +252,9 @@ class MainActivity : FragmentActivity() {
                                 if (showBottomBar) {
                                     val navBorderColor = FlatDarkBorder
                                     val navContainerColor = MaterialTheme.colorScheme.surface
-                                    val selectedGreen = if (isDarkTheme) CGreen else com.example.ui.theme.kw(0xFF0E6F43)
-                                    val selectedPillBg = if (isDarkTheme) CGreenContainer else com.example.ui.theme.kw(0xFFDDF3E8)
-                                    val unselectedColor = if (isDarkTheme) FlatTextMuted else com.example.ui.theme.kw(0xFF525866)
+                                    val selectedGreen = com.example.ui.theme.KwPrimary
+                                    val selectedPillBg = com.example.ui.theme.KwPrimary.copy(alpha = 0.16f)
+                                    val unselectedColor = com.example.ui.theme.KwTextSecondary
                                     NavigationBar(
                                         containerColor = navContainerColor,
                                         tonalElevation = 0.dp,

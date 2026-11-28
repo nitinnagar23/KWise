@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -168,10 +169,11 @@ fun GstReportScreen(
         totalGstCollected.subtract(inputTaxOnPurchases).max(BigDecimal.ZERO)
     }
 
-    val effectiveGstin = gstinNumber.ifBlank { "23AAACR5055K1Z7" }
+    val effectiveGstin = gstinNumber.trim().ifBlank { "Not configured" }
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             ExportBottomBar(
                 onExportCsv = {
@@ -744,6 +746,7 @@ fun StockReportScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             ExportBottomBar(
                 onExportCsv = {
@@ -1291,6 +1294,7 @@ fun ExpenseReportScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             ExportBottomBar(
                 onExportCsv = {

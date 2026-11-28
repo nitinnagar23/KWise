@@ -94,6 +94,17 @@ import com.example.ui.theme.CAmber
 import com.example.ui.theme.CGreen
 import com.example.ui.theme.CGreenContainer
 import com.example.ui.theme.CGreenPrimary
+import com.example.ui.theme.KwClear
+import com.example.ui.theme.KwClearPillBg
+import com.example.ui.theme.KwGoldPillBg
+import com.example.ui.theme.KwGoldPillBorder
+import com.example.ui.theme.KwGoldText
+import com.example.ui.theme.KwOnPrimary
+import com.example.ui.theme.KwOverdue
+import com.example.ui.theme.KwPrimary
+import com.example.ui.theme.KwRaised
+import com.example.ui.theme.KwUdhari
+import com.example.ui.theme.KwUdhariPillBg
 import com.example.ui.theme.CRedUdhari
 import com.example.ui.theme.FlatDarkBg
 import com.example.ui.theme.FlatDarkBorder
@@ -222,10 +233,10 @@ fun HomeScreen(
         return
     }
 
-    val primaryForestGreen = if (isLightTheme) kw(0xFF0E6F43) else CGreen
-    val primaryForestGreenTextOn = if (isLightTheme) Color.White else Color(0xFF061A0E)
-    val udhariCrimsonRed = if (isLightTheme) kw(0xFFB91C1C) else CRedUdhari
-    val lowStockAmber = if (isLightTheme) kw(0xFFB45309) else CAmber
+    val primaryForestGreen = KwPrimary
+    val primaryForestGreenTextOn = KwOnPrimary
+    val udhariCrimsonRed = KwOverdue
+    val lowStockAmber = KwUdhari
 
     LazyColumn(
         modifier = Modifier
@@ -276,17 +287,18 @@ fun HomeScreen(
                             Role.MANAGER -> tr("Manager", "मैनेजर")
                             else -> tr("Staff", "स्टाफ")
                         }
-                        val rolePillBg = if (isLightTheme) kw(0xFFE0ECF8) else Color(0xFF1E3A5F)
-                        val rolePillFg = if (isLightTheme) kw(0xFF1E4D8C) else Color(0xFF93C5FD)
+                        val rolePillBg = KwRaised
+                        val rolePillFg = FlatTextSecondary
 
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = rolePillBg
+                            color = rolePillBg,
+                            border = BorderStroke(1.dp, FlatDarkBorder)
                         ) {
                             Text(
                                 text = roleLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = rolePillFg,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
@@ -366,14 +378,9 @@ fun HomeScreen(
         }
 
         // -------------------------------------------------------------
-        // 2. QUICK ACTION PILLS: Today's Rates & Customers
+        // 2. QUICK ACTION PILLS: Today's Rates (Wheat Gold) & Customers (Raised)
         // -------------------------------------------------------------
         item {
-            val ratesBg = if (isLightTheme) kw(0xFFFCEBD2) else Color(0xFF362308)
-            val ratesFg = if (isLightTheme) kw(0xFF6B3E08) else CAmber
-            val customersBg = if (isLightTheme) kw(0xFFE1F5EB) else Color(0xFF133826)
-            val customersFg = if (isLightTheme) kw(0xFF0E623D) else CGreen
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -386,7 +393,8 @@ fun HomeScreen(
                         .clickable { onNavigateToDailyRates() }
                         .testTag("header_daily_rates_button"),
                     shape = RoundedCornerShape(16.dp),
-                    color = ratesBg
+                    color = KwGoldPillBg,
+                    border = BorderStroke(1.dp, KwGoldPillBorder)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -395,8 +403,8 @@ fun HomeScreen(
                         Text(
                             text = tr("Today's Rates", "आज का भाव"),
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = ratesFg,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KwGoldText,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
@@ -412,7 +420,8 @@ fun HomeScreen(
                         .clickable { onNavigateToCustomers() }
                         .testTag("header_khata_button"),
                     shape = RoundedCornerShape(16.dp),
-                    color = customersBg
+                    color = KwRaised,
+                    border = BorderStroke(1.dp, FlatDarkBorder)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -421,8 +430,8 @@ fun HomeScreen(
                         Text(
                             text = tr("Customers", "ग्राहक"),
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = customersFg,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FlatTextPrimary,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
@@ -439,8 +448,8 @@ fun HomeScreen(
             Button(
                 onClick = onNavigateToNewBill,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = CGreenPrimary,
-                    contentColor = Color.White
+                    containerColor = KwPrimary,
+                    contentColor = KwOnPrimary
                 ),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
@@ -568,21 +577,21 @@ private fun SyncStatusPill(
     val (label, dotColor, textColor, bgColor) = when (syncState) {
         is FirestoreSyncState.Syncing -> Quadruple(
             tr("Syncing…", "सिंक…"),
-            if (isLightTheme) kw(0xFFD97706) else CAmber,
-            if (isLightTheme) kw(0xFF92400E) else CAmber,
-            if (isLightTheme) kw(0xFFFEF3C7) else Color(0xFF2E1C05)
+            KwUdhari,
+            KwUdhari,
+            KwUdhariPillBg
         )
         is FirestoreSyncState.Success, is FirestoreSyncState.Idle -> Quadruple(
             tr("Synced", "सिंक है"),
-            if (isLightTheme) kw(0xFF0E6F43) else CGreen,
-            if (isLightTheme) kw(0xFF0E6F43) else CGreen,
-            if (isLightTheme) kw(0xFFE1F5EB) else CGreenContainer
+            KwClear,
+            KwClear,
+            KwClearPillBg
         )
         is FirestoreSyncState.Error, is FirestoreSyncState.Unauthenticated -> Quadruple(
             tr("Offline", "ऑफ़लाइन"),
             FlatTextSecondary,
             FlatTextSecondary,
-            if (isLightTheme) kw(0xFFEAE8E1) else FlatDarkCard
+            KwRaised
         )
     }
 

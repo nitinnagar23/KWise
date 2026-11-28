@@ -1122,10 +1122,10 @@ fun UnifiedRecordPaymentDialog(
                         enabled = selectedCustomer != null && parsedAmount > BigDecimal.ZERO,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ColBrandGreen,
-                            contentColor = Color.White,
-                            disabledContainerColor = ColBrandGreen.copy(alpha = 0.45f),
-                            disabledContentColor = Color.White.copy(alpha = 0.8f)
+                            containerColor = com.example.ui.theme.KwPrimary,
+                            contentColor = com.example.ui.theme.KwOnPrimary,
+                            disabledContainerColor = com.example.ui.theme.KwPrimary.copy(alpha = 0.45f),
+                            disabledContentColor = com.example.ui.theme.KwOnPrimary.copy(alpha = 0.8f)
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier

@@ -1244,7 +1244,10 @@ fun LoginScreen(
                             onLoginSuccess()
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CGreenPrimary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CGreenPrimary,
+                        contentColor = com.example.ui.theme.KwOnPrimary
+                    ),
                     modifier = Modifier.testTag("confirm_store_setup_btn")
                 ) {
                     Text("Launch Register", fontWeight = FontWeight.Bold)

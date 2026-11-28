@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import com.example.util.safeStartActivity
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -304,6 +306,7 @@ fun VoiceBillFlowScreen(
 
         Scaffold(
             containerColor = FlatDarkBg,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Surface(
                     color = FlatDarkBg,
@@ -623,6 +626,7 @@ fun VoiceBillFlowScreen(
 
         Scaffold(
             containerColor = FlatDarkBg,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Surface(
                     color = FlatDarkBg,
@@ -1483,7 +1487,11 @@ fun EstimateDraftsFullScreen(
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, shareText)
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "Share Estimate"))
+                            safeStartActivity(
+                                context,
+                                Intent.createChooser(sendIntent, "Share Estimate"),
+                                "No app found to share estimate"
+                            )
                         },
                         onDelete = { onDeleteDraft(draft) }
                     )

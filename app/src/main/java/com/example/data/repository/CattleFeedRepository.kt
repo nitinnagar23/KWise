@@ -796,12 +796,7 @@ class CattleFeedRepository(private val context: Context) {
         if (effectiveRole != null) {
             requirePermission(effectiveRole, Permission.ACCESS_COLLECTIONS)
         }
-        val resolvedMode = when {
-            paymentMode.isNotBlank() && paymentMode.uppercase(Locale.ROOT) != "CASH" -> paymentMode.trim().uppercase(Locale.ROOT)
-            note.contains("[UPI]", ignoreCase = true) -> "UPI"
-            note.contains("[BANK]", ignoreCase = true) -> "BANK"
-            else -> paymentMode.trim().uppercase(Locale.ROOT).ifBlank { "CASH" }
-        }
+        val resolvedMode = resolvePaymentMode(paymentMode, note)
         val payment = PaymentEntry(
             id = UUID.randomUUID().toString(),
             date = customDateMillis ?: System.currentTimeMillis(),
@@ -1787,6 +1782,23 @@ class CattleFeedRepository(private val context: Context) {
             triggerAutoSync()
         }
         primaryUpdated
+    }
+
+    companion object {
+        private val UpiModeRegex = Regex("\\b(?:UPI|GPAY|PHONEPE|PAYTM)\\b", RegexOption.IGNORE_CASE)
+        private val BankModeRegex = Regex("\\b(?:BANK|NEFT|RTGS|IMPS|CHEQUE)\\b", RegexOption.IGNORE_CASE)
+
+        fun resolvePaymentMode(paymentMode: String, note: String): String {
+            val normalizedExplicit = paymentMode.trim().uppercase(Locale.ROOT)
+            if (normalizedExplicit.isNotBlank() && normalizedExplicit != "CASH") {
+                return normalizedExplicit
+            }
+            return when {
+                note.contains("[UPI]", ignoreCase = true) || UpiModeRegex.containsMatchIn(note) -> "UPI"
+                note.contains("[BANK]", ignoreCase = true) || BankModeRegex.containsMatchIn(note) -> "BANK"
+                else -> normalizedExplicit.ifBlank { "CASH" }
+            }
+        }
     }
 }
 

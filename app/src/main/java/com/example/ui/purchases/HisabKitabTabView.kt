@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,6 +80,7 @@ import com.example.ui.theme.FlatTextMuted
 import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
 import com.example.util.CurrencyUtils
+import com.example.util.safeStartActivity
 import com.example.util.tr
 import org.json.JSONArray
 import org.json.JSONObject
@@ -286,7 +288,7 @@ fun SuppliersDirectoryTabView(
 
             val matchesFilter = when (selectedFilter) {
                 "You owe" -> summary.balancePayable > BigDecimal.ZERO
-                "Settled" -> summary.balancePayable.compareTo(BigDecimal.ZERO) == 0
+                "Settled" -> summary.balancePayable <= BigDecimal.ZERO
                 else -> true
             }
 
@@ -524,7 +526,10 @@ fun SuppliersDirectoryTabView(
                     }
                 }
             } else {
-                items(filteredAndSorted, key = { it.wholesalerName }) { summary ->
+                itemsIndexed(
+                    items = filteredAndSorted,
+                    key = { idx, s -> "${s.wholesalerName.trim().lowercase(Locale.ROOT)}_$idx" }
+                ) { _, summary ->
                     val key = summary.wholesalerName.trim().lowercase(Locale.ROOT)
                     val meta = metadataMap[key]
                     val city = meta?.city?.takeIf { it.isNotBlank() } ?: ""
@@ -822,7 +827,7 @@ fun SupplierKhataScreen(
                     onClick = {
                         if (phone.isNotBlank()) {
                             val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
-                            context.startActivity(dialIntent)
+                            safeStartActivity(context, dialIntent, "No phone app available")
                         }
                     },
                     modifier = Modifier

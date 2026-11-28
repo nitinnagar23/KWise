@@ -172,7 +172,7 @@ fun CustomersScreen(
                             text = tr("Import", "इम्पोर्ट"),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = CGreen,
+                            color = com.example.ui.theme.KwPrimary,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -198,42 +198,43 @@ fun CustomersScreen(
                     onImportCustomers = { showImportCustomersFlow = true }
                 )
             }
-        }
 
-        // Unified extended green FAB matching Ledger -> Customers
-        if (canAddCustomer) {
-            Surface(
-                onClick = { showAddCustomerDialog = true },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 18.dp, bottom = 18.dp)
-                    .height(50.dp)
-                    .testTag("customers_add_fab"),
-                shape = RoundedCornerShape(16.dp),
-                color = kw(0xFF0E6F43),
-                contentColor = Color.White,
-                shadowElevation = 6.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Pinned Add Customer bar below list (Guidelines §10: don't float buttons over list content)
+            if (canAddCustomer) {
+                androidx.compose.material3.HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(FlatDarkBg)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = tr("Add customer", "ग्राहक जोड़ें"),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = tr("Customer", "ग्राहक"),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    androidx.compose.material3.Button(
+                        onClick = { showAddCustomerDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("customers_add_fab"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = com.example.ui.theme.KwPrimary,
+                            contentColor = com.example.ui.theme.KwOnPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = tr("Add customer", "ग्राहक जोड़ें"),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = tr("Add customer", "ग्राहक जोड़ें"),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

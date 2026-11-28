@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -176,6 +177,7 @@ fun BillingScreen(
     val customers by repository.allCustomers.collectAsState(initial = emptyList())
     val allSales by repository.allSales.collectAsState(initial = emptyList())
     val allUsers by repository.allUsers.collectAsState(initial = emptyList())
+    val settings by repository.settingsFlow.collectAsState(initial = null)
 
     val selectedCustomer by billingViewModel.selectedCustomer.collectAsState()
     val isWalkInCashCustomer by billingViewModel.isWalkInCashCustomer.collectAsState()
@@ -347,14 +349,14 @@ fun BillingScreen(
         val validItems = cartLines.mapNotNull { line ->
             val prod = activeProducts.find { it.id == line.productId } ?: return@mapNotNull null
             val bags = if (prod.isLooseOnly) 0 else line.bagsCount.coerceAtLeast(0)
-            val loose = line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO
+            val loose = (line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
             if (bags <= 0 && loose <= BigDecimal.ZERO) return@mapNotNull null
             SaleItemRequest(
                 productId = prod.id,
                 bags = bags,
                 looseKg = loose,
-                customBagPrice = if (canOverrideRate) line.customBagRateStr.toBigDecimalOrNull() else null,
-                customLoosePricePerKg = if (canOverrideRate) line.customLooseRateStr.toBigDecimalOrNull() else null
+                customBagPrice = if (canOverrideRate) line.customBagRateStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO) else null,
+                customLoosePricePerKg = if (canOverrideRate) line.customLooseRateStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO) else null
             )
         }
 
@@ -389,18 +391,6 @@ fun BillingScreen(
                 return@launch
             }
 
-            if (udhariDue > BigDecimal.ZERO && promiseDateMillis != null && canViewFullCustomer) {
-                val updatedCust = targetCustomer.copy(promiseDate = promiseDateMillis)
-                repository.saveCustomer(updatedCust, currentUser)
-                ReminderScheduler.schedulePromiseReminder(
-                    context = context,
-                    customerId = updatedCust.id,
-                    customerName = updatedCust.name,
-                    udhariAmount = CurrencyUtils.formatInr(projectedTotalUdhari),
-                    promiseDateMillis = promiseDateMillis!!
-                )
-            }
-
             try {
                 val (_, billData) = repository.recordMultiItemSale(
                     customerId = targetCustomer.id,
@@ -410,6 +400,20 @@ fun BillingScreen(
                     performedByRole = currentUser?.role,
                     customDateMillis = customBillDateMillis
                 )
+                if (udhariDue > BigDecimal.ZERO && promiseDateMillis != null && canViewFullCustomer) {
+                    val updatedCust = targetCustomer.copy(
+                        totalUdhari = billData.newTotalUdhari,
+                        promiseDate = promiseDateMillis
+                    )
+                    repository.saveCustomer(updatedCust, currentUser)
+                    ReminderScheduler.schedulePromiseReminder(
+                        context = context,
+                        customerId = updatedCust.id,
+                        customerName = updatedCust.name,
+                        udhariAmount = CurrencyUtils.formatInr(billData.newTotalUdhari),
+                        promiseDateMillis = promiseDateMillis!!
+                    )
+                }
                 billingViewModel.setGeneratedBill(billData)
             } catch (e: Exception) {
                 Toast.makeText(context, e.message ?: "Unable to save bill", Toast.LENGTH_LONG).show()
@@ -421,6 +425,7 @@ fun BillingScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Row(
                 modifier = Modifier
@@ -788,10 +793,14 @@ fun BillingScreen(
                             (selectedCustomer != null || isWalkInCashCustomer) &&
                             !isStaffBlockedByCreditLimit,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isStaffBlockedByCreditLimit) BillCrimson else BillBrandGreen,
-                            contentColor = Color.White,
-                            disabledContainerColor = BillBrandGreen.copy(alpha = 0.45f),
-                            disabledContentColor = Color.White.copy(alpha = 0.8f)
+                            containerColor = if (isStaffBlockedByCreditLimit) com.example.ui.theme.KwOverdue else com.example.ui.theme.KwPrimary,
+                            contentColor = if (isStaffBlockedByCreditLimit) {
+                                if (com.example.ui.theme.KwThemeState.isDark) Color(0xFF28060D) else Color.White
+                            } else {
+                                com.example.ui.theme.KwOnPrimary
+                            },
+                            disabledContainerColor = com.example.ui.theme.KwPrimary.copy(alpha = 0.45f),
+                            disabledContentColor = com.example.ui.theme.KwOnPrimary.copy(alpha = 0.8f)
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -2224,8 +2233,9 @@ fun BillingScreen(
             },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val configuredShopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise"
                     OutlinedButton(
-                        onClick = { BillGenerator.shareTextBill(context, bill) },
+                        onClick = { BillGenerator.shareTextBill(context, bill, configuredShopName) },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = BillBrandGreen),
                         border = BorderStroke(1.dp, BillBrandGreen)
@@ -2240,7 +2250,7 @@ fun BillingScreen(
                         )
                     }
                     Button(
-                        onClick = { BillGenerator.sharePictureBill(context, bill) },
+                        onClick = { BillGenerator.sharePictureBill(context, bill, configuredShopName) },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = BillBrandGreen, contentColor = Color.White)
                     ) {

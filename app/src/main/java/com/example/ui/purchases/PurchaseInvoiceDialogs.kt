@@ -2038,8 +2038,8 @@ private fun calculateItemLineTotal(item: PurchaseItemEditState): BigDecimal {
     val prod = item.selectedProduct ?: return BigDecimal.ZERO
     val bags = item.bagsInput.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
     val loose = item.looseKgInput.trim().toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
-    val customBag = item.customBagPriceInput.trim().toBigDecimalOrNull()
-    val customKg = item.customKgPriceInput.trim().toBigDecimalOrNull()
+    val customBag = item.customBagPriceInput.trim().toBigDecimalOrNull()?.max(BigDecimal.ZERO)
+    val customKg = item.customKgPriceInput.trim().toBigDecimalOrNull()?.max(BigDecimal.ZERO)
 
     val effectiveBag = customBag ?: if (!prod.isLooseOnly && prod.kgPerBag > BigDecimal.ONE) prod.bagSellingPrice else null
     val effectiveKg = customKg ?: if (prod.isLooseOnly || prod.kgPerBag <= BigDecimal.ONE) {

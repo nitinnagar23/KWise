@@ -211,7 +211,7 @@ fun UnifiedBillInspectorOverlay(
             BillShareScreen(
                 billData = billDataToShare!!,
                 shopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise",
-                shopUpiId = "shop@okaxis",
+                shopUpiId = settings?.shopUpiId.orEmpty(),
                 onBack = { billDataToShare = null }
             )
         }

@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import com.example.util.safeStartActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -224,6 +226,7 @@ fun PaySupplierFlowScreen(
         // ============================================================
         Scaffold(
             containerColor = FlatDarkBg,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Surface(
                     color = FlatDarkBg,
@@ -1206,7 +1209,11 @@ fun PaySupplierFlowScreen(
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, slipText)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share payment slip"))
+                    safeStartActivity(
+                        context,
+                        Intent.createChooser(shareIntent, "Share payment slip"),
+                        "No app found to share payment slip"
+                    )
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1409,6 +1416,7 @@ fun SupplierStatementScreen(
 
     Scaffold(
         containerColor = FlatDarkBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             Surface(
                 color = FlatDarkBg,
@@ -2212,7 +2220,11 @@ private fun shareOrSaveSupplierStatement(
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(sendIntent, "Share Supplier Statement"))
+        safeStartActivity(
+            context,
+            Intent.createChooser(sendIntent, "Share Supplier Statement"),
+            "No app found to share statement"
+        )
     } catch (_: Exception) {
         val fallback = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -2221,7 +2233,11 @@ private fun shareOrSaveSupplierStatement(
                 "Supplier Statement - $supplierName\nPeriod: $periodLabel\nPayable: ${CurrencyUtils.formatInr(balancePayable)}"
             )
         }
-        context.startActivity(Intent.createChooser(fallback, "Share Supplier Statement"))
+        safeStartActivity(
+            context,
+            Intent.createChooser(fallback, "Share Supplier Statement"),
+            "No app found to share statement"
+        )
     }
 }
 

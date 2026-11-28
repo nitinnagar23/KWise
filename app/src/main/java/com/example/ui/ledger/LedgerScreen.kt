@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import com.example.util.safeStartActivity
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,12 +46,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
@@ -68,6 +71,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -133,6 +137,20 @@ import com.example.ui.theme.StatusGreen
 import com.example.ui.theme.StatusGreenBg
 import com.example.ui.theme.StatusRed
 import com.example.ui.theme.StatusRedBg
+import com.example.ui.theme.KwClear
+import com.example.ui.theme.KwClearPillBg
+import com.example.ui.theme.KwClearPillBorder
+import com.example.ui.theme.KwGoldLine
+import com.example.ui.theme.KwGoldText
+import com.example.ui.theme.KwOnPrimary
+import com.example.ui.theme.KwOverdue
+import com.example.ui.theme.KwOverduePillBg
+import com.example.ui.theme.KwOverduePillBorder
+import com.example.ui.theme.KwPrimary
+import com.example.ui.theme.KwRaised
+import com.example.ui.theme.KwUdhari
+import com.example.ui.theme.KwUdhariPillBg
+import com.example.ui.theme.KwUdhariPillBorder
 import com.example.util.CurrencyUtils
 import com.example.util.tr
 import kotlinx.coroutines.launch
@@ -141,12 +159,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val LedgerBrandGreen: Color get() = kw(0xFF0E6F43)
-private val LedgerMintBg: Color get() = kw(0xFFE1F5EB)
-private val LedgerCrimson: Color get() = kw(0xFFB91C1C)
-private val LedgerCrimsonSoftBg: Color get() = kw(0xFFFDE8E8)
-private val LedgerAvatarBg: Color get() = kw(0xFFE6EEF6)
-private val LedgerAvatarText: Color get() = kw(0xFF1E3A5F)
+private val LedgerBrandGreen: Color get() = KwPrimary
+private val LedgerMintBg: Color get() = KwClearPillBg
+private val LedgerCrimson: Color get() = KwOverdue
+private val LedgerCrimsonSoftBg: Color get() = KwOverduePillBg
+private val LedgerAvatarBg: Color get() = KwRaised
+private val LedgerAvatarText: Color get() = KwGoldText
 private enum class CustomerFilterTab {
     ALL,
     UDHARI_ONLY,
@@ -439,53 +457,56 @@ fun LedgerScreen(
                     }
                 }
             }
-        }
-
-        // Extended Floating Action Button ("+ Customer", "+ New Bill", or "+ Repayment")
-        if (activeTab == 0 || activeTab == 1 || (activeTab == 2 && canAccessCollections)) {
-            Surface(
-                onClick = {
-                    when (activeTab) {
-                        0 -> showAddCustomerDialog = true
-                        1 -> onNavigateToNewBill()
-                        2 -> if (canAccessCollections) showRecordPaymentDialog = true
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 18.dp, bottom = 18.dp)
-                    .height(50.dp)
-                    .testTag("ledger_fab"),
-                shape = RoundedCornerShape(16.dp),
-                color = LedgerBrandGreen,
-                contentColor = Color.White,
-                shadowElevation = 6.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Pinned bottom action bar above nav bar (Guidelines §10: don't float buttons over list content)
+            if (activeTab == 0 || activeTab == 1 || (activeTab == 2 && canAccessCollections)) {
+                HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(FlatDarkBg)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = when (activeTab) {
-                            0 -> "Add Customer"
-                            1 -> "New Bill"
-                            else -> "Record Repayment"
+                    Button(
+                        onClick = {
+                            when (activeTab) {
+                                0 -> showAddCustomerDialog = true
+                                1 -> onNavigateToNewBill()
+                                2 -> if (canAccessCollections) showRecordPaymentDialog = true
+                            }
                         },
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = when (activeTab) {
-                            0 -> tr("Customer", "ग्राहक")
-                            1 -> tr("New bill", "नया बिल")
-                            else -> tr("Repayment", "वसूली")
-                        },
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = Color.White
-                    )
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("ledger_fab"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KwPrimary,
+                            contentColor = KwOnPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = when (activeTab) {
+                                0 -> "Add Customer"
+                                1 -> "New Bill"
+                                else -> "Record Repayment"
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = when (activeTab) {
+                                0 -> tr("Add customer", "ग्राहक जोड़ें")
+                                1 -> tr("New bill", "नया बिल")
+                                else -> tr("Record repayment", "वसूली दर्ज करें")
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -561,76 +582,87 @@ fun CustomersTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Total market udhari Card (Tap card to reveal/hide; no eye icons per user request)
+        // Total market udhari Hero Card (Guidelines §4 & §6: 2px wheat gold top hairline, normal hero text color)
         if (canViewCustomerFull) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 6.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable { hideTotalUdhari = !hideTotalUdhari }
                     .testTag("toggle_total_udhari_button"),
                 shape = RoundedCornerShape(18.dp),
                 color = FlatDarkCard,
                 border = BorderStroke(1.dp, FlatDarkBorder)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Thin 2px wheat gold accent line across top of Total market udhari hero card (§6 #2)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(KwGoldLine)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = tr("Total market udhari", "कुल बाज़ार उधारी"),
-                            fontSize = 13.sp,
-                            color = FlatTextSecondary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = if (hideTotalUdhari) "₹ ••••" else CurrencyUtils.formatInr(totalOutstandingUdhari),
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.3).sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = LedgerCrimson,
-                            modifier = Modifier.testTag("total_market_udhari_text")
-                        )
-                    }
+                        Column(
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = tr("Total market udhari", "कुल बाज़ार उधारी"),
+                                fontSize = 13.sp,
+                                color = FlatTextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (hideTotalUdhari) "₹ ••••" else CurrencyUtils.formatInr(totalOutstandingUdhari),
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.5).sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = FlatTextPrimary,
+                                modifier = Modifier.testTag("total_market_udhari_text")
+                            )
+                        }
 
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = LedgerCrimsonSoftBg
-                    ) {
-                        Text(
-                            text = "$dueAccountsCount ${tr("accounts due", "खाते बाकी")}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = LedgerCrimson,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = KwUdhariPillBg,
+                            border = BorderStroke(1.dp, KwUdhariPillBorder)
+                        ) {
+                            Text(
+                                text = "$dueAccountsCount ${tr("accounts due", "खाते बाकी")}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = KwUdhari,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Search Input
+        // Search Input (Raised surface with Secondary text placeholder per Guidelines §7 Known Limits)
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             placeholder = {
                 Text(
                     text = tr("Search name, village, phone...", "नाम, गाँव, फ़ोन खोजें..."),
-                    color = FlatTextMuted,
-                    fontSize = 14.sp
+                    color = FlatTextSecondary,
+                    fontSize = 14.5.sp
                 )
             },
             leadingIcon = {
@@ -649,9 +681,9 @@ fun CustomersTab(
             },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = FlatDarkCard,
-                unfocusedContainerColor = FlatDarkCard,
-                focusedBorderColor = LedgerBrandGreen,
+                focusedContainerColor = KwRaised,
+                unfocusedContainerColor = KwRaised,
+                focusedBorderColor = KwPrimary,
                 unfocusedBorderColor = FlatDarkBorder,
                 focusedTextColor = FlatTextPrimary,
                 unfocusedTextColor = FlatTextPrimary
@@ -680,12 +712,12 @@ fun CustomersTab(
                 // "All" pill
                 val isAll = filterTab == CustomerFilterTab.ALL
                 val allPillBg by animateColorAsState(
-                    targetValue = if (isAll) LedgerBrandGreen else FlatDarkCard,
+                    targetValue = if (isAll) KwPrimary else FlatDarkCard,
                     animationSpec = tween(durationMillis = 150),
                     label = "allPillBg"
                 )
                 val allPillFg by animateColorAsState(
-                    targetValue = if (isAll) Color.White else FlatTextPrimary,
+                    targetValue = if (isAll) KwOnPrimary else FlatTextPrimary,
                     animationSpec = tween(durationMillis = 150),
                     label = "allPillFg"
                 )
@@ -702,8 +734,8 @@ fun CustomersTab(
                     ) {
                         Text(
                             text = tr("All", "सभी"),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = allPillFg,
                             maxLines = 1,
                             softWrap = false,
@@ -712,15 +744,15 @@ fun CustomersTab(
                     }
                 }
 
-                // "Udhari only" pill
+                // "Udhari only" pill (Terracotta semantic)
                 val isUdhariOnly = filterTab == CustomerFilterTab.UDHARI_ONLY
                 val udhariPillBg by animateColorAsState(
-                    targetValue = if (isUdhariOnly) LedgerCrimson else LedgerCrimsonSoftBg,
+                    targetValue = if (isUdhariOnly) KwUdhari else KwUdhariPillBg,
                     animationSpec = tween(durationMillis = 150),
                     label = "udhariPillBg"
                 )
                 val udhariPillFg by animateColorAsState(
-                    targetValue = if (isUdhariOnly) Color.White else LedgerCrimson,
+                    targetValue = if (isUdhariOnly) KwOnPrimary else KwUdhari,
                     animationSpec = tween(durationMillis = 150),
                     label = "udhariPillFg"
                 )
@@ -730,6 +762,7 @@ fun CustomersTab(
                     },
                     shape = RoundedCornerShape(50),
                     color = udhariPillBg,
+                    border = if (isUdhariOnly) null else BorderStroke(1.dp, KwUdhariPillBorder),
                     modifier = Modifier
                         .height(36.dp)
                         .testTag("filter_udhari_checkbox")
@@ -740,8 +773,8 @@ fun CustomersTab(
                     ) {
                         Text(
                             text = tr("Udhari only", "केवल उधारी"),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = udhariPillFg,
                             maxLines = 1,
                             softWrap = false,
@@ -750,15 +783,15 @@ fun CustomersTab(
                     }
                 }
 
-                // "Clear" pill
+                // "Clear" pill (Jade semantic)
                 val isClearOnly = filterTab == CustomerFilterTab.CLEAR
                 val clearPillBg by animateColorAsState(
-                    targetValue = if (isClearOnly) LedgerBrandGreen else LedgerMintBg,
+                    targetValue = if (isClearOnly) KwClear else KwClearPillBg,
                     animationSpec = tween(durationMillis = 150),
                     label = "clearPillBg"
                 )
                 val clearPillFg by animateColorAsState(
-                    targetValue = if (isClearOnly) Color.White else LedgerBrandGreen,
+                    targetValue = if (isClearOnly) KwOnPrimary else KwClear,
                     animationSpec = tween(durationMillis = 150),
                     label = "clearPillFg"
                 )
@@ -768,6 +801,7 @@ fun CustomersTab(
                     },
                     shape = RoundedCornerShape(50),
                     color = clearPillBg,
+                    border = if (isClearOnly) null else BorderStroke(1.dp, KwClearPillBorder),
                     modifier = Modifier.height(36.dp)
                 ) {
                     Box(
@@ -776,8 +810,8 @@ fun CustomersTab(
                     ) {
                         Text(
                             text = tr("Clear", "क्लियर"),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = clearPillFg,
                             maxLines = 1,
                             softWrap = false,
@@ -824,7 +858,7 @@ fun CustomersTab(
         }
 
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 92.dp, top = 6.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (filteredCustomers.isEmpty()) {
@@ -852,7 +886,7 @@ fun CustomersTab(
                         onCallClick = {
                             if (customer.phone.isNotBlank()) {
                                 val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${customer.phone}"))
-                                context.startActivity(intent)
+                                safeStartActivity(context, intent, "No phone app available")
                             }
                         }
                     )
@@ -883,33 +917,60 @@ fun CustomerCardItem(
     val statusChip = remember(customer) { getCustomerStatusChip(customer) }
     val initials = remember(customer.name) { customerInitials(customer.name) }
 
-    val (badgeText, badgeBg, badgeTextColor) = remember(customer, statusChip, criticalThreshold) {
-        if (customer.totalUdhari <= BigDecimal.ZERO) {
-            Triple("Clear", LedgerMintBg, LedgerBrandGreen)
-        } else {
-            val todayStart = com.example.util.ShopAnalytics.getStartOfTodayMillis(System.currentTimeMillis())
-            val promiseDate = customer.promiseDate
-            if (promiseDate != null) {
-                val promiseDayStart = com.example.util.ShopAnalytics.getStartOfTodayMillis(promiseDate)
-                val diffDays = ((todayStart - promiseDayStart) / (24L * 60L * 60L * 1000L)).toInt()
-                when {
-                    diffDays > 0 -> Triple("Overdue $diffDays ${if (diffDays == 1) "day" else "days"}", LedgerCrimson, Color.White)
-                    diffDays == 0 -> Triple("Due today", LedgerCrimsonSoftBg, LedgerCrimson)
-                    else -> {
-                        val dueIn = -diffDays
-                        Triple("Due $dueIn ${if (dueIn == 1) "day" else "days"}", LedgerCrimsonSoftBg, LedgerCrimson)
-                    }
-                }
-            } else if (statusChip == CustomerStatusChip.OVER_LIMIT || customer.totalUdhari >= criticalThreshold) {
-                Triple(
-                    if (statusChip == CustomerStatusChip.OVER_LIMIT) "Over limit" else "Overdue",
-                    LedgerCrimson,
-                    Color.White
-                )
-            } else {
-                Triple("Has Udhari", LedgerCrimsonSoftBg, LedgerCrimson)
-            }
+    // Guidelines §4 & §5: Clear (Jade + Check), Has Udhari (Terracotta + Clock), Overdue (Ruby + Warning)
+    val isClearState = customer.totalUdhari <= BigDecimal.ZERO
+    val todayStart = remember { com.example.util.ShopAnalytics.getStartOfTodayMillis(System.currentTimeMillis()) }
+    val diffDaysFromPromise = remember(customer.promiseDate, todayStart) {
+        customer.promiseDate?.let { promiseDate ->
+            val promiseDayStart = com.example.util.ShopAnalytics.getStartOfTodayMillis(promiseDate)
+            ((todayStart - promiseDayStart) / (24L * 60L * 60L * 1000L)).toInt()
         }
+    }
+    val isOverdueState = !isClearState && (
+        (diffDaysFromPromise != null && diffDaysFromPromise > 0) ||
+            statusChip == CustomerStatusChip.OVER_LIMIT ||
+            customer.totalUdhari >= criticalThreshold
+        )
+
+    val badgeText = when {
+        isClearState -> tr("Clear", "क्लियर")
+        diffDaysFromPromise != null && diffDaysFromPromise > 0 ->
+            tr(
+                "Overdue $diffDaysFromPromise ${if (diffDaysFromPromise == 1) "day" else "days"}",
+                "बकाया $diffDaysFromPromise दिन"
+            )
+        diffDaysFromPromise != null && diffDaysFromPromise == 0 -> tr("Due today", "आज बाकी")
+        diffDaysFromPromise != null && diffDaysFromPromise < 0 -> {
+            val dueIn = -diffDaysFromPromise
+            tr(
+                "Due $dueIn ${if (dueIn == 1) "day" else "days"}",
+                "$dueIn दिन में देय"
+            )
+        }
+        statusChip == CustomerStatusChip.OVER_LIMIT -> tr("Over limit", "लिमिट पार")
+        customer.totalUdhari >= criticalThreshold -> tr("Overdue", "बकाया")
+        else -> tr("Has Udhari", "उधारी है")
+    }
+
+    val statusColor = when {
+        isClearState -> KwClear
+        isOverdueState -> KwOverdue
+        else -> KwUdhari
+    }
+    val badgeBg = when {
+        isClearState -> KwClearPillBg
+        isOverdueState -> KwOverduePillBg
+        else -> KwUdhariPillBg
+    }
+    val badgeBorder = when {
+        isClearState -> KwClearPillBorder
+        isOverdueState -> KwOverduePillBorder
+        else -> KwUdhariPillBorder
+    }
+    val statusIcon = when {
+        isClearState -> Icons.Default.CheckCircle
+        isOverdueState -> Icons.Default.Warning
+        else -> Icons.Default.Schedule
     }
 
     Surface(
@@ -928,30 +989,31 @@ fun CustomerCardItem(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 2-Letter Initials Avatar Circle
+            // 2-Letter Initials Avatar Circle (Guidelines §6 #2: Wheat gold initials on Raised)
             Box(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(LedgerAvatarBg),
+                    .background(KwRaised)
+                    .border(1.dp, FlatDarkBorder, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = initials,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    color = LedgerAvatarText
+                    color = KwGoldText
                 )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Name & Village · Phone
+            // Name & Village · Father's Name · Phone
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = customer.name,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = FlatTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -972,7 +1034,7 @@ fun CustomerCardItem(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subText,
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         color = FlatTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -982,42 +1044,57 @@ fun CustomerCardItem(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // Per-Customer Amount (NEVER hidden for Admin/Manager) + Concentric Status Pill
+            // Right-side Amount colored with its Status Color (§4) + Status Pill (§5 recipe)
             Column(horizontalAlignment = Alignment.End) {
                 if (canViewCustomerFull) {
                     Text(
                         text = if (customer.totalUdhari <= BigDecimal.ZERO) {
-                            "₹ 0"
+                            "₹0"
                         } else {
                             CurrencyUtils.formatInr(customer.totalUdhari)
                         },
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = FlatTextPrimary
+                        color = statusColor
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                 }
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = badgeBg
+                    shape = RoundedCornerShape(50),
+                    color = badgeBg,
+                    border = BorderStroke(1.dp, badgeBorder)
                 ) {
-                    Text(
-                        text = if (!canViewCustomerFull) {
-                            tr(statusChip.labelEn, statusChip.labelHi)
-                        } else {
-                            badgeText
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = badgeTextColor,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = statusIcon,
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (!canViewCustomerFull) {
+                                tr(statusChip.labelEn, statusChip.labelHi)
+                            } else {
+                                badgeText
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = statusColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

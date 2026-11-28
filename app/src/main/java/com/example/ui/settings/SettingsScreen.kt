@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -517,16 +518,17 @@ fun SettingsScreen(
     val role = currentUser?.role
     val canManageShopProfile = can(role, Permission.MANAGE_SHOP_PROFILE)
 
-    val greenIconTint = if (isLightTheme) kw(0xFF15803D) else CGreen
-    val greenIconBg = if (isLightTheme) kw(0xFFDCFCE7) else Color(0xFF133826)
-    val redIconTint = if (isLightTheme) kw(0xFFB91C1C) else CRedUdhari
-    val redIconBg = if (isLightTheme) kw(0xFFFEE2E2) else Color(0xFF331416)
-    val amberIconTint = if (isLightTheme) kw(0xFFB45309) else CAmber
-    val amberIconBg = if (isLightTheme) kw(0xFFFEF3C7) else Color(0xFF362308)
-    val blueIconTint = if (isLightTheme) kw(0xFF1D4ED8) else Color(0xFF38BDF8)
-    val blueIconBg = if (isLightTheme) kw(0xFFDBEAFE) else Color(0xFF0C2B4E)
-    val purpleIconTint = if (isLightTheme) kw(0xFF6D28D9) else Color(0xFFA78BFA)
-    val purpleIconBg = if (isLightTheme) kw(0xFFEDE9FE) else Color(0xFF281B46)
+    // Guidelines §10: Neutral icon tiles in Settings; keep color strictly for badges (3 due, 2 low, 2 new)
+    val greenIconTint = FlatTextSecondary
+    val greenIconBg = com.example.ui.theme.KwRaised
+    val redIconTint = com.example.ui.theme.KwOverdue
+    val redIconBg = com.example.ui.theme.KwOverduePillBg
+    val amberIconTint = com.example.ui.theme.KwUdhari
+    val amberIconBg = com.example.ui.theme.KwUdhariPillBg
+    val blueIconTint = FlatTextSecondary
+    val blueIconBg = com.example.ui.theme.KwRaised
+    val purpleIconTint = FlatTextSecondary
+    val purpleIconBg = com.example.ui.theme.KwRaised
 
     // 8-Tile SHOP HUB Grid — all tiles share one unified green icon tile style
     val hubTiles = buildList {
@@ -681,7 +683,7 @@ fun SettingsScreen(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(kw(0xFF16A34A)),
+                        .background(com.example.ui.theme.KwPrimary),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
@@ -822,7 +824,8 @@ fun SettingsScreen(
                     modifier = Modifier
                         .size(52.dp)
                         .clip(CircleShape)
-                        .background(greenIconBg)
+                        .background(com.example.ui.theme.KwRaised)
+                        .border(1.dp, FlatDarkBorder, CircleShape)
                         .clickable(enabled = canManageShopProfile) {
                             adminNameInput = currentUser?.name ?: ""
                             showEditProfileDialog = true
@@ -831,7 +834,7 @@ fun SettingsScreen(
                 ) {
                     Text(
                         text = displayInitial,
-                        color = greenIconTint,
+                        color = com.example.ui.theme.KwGoldText,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -1005,29 +1008,34 @@ fun SettingsScreen(
 
                                 if (tile.badge != null) {
                                     val badgeBg = when (tile.badgeStyle) {
-                                        HubBadgeStyle.URGENT_RED -> kw(0xFF881313)
-                                        HubBadgeStyle.WARNING_AMBER -> if (isLightTheme) kw(0xFFFEF3C7) else Color(0xFF3B2506)
+                                        HubBadgeStyle.URGENT_RED -> com.example.ui.theme.KwOverduePillBg
+                                        HubBadgeStyle.WARNING_AMBER -> com.example.ui.theme.KwUdhariPillBg
+                                    }
+                                    val badgeBorder = when (tile.badgeStyle) {
+                                        HubBadgeStyle.URGENT_RED -> com.example.ui.theme.KwOverduePillBorder
+                                        HubBadgeStyle.WARNING_AMBER -> com.example.ui.theme.KwUdhariPillBorder
                                     }
                                     val badgeFg = when (tile.badgeStyle) {
-                                        HubBadgeStyle.URGENT_RED -> Color.White
-                                        HubBadgeStyle.WARNING_AMBER -> if (isLightTheme) kw(0xFF92400E) else CAmber
+                                        HubBadgeStyle.URGENT_RED -> com.example.ui.theme.KwOverdue
+                                        HubBadgeStyle.WARNING_AMBER -> com.example.ui.theme.KwUdhari
                                     }
                                     Surface(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(top = 6.dp, end = 6.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = badgeBg
+                                        shape = RoundedCornerShape(50),
+                                        color = badgeBg,
+                                        border = BorderStroke(1.dp, badgeBorder)
                                     ) {
                                         Text(
                                             text = tile.badge,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 11.sp,
+                                                fontSize = 11.5.sp,
                                                 fontFeatureSettings = "tnum"
                                             ),
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = badgeFg,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                         )
                                     }
                                 }
@@ -1464,9 +1472,12 @@ fun SettingsScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CGreenPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = com.example.ui.theme.KwPrimary,
+                        contentColor = com.example.ui.theme.KwOnPrimary
+                    )
                 ) {
-                    Text(tr("Save", "सेव करें"), color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(tr("Save", "सेव करें"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

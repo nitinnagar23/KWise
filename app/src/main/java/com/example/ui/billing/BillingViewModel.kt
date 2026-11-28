@@ -95,10 +95,11 @@ class BillingViewModel : ViewModel() {
         if (existingIdx >= 0) {
             val current = cartLines[existingIdx]
             if (prod.isLooseOnly) {
-                val nextKg = (current.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).add(BigDecimal.ONE)
+                val nextKg = (current.looseKgStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO)
+                    .add(BigDecimal.ONE)
                 cartLines[existingIdx] = current.copy(looseKgStr = nextKg.stripTrailingZeros().toPlainString())
             } else {
-                cartLines[existingIdx] = current.copy(bagsCount = current.bagsCount + 1)
+                cartLines[existingIdx] = current.copy(bagsCount = current.bagsCount.coerceAtLeast(0) + 1)
             }
         } else {
             cartLines.add(
@@ -119,16 +120,16 @@ class BillingViewModel : ViewModel() {
         return cartLines.mapNotNull { line ->
             val prod = activeProducts.find { it.id == line.productId } ?: return@mapNotNull null
             val effectiveBags = if (prod.isLooseOnly) 0 else line.bagsCount.coerceAtLeast(0)
-            val looseKg = line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO
-            val totalKg = prod.kgPerBag.multiply(BigDecimal(effectiveBags)).add(looseKg)
+            val looseKg = (line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+            val totalKg = prod.safeKgPerBag.multiply(BigDecimal(effectiveBags)).add(looseKg)
 
             val bagRate = if (allowOverride) {
-                line.customBagRateStr.toBigDecimalOrNull() ?: prod.bagSellingPrice
+                (line.customBagRateStr.toBigDecimalOrNull() ?: prod.bagSellingPrice).max(BigDecimal.ZERO)
             } else {
                 prod.bagSellingPrice
             }
             val looseRate = if (allowOverride) {
-                line.customLooseRateStr.toBigDecimalOrNull() ?: prod.effectiveLooseRatePerKg
+                (line.customLooseRateStr.toBigDecimalOrNull() ?: prod.effectiveLooseRatePerKg).max(BigDecimal.ZERO)
             } else {
                 prod.effectiveLooseRatePerKg
             }
