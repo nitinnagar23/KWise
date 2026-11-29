@@ -217,6 +217,9 @@ private object RateDisplayPrefs {
     }
 }
 
+fun loadProductRateDisplayConfig(context: Context, product: Product): RateCardDisplayConfig =
+    RateDisplayPrefs.load(context, product)
+
 @Composable
 fun DailyRatesScreen(
     repository: CattleFeedRepository,

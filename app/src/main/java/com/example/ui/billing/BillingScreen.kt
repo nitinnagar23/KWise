@@ -1,21 +1,11 @@
 package com.example.ui.billing
 
-import android.app.Activity
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
-import android.content.Intent
-import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,51 +17,30 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,85 +51,78 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.repository.CattleFeedRepository
 import com.example.data.repository.SaleItemRequest
+import com.example.model.BillData
+import com.example.model.BillItem
 import com.example.model.Customer
-import com.example.model.CustomerStatusChip
 import com.example.model.Permission
 import com.example.model.Product
-import com.example.model.Role
 import com.example.model.User
 import com.example.model.can
-import com.example.model.getCustomerStatusChip
-import com.example.model.isCustomerCreditBlocked
 import com.example.reminder.ReminderScheduler
-import com.example.ui.home.QuickAddCustomerDialog
-import com.example.ui.theme.CAmber
-import com.example.ui.theme.CAmberBg
-import com.example.ui.theme.CAmberBorder
-import com.example.ui.theme.CGreen
-import com.example.ui.theme.CRedUdhari
-import com.example.ui.theme.CRedUdhariBg
-import com.example.ui.theme.FlatDarkBg
-import com.example.ui.theme.FlatDarkBorder
-import com.example.ui.theme.FlatDarkCard
-import com.example.ui.theme.FlatDarkInput
-import com.example.ui.theme.FlatDarkSurface
-import com.example.ui.theme.FlatTextMuted
-import com.example.ui.theme.FlatTextPrimary
-import com.example.ui.theme.FlatTextSecondary
-import com.example.ui.theme.kw
-import com.example.ui.theme.pickerThemedContext
+import com.example.ui.components.KwPrimaryButton
+import com.example.ui.components.KwSecondaryButton
+import com.example.ui.components.KwSegmentedControl
+import com.example.ui.estimate.VoiceBillFlowScreen
+import com.example.ui.ledger.AddOrEditCustomerScreen
+import com.example.ui.rates.loadProductRateDisplayConfig
+import com.example.ui.theme.KwBg
+import com.example.ui.theme.KwBorder
+import com.example.ui.theme.KwCard
+import com.example.ui.theme.KwPrimary
+import com.example.ui.theme.KwRaised
+import com.example.ui.theme.KwText
+import com.example.ui.theme.KwTextMuted
+import com.example.ui.theme.KwTextSecondary
+import com.example.ui.theme.KwTokens
+import com.example.ui.theme.KwUdhari
+import com.example.ui.theme.KwUdhariPillBg
+import com.example.ui.theme.KwUdhariPillBorder
+import com.example.ui.theme.TabularNumsFeature
+import com.example.ui.theme.forBilingualText
 import com.example.util.BillGenerator
 import com.example.util.CurrencyUtils
-import com.example.util.SecurityUtils
+import com.example.util.ShopAnalytics
 import com.example.util.tr
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val BillBrandGreen: Color get() = kw(0xFF0E6F43)
-private val BillMintPillBg: Color get() = kw(0xFFE1F5EB)
-private val BillCrimson: Color get() = kw(0xFFB91C1C)
-private val BillCrimsonSoftBg: Color get() = kw(0xFFFDE8E8)
-
-private val TrailingPackSizeRegex = Regex("\\s*(?:\\(\\s*\\d+(?:\\.\\d+)?\\s*(?:kg|kgs|kilo|g|gm|l|ltr)\\s*\\)|\\b\\d+(?:\\.\\d+)?\\s*(?:kg|kgs)\\b)\\s*$", RegexOption.IGNORE_CASE)
-
-private fun splitProductDisplayAndPack(product: Product): Pair<String, String> {
-    val cleanedName = product.feedName
-        .replace(TrailingPackSizeRegex, "")
-        .trim()
-        .ifBlank { product.feedName.trim() }
-
-    val packSubtitle = if (product.isLooseOnly) {
-        "Loose · ${CurrencyUtils.formatInr(product.effectiveLooseRatePerKg)}/kg"
-    } else {
-        val kgStr = product.safeKgPerBag.stripTrailingZeros().toPlainString()
-        "${kgStr}kg · ${CurrencyUtils.formatInr(product.bagSellingPrice)}"
-    }
-    return cleanedName to packSubtitle
+private enum class NewSaleBillStep {
+    EDIT,
+    REVIEW,
+    SAVED
 }
 
+private data class EditLineTarget(
+    val product: Product,
+    val existingLine: BillCartLine?,
+    val autoFocusPrice: Boolean
+)
+
+/**
+ * KhataWise New Sale Bill (Guidelines v1.0):
+ * 1. New sale bill (Step 1)
+ * 2. Select customer sheet (Sheet 2) + existing Add/Edit Customer screen
+ * 3. Add items sheet (Sheet 3)
+ * 4. Edit item line sheet (Sheet 4)
+ * 5. Review & pay (Step 5)
+ * 6. Saved & share with 5-second Undo + UPI QR (Step 6)
+ */
 @Composable
 fun BillingScreen(
     repository: CattleFeedRepository,
@@ -168,43 +130,54 @@ fun BillingScreen(
     onBack: () -> Unit,
     billingViewModel: BillingViewModel = viewModel()
 ) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val products by repository.allProducts.collectAsState(initial = emptyList())
     val customers by repository.allCustomers.collectAsState(initial = emptyList())
     val allSales by repository.allSales.collectAsState(initial = emptyList())
-    val allUsers by repository.allUsers.collectAsState(initial = emptyList())
+    val allPayments by repository.allPayments.collectAsState(initial = emptyList())
     val settings by repository.settingsFlow.collectAsState(initial = null)
 
     val selectedCustomer by billingViewModel.selectedCustomer.collectAsState()
-    val isWalkInCashCustomer by billingViewModel.isWalkInCashCustomer.collectAsState()
-    val customerSearchQuery by billingViewModel.customerSearchQuery.collectAsState()
+    val isWalkInCash by billingViewModel.isWalkInCashCustomer.collectAsState()
     val paidAmountStr by billingViewModel.paidAmountStr.collectAsState()
-    val selectedPayMode by billingViewModel.selectedPayMode.collectAsState()
     val promiseDateMillis by billingViewModel.promiseDateMillis.collectAsState()
     val customBillDateMillis by billingViewModel.customBillDateMillis.collectAsState()
+    val customBillNumber by billingViewModel.customBillNumber.collectAsState()
+    val shippingStr by billingViewModel.shippingStr.collectAsState()
+    val billDiscountMode by billingViewModel.billDiscountMode.collectAsState()
+    val billDiscountStr by billingViewModel.billDiscountStr.collectAsState()
+    val paymentType by billingViewModel.paymentType.collectAsState()
+    val privateNotes by billingViewModel.privateNotes.collectAsState()
+    val notePhotoUri by billingViewModel.notePhotoUri.collectAsState()
     val generatedBill by billingViewModel.generatedBill.collectAsState()
+    val lastSavedSaleIds by billingViewModel.lastSavedSaleIds.collectAsState()
+    val lastSavedCustomerId by billingViewModel.lastSavedCustomerId.collectAsState()
     val cartLines = billingViewModel.cartLines
 
-    var showAddCustomerDialog by remember { mutableStateOf(false) }
-    var showOverLimitConfirmDialog by remember { mutableStateOf(false) }
-    var showBillTimingDialog by remember { mutableStateOf(false) }
-    var showRateOverrideLineId by remember { mutableStateOf<String?>(null) }
-    var showCustomerPicker by remember { mutableStateOf(false) }
-    var productSearchQuery by remember { mutableStateOf("") }
-    var showAllProducts by remember { mutableStateOf(false) }
+    var currentStep by remember { mutableStateOf(NewSaleBillStep.EDIT) }
+    var showSelectCustomerSheet by remember { mutableStateOf(false) }
+    var showAddItemsSheet by remember { mutableStateOf(false) }
+    var editLineTarget by remember { mutableStateOf<EditLineTarget?>(null) }
+    var showDiscardSheet by remember { mutableStateOf(false) }
+    var showEditHeaderDialog by remember { mutableStateOf(false) }
+    var showAddCustomerScreen by remember { mutableStateOf(false) }
+    var showVoiceScreen by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
 
     val canOverrideRate = can(currentUser?.role, Permission.OVERRIDE_BILL_RATE)
     val canViewFullCustomer = can(currentUser?.role, Permission.VIEW_CUSTOMER_FULL)
+    val gstEnabled = settings?.shopGstin?.isNotBlank() == true
+    val shopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise"
+    val shopUpiId = settings?.shopUpiId.orEmpty()
 
-    // Rank products by actual sales frequency (most frequently sold first)
+    // Active products ranked by sales frequency (most sold first, then A–Z)
     val activeProducts = remember(products, allSales) {
         val active = products.filter { !it.isDeleted }
         if (allSales.isEmpty()) {
-            active
+            active.sortedBy { it.feedName.lowercase(Locale.ROOT) }
         } else {
             val freqMap = HashMap<String, Int>()
             allSales.forEach { sale ->
@@ -214,193 +187,229 @@ fun BillingScreen(
             }
             active.sortedWith(
                 compareByDescending<Product> { freqMap[it.id] ?: 0 }
-                    .thenBy { it.feedName.lowercase(Locale.getDefault()) }
+                    .thenBy { it.feedName.lowercase(Locale.ROOT) }
             )
         }
     }
 
-    val filteredFeedProducts = remember(activeProducts, productSearchQuery) {
-        if (productSearchQuery.isBlank()) activeProducts
-        else activeProducts.filter { it.feedName.contains(productSearchQuery.trim(), ignoreCase = true) }
+    // Live customer insights so overdue ruby rule matches Ledger identically
+    val overdueCustomerIds = remember(customers, allSales, allPayments) {
+        ShopAnalytics.computeCustomerInsights(customers, allSales, allPayments)
+            .filter { it.isOverdue }
+            .map { it.customer.id }
+            .toSet()
     }
 
-    val displayedGridProducts = remember(filteredFeedProducts, productSearchQuery, showAllProducts) {
-        if (productSearchQuery.isNotBlank() || showAllProducts) {
-            filteredFeedProducts
-        } else {
-            filteredFeedProducts.take(6)
-        }
+    // Keep selectedCustomer synced with latest Room snapshot
+    val liveSelectedCustomer = remember(selectedCustomer, customers) {
+        val id = selectedCustomer?.id ?: return@remember null
+        customers.firstOrNull { it.id == id } ?: selectedCustomer
+    }
+    val isSelectedCustomerOverdue = liveSelectedCustomer?.id?.let { overdueCustomerIds.contains(it) } == true
+
+    val rateConfigProvider: (Product) -> com.example.ui.rates.RateCardDisplayConfig = remember(context) {
+        { prod -> loadProductRateDisplayConfig(context, prod) }
     }
 
-    // Recent customers ordered by latest sale timestamp, then updatedAt
-    val recentCustomers = remember(customers, allSales, customerSearchQuery) {
-        val active = customers.filter { !it.isDeleted }
-        val latestSaleByCustomer = HashMap<String, Long>()
-        allSales.forEach { sale ->
-            if (!sale.isDeleted) {
-                val prev = latestSaleByCustomer[sale.customerId] ?: 0L
-                if (sale.date > prev) latestSaleByCustomer[sale.customerId] = sale.date
-            }
-        }
-        val sorted = active.sortedWith(
-            compareByDescending<Customer> { latestSaleByCustomer[it.id] ?: 0L }
-                .thenByDescending { it.updatedAt }
-        )
-        if (customerSearchQuery.isBlank()) {
-            sorted.take(12)
-        } else {
-            val q = customerSearchQuery.trim()
-            sorted.filter {
-                it.name.contains(q, ignoreCase = true) ||
-                    it.village.contains(q, ignoreCase = true) ||
-                    it.phone.contains(q) ||
-                    it.fatherName.contains(q, ignoreCase = true)
-            }.take(12)
-        }
-    }
+    val detailedLines = billingViewModel.calculateDetailedCartLines(
+        activeProducts = activeProducts,
+        actorRole = currentUser?.role,
+        rateConfigProvider = rateConfigProvider
+    )
 
-    val lineCalculations = billingViewModel.calculateCartLines(activeProducts, currentUser?.role)
+    val itemsSubtotal = detailedLines.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.third.lineTotal) }
+    val validLineCount = detailedLines.count { it.third.quantity > BigDecimal.ZERO }
+    val hasZeroPriceLine = detailedLines.any { it.third.quantity > BigDecimal.ZERO && it.third.effectiveUnitPrice <= BigDecimal.ZERO }
 
-    val grandTotal = lineCalculations.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.third.second) }
-    val paidAmount = when {
-        isWalkInCashCustomer -> grandTotal
-        selectedPayMode == "FULL" -> grandTotal
-        selectedPayMode == "HALF" -> grandTotal.divide(BigDecimal("2"), 0, RoundingMode.HALF_UP)
-        selectedPayMode == "UDHARI" -> BigDecimal.ZERO
+    val shippingVal = (shippingStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+    val billDiscountVal = (billDiscountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+    val rawReceivedInput = when {
+        isWalkInCash -> itemsSubtotal.add(shippingVal) // exact billAmount handled inside computeBillSummary
+        paymentType == BillPaymentType.UNPAID && currentStep == NewSaleBillStep.REVIEW -> BigDecimal.ZERO
         else -> (paidAmountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     }
-    val udhariDue = if (isWalkInCashCustomer) BigDecimal.ZERO else grandTotal.subtract(paidAmount).max(BigDecimal.ZERO)
 
-    // Credit guard calculations (creditLimit > 0 means active limit; 0 means no limit)
-    val currentCustomerUdhari = selectedCustomer?.totalUdhari ?: BigDecimal.ZERO
-    val customerCreditLimit = selectedCustomer?.creditLimit ?: BigDecimal.ZERO
-    val hasCreditLimit = !isWalkInCashCustomer && selectedCustomer != null && customerCreditLimit > BigDecimal.ZERO
-    val projectedTotalUdhari = currentCustomerUdhari.add(udhariDue)
-    val remainingCreditBeforeBill = if (hasCreditLimit) customerCreditLimit.subtract(currentCustomerUdhari) else BigDecimal.ZERO
-    val remainingCreditAfterBill = if (hasCreditLimit) customerCreditLimit.subtract(projectedTotalUdhari) else BigDecimal.ZERO
-    val isExceedingCreditLimit = !isWalkInCashCustomer &&
-        selectedCustomer != null &&
-        isCustomerCreditBlocked(selectedCustomer!!, udhariDue)
-    val isStaffBlockedByCreditLimit = isExceedingCreditLimit && currentUser?.role == Role.STAFF
+    val billSummary = computeBillSummary(
+        itemsSubtotal = itemsSubtotal,
+        shippingRupees = shippingVal,
+        billDiscountMode = billDiscountMode,
+        billDiscountValue = billDiscountVal,
+        gstEnabled = gstEnabled,
+        receivedInput = rawReceivedInput,
+        isWalkInCash = isWalkInCash,
+        customerCurrentUdhari = liveSelectedCustomer?.totalUdhari ?: BigDecimal.ZERO,
+        customerCreditLimit = liveSelectedCustomer?.creditLimit ?: BigDecimal.ZERO,
+        autoBlockAtLimit = liveSelectedCustomer?.getAutoBlockAtLimit() == true
+    )
 
-    val shortDateTimeFmt = remember { SimpleDateFormat("d MMM · h:mm a", Locale.getDefault()) }
-    val billDateFmt = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
-    val billTimeFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
-    val promiseShortFmt = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
-    val effectiveTimingMillis = customBillDateMillis ?: System.currentTimeMillis()
-    val isCustomTiming = customBillDateMillis != null
-    val timingLinkLabel = if (isCustomTiming) {
-        "${shortDateTimeFmt.format(Date(effectiveTimingMillis))} ✎"
+    // Step 1 footer uses itemsSubtotal directly (before Step 5 extra charges)
+    val step1PaidInput = if (isWalkInCash) {
+        itemsSubtotal
     } else {
-        tr("Now ✎", "अभी ✎")
+        (paidAmountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO).min(itemsSubtotal)
+    }
+    val step1Due = if (isWalkInCash) BigDecimal.ZERO else itemsSubtotal.subtract(step1PaidInput).max(BigDecimal.ZERO)
+
+    val effectiveBillNumber = customBillNumber ?: (settings?.nextBillNumber?.toString() ?: "1001")
+    val effectiveBillDateMillis = customBillDateMillis ?: remember { System.currentTimeMillis() }
+
+    val canContinueToReview = canProceedToSaveBill(
+        validLineCount = validLineCount,
+        isWalkInCash = isWalkInCash,
+        selectedCustomer = liveSelectedCustomer,
+        hasZeroPriceLine = hasZeroPriceLine,
+        isHardBlockedByLimit = false,
+        receivedExceedsBill = false,
+        isSaving = isSaving
+    )
+
+    val canFinalSave = canProceedToSaveBill(
+        validLineCount = validLineCount,
+        isWalkInCash = isWalkInCash,
+        selectedCustomer = liveSelectedCustomer,
+        hasZeroPriceLine = hasZeroPriceLine,
+        isHardBlockedByLimit = billSummary.isHardBlockedByLimit,
+        receivedExceedsBill = billSummary.receivedExceedsBill,
+        isSaving = isSaving
+    )
+
+    fun handleBackFromStep1() {
+        if (cartLines.isNotEmpty()) {
+            showDiscardSheet = true
+        } else {
+            onBack()
+        }
     }
 
-    val voiceLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val spoken = matches?.firstOrNull()?.lowercase(Locale.getDefault()) ?: ""
-            if (spoken.isNotBlank()) {
-                val matchedCustomer = customers.firstOrNull {
-                    spoken.contains(it.name.lowercase(Locale.getDefault()))
-                }
-                if (matchedCustomer != null) {
-                    billingViewModel.selectCustomer(matchedCustomer)
-                    showCustomerPicker = false
-                }
+    fun buildPreviewBillData(): BillData {
+        val cust = liveSelectedCustomer
+        return BillData(
+            billNumber = effectiveBillNumber,
+            date = effectiveBillDateMillis,
+            customerName = if (isWalkInCash) "Walk-in Cash" else cust?.name ?: "Customer",
+            customerPhone = if (isWalkInCash) "" else cust?.phone.orEmpty(),
+            customerVillage = if (isWalkInCash) "Counter Cash" else cust?.village.orEmpty(),
+            items = detailedLines.map { (_, prod, breakdown) ->
+                BillItem(
+                    feedName = prod.feedName,
+                    bags = if (breakdown.unitOption.unitType == BillUnitType.BAG) {
+                        breakdown.quantity.setScale(0, RoundingMode.HALF_UP).toInt()
+                    } else 0,
+                    looseKg = if (breakdown.unitOption.unitType == BillUnitType.BAG) BigDecimal.ZERO else breakdown.totalKg,
+                    totalKg = breakdown.totalKg,
+                    pricePerKg = if (breakdown.totalKg > BigDecimal.ZERO) {
+                        breakdown.lineTotal.divide(breakdown.totalKg, 2, RoundingMode.HALF_UP)
+                    } else BigDecimal.ZERO,
+                    itemTotal = breakdown.lineTotal
+                )
+            },
+            subtotal = billSummary.billAmount,
+            paidAmount = billSummary.effectiveReceived,
+            udhariAmount = billSummary.balanceDue,
+            previousUdhari = if (isWalkInCash) BigDecimal.ZERO else cust?.totalUdhari ?: BigDecimal.ZERO,
+            newTotalUdhari = billSummary.newUdhariTotal,
+            staffName = currentUser?.name ?: "Admin"
+        )
+    }
 
-                val matchedProduct = activeProducts.firstOrNull { prod ->
-                    val words = prod.feedName.lowercase(Locale.getDefault()).split(" ", "(", ")", "/")
-                        .filter { it.length >= 3 }
-                    words.any { spoken.contains(it) }
-                }
-                val numberRegex = Regex("(\\d+)")
-                val foundNumber = numberRegex.find(spoken)?.value?.toIntOrNull() ?: 1
+    val msgSelectCustomer = tr("Please select a customer", "कृपया ग्राहक चुनें")
+    val msgUnableToSaveBill = tr("Unable to save bill", "बिल सेव नहीं हो सका")
+    val msgUndoLabel = tr("Undo", "वापस लें")
+    val msgBillUndone = tr("Bill undone. Stock & udhari restored.", "बिल रद्द किया गया। स्टॉक और उधारी वापस हो गए।")
+    val isHindiUi = tr("en", "hi") == "hi"
 
-                if (matchedProduct != null) {
-                    if (matchedProduct.isLooseOnly || spoken.contains("kg") || spoken.contains("kilo") || spoken.contains("किलो")) {
-                        cartLines.add(
-                            BillCartLine(
-                                productId = matchedProduct.id,
-                                bagsCount = 0,
-                                looseKgStr = foundNumber.toString()
-                            )
-                        )
-                    } else {
-                        cartLines.add(
-                            BillCartLine(
-                                productId = matchedProduct.id,
-                                bagsCount = foundNumber.coerceIn(1, 100),
-                                looseKgStr = ""
-                            )
-                        )
-                    }
-                    Toast.makeText(context, "Voice added: ${matchedProduct.feedName} ($foundNumber)", Toast.LENGTH_SHORT).show()
-                } else {
-                    billingViewModel.setCustomerSearchQuery(spoken)
-                    Toast.makeText(context, "Heard: \"$spoken\"", Toast.LENGTH_SHORT).show()
-                }
+    fun executeFinalSaveBill() {
+        if (!canFinalSave) return
+        val saleItems = detailedLines.mapNotNull { (_, prod, breakdown) ->
+            if (breakdown.quantity <= BigDecimal.ZERO || breakdown.effectiveUnitPrice <= BigDecimal.ZERO) {
+                return@mapNotNull null
             }
-        }
-    }
-
-    fun executeSaveBill() {
-        val validItems = cartLines.mapNotNull { line ->
-            val prod = activeProducts.find { it.id == line.productId } ?: return@mapNotNull null
-            val bags = if (prod.isLooseOnly) 0 else line.bagsCount.coerceAtLeast(0)
-            val loose = (line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
-            if (bags <= 0 && loose <= BigDecimal.ZERO) return@mapNotNull null
-            SaleItemRequest(
-                productId = prod.id,
-                bags = bags,
-                looseKg = loose,
-                customBagPrice = if (canOverrideRate) line.customBagRateStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO) else null,
-                customLoosePricePerKg = if (canOverrideRate) line.customLooseRateStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO) else null
-            )
-        }
-
-        if (validItems.isEmpty()) {
-            Toast.makeText(context, "Please add at least 1 feed item with quantity > 0", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        scope.launch {
-            val targetCustomer = if (isWalkInCashCustomer) {
-                val existingWalkIn = customers.firstOrNull {
-                    it.name.equals("Walk-in", ignoreCase = true) ||
-                        it.name.equals("Walk-in Cash Customer", ignoreCase = true)
-                }
-                if (existingWalkIn != null) {
-                    existingWalkIn
-                } else {
-                    val walkIn = Customer(
-                        name = "Walk-in",
-                        village = "Counter Cash",
-                        createdByUserId = currentUser?.id ?: ""
+            when (breakdown.unitOption.unitType) {
+                BillUnitType.BAG -> {
+                    val bagCount = breakdown.quantity.setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(1)
+                    SaleItemRequest(
+                        productId = prod.id,
+                        bags = bagCount,
+                        looseKg = BigDecimal.ZERO,
+                        customBagPrice = breakdown.effectiveUnitPrice,
+                        customLoosePricePerKg = null,
+                        lineDiscountAmount = breakdown.discountRupees
                     )
-                    repository.saveCustomer(walkIn, currentUser)
-                    walkIn
                 }
-            } else {
-                selectedCustomer
+                BillUnitType.FIVE_KG, BillUnitType.ONE_KG -> {
+                    val pricePerKg = if (breakdown.unitOption.kgPerUnit > BigDecimal.ZERO) {
+                        breakdown.effectiveUnitPrice.divide(breakdown.unitOption.kgPerUnit, 4, RoundingMode.HALF_UP)
+                    } else breakdown.effectiveUnitPrice
+                    SaleItemRequest(
+                        productId = prod.id,
+                        bags = 0,
+                        looseKg = breakdown.totalKg,
+                        customBagPrice = null,
+                        customLoosePricePerKg = pricePerKg,
+                        lineDiscountAmount = breakdown.discountRupees
+                    )
+                }
             }
+        }
+        if (saleItems.isEmpty()) return
 
-            if (targetCustomer == null) {
-                Toast.makeText(context, "Please select a customer or choose Walk-in Cash", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
+        val allowZeroStockAny = cartLines.any { it.soldDespiteZeroStock } || detailedLines.any { (_, prod, breakdown) ->
+            breakdown.totalKg > prod.currentStockKg
+        }
 
+        isSaving = true
+        scope.launch {
             try {
-                val (_, billData) = repository.recordMultiItemSale(
+                val targetCustomer = if (isWalkInCash) {
+                    val existingWalkIn = customers.firstOrNull {
+                        it.name.equals("Walk-in", ignoreCase = true) ||
+                            it.name.equals("Walk-in Cash Customer", ignoreCase = true)
+                    }
+                    if (existingWalkIn != null) {
+                        existingWalkIn
+                    } else {
+                        val walkIn = Customer(
+                            name = "Walk-in",
+                            village = "Counter Cash",
+                            createdByUserId = currentUser?.id ?: ""
+                        )
+                        repository.saveCustomer(walkIn, currentUser)
+                        walkIn
+                    }
+                } else {
+                    liveSelectedCustomer
+                }
+
+                if (targetCustomer == null) {
+                    isSaving = false
+                    Toast.makeText(context, msgSelectCustomer, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
+                val modeTag = when {
+                    isWalkInCash && paymentType == BillPaymentType.ONLINE -> "UPI"
+                    isWalkInCash -> "CASH"
+                    paymentType == BillPaymentType.ONLINE -> "UPI"
+                    paymentType == BillPaymentType.UNPAID -> "UDHARI"
+                    else -> "CASH"
+                }
+
+                val (createdSales, billData) = repository.recordMultiItemSale(
                     customerId = targetCustomer.id,
-                    items = validItems,
-                    paidAmount = if (isWalkInCashCustomer) grandTotal else paidAmount,
+                    items = saleItems,
+                    paidAmount = billSummary.effectiveReceived,
                     soldByUserId = currentUser?.id ?: "admin",
                     performedByRole = currentUser?.role,
-                    customDateMillis = customBillDateMillis
+                    paymentMode = modeTag,
+                    customDateMillis = customBillDateMillis,
+                    customBillNumber = customBillNumber,
+                    shippingCharge = billSummary.shippingRupees,
+                    billDiscountAmount = billSummary.billDiscountRupees,
+                    gstTaxAmount = billSummary.gstTaxRupees,
+                    allowZeroStock = allowZeroStockAny
                 )
-                if (udhariDue > BigDecimal.ZERO && promiseDateMillis != null && canViewFullCustomer) {
+
+                if (!isWalkInCash && billSummary.balanceDue > BigDecimal.ZERO && promiseDateMillis != null && canViewFullCustomer) {
                     val updatedCust = targetCustomer.copy(
                         totalUdhari = billData.newTotalUdhari,
                         promiseDate = promiseDateMillis
@@ -414,224 +423,406 @@ fun BillingScreen(
                         promiseDateMillis = promiseDateMillis!!
                     )
                 }
-                billingViewModel.setGeneratedBill(billData)
+
+                val savedIds = createdSales.map { it.id }
+                billingViewModel.setGeneratedBill(billData, savedIds, targetCustomer.id)
+                currentStep = NewSaleBillStep.SAVED
+                isSaving = false
+
+                // 5-second Undo snackbar per Guidelines v1.0 §2 & §10
+                val savedMsg = if (isHindiUi) {
+                    "बिल #${billData.billNumber} सेव हुआ"
+                } else {
+                    "Bill #${billData.billNumber} saved"
+                }
+                val result = snackbarHostState.showSnackbar(
+                    message = savedMsg,
+                    actionLabel = msgUndoLabel,
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    val undone = repository.undoRecentSaleBill(savedIds, targetCustomer.id)
+                    if (undone) {
+                        billingViewModel.setGeneratedBill(null)
+                        currentStep = NewSaleBillStep.REVIEW
+                        snackbarHostState.showSnackbar(
+                            message = msgBillUndone,
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
             } catch (e: Exception) {
-                Toast.makeText(context, e.message ?: "Unable to save bill", Toast.LENGTH_LONG).show()
+                isSaving = false
+                Toast.makeText(context, e.message ?: msgUnableToSaveBill, Toast.LENGTH_LONG).show()
             }
         }
     }
 
-    val isCustomerCollapsed = !showCustomerPicker && (selectedCustomer != null || isWalkInCashCustomer)
+    // Full-screen Add New Customer (existing screen unchanged per Guidelines v1.0 §2)
+    if (showAddCustomerScreen) {
+        AddOrEditCustomerScreen(
+            existingCustomer = null,
+            currentUserId = currentUser?.id ?: "admin",
+            currentUserRole = currentUser?.role,
+            onCancel = { showAddCustomerScreen = false },
+            onSaveCustomer = { newCust ->
+                scope.launch {
+                    try {
+                        repository.saveCustomer(newCust, currentUser)
+                        billingViewModel.selectCustomer(newCust)
+                        showAddCustomerScreen = false
+                        showSelectCustomerSheet = false
+                    } catch (e: Exception) {
+                        Toast.makeText(context, e.message ?: "Unable to add customer", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        )
+        return
+    }
+
+    // Full-screen Voice Bill Flow (Guidelines v1.0 §3 & Component Guidelines §15)
+    if (showVoiceScreen) {
+        VoiceBillFlowScreen(
+            products = activeProducts,
+            customers = customers.filter { !it.isDeleted },
+            onClose = { showVoiceScreen = false },
+            onAddItemsToBill = { resolvedItems, matchedCustomer ->
+                if (matchedCustomer != null) {
+                    billingViewModel.selectCustomer(matchedCustomer)
+                }
+                resolvedItems.forEach { item ->
+                    val cfg = rateConfigProvider(item.product)
+                    val options = buildBillUnitOptions(item.product, cfg)
+                    val isBag = item.bags > 0 && options.any { it.unitType == BillUnitType.BAG }
+                    val unitOpt = if (isBag) {
+                        options.first { it.unitType == BillUnitType.BAG }
+                    } else {
+                        options.firstOrNull { it.unitType == BillUnitType.ONE_KG } ?: options.first()
+                    }
+                    val qty = if (isBag) BigDecimal(item.bags)
+                    else (item.looseKg.toBigDecimalOrNull() ?: BigDecimal.ONE).max(BigDecimal.ONE)
+                    val existingIdx = cartLines.indexOfFirst { it.productId == item.product.id }
+                    val newLine = BillCartLine(
+                        productId = item.product.id,
+                        bagsCount = if (unitOpt.unitType == BillUnitType.BAG) qty.toInt() else 0,
+                        looseKgStr = if (unitOpt.unitType == BillUnitType.BAG) "" else qty.stripTrailingZeros().toPlainString(),
+                        unitType = unitOpt.unitType,
+                        unitQtyStr = qty.stripTrailingZeros().toPlainString(),
+                        snapshotUnitRate = unitOpt.ratePerUnit
+                    )
+                    if (existingIdx >= 0) {
+                        cartLines[existingIdx] = newLine
+                    } else {
+                        cartLines.add(newLine)
+                    }
+                }
+                showVoiceScreen = false
+            }
+        )
+        return
+    }
+
+    // Step 6: Saved confirmation screen
+    if (currentStep == NewSaleBillStep.SAVED && generatedBill != null) {
+        NewSaleBillSavedScreen(
+            bill = generatedBill!!,
+            shopName = shopName,
+            shopUpiId = shopUpiId,
+            paymentType = paymentType,
+            snackbarHostState = snackbarHostState,
+            onNewBill = {
+                billingViewModel.resetBillForNewEntry()
+                currentStep = NewSaleBillStep.EDIT
+            },
+            onDone = {
+                billingViewModel.resetBillForNewEntry()
+                onBack()
+            }
+        )
+        return
+    }
+
+    // Step 5: Review & Pay screen
+    if (currentStep == NewSaleBillStep.REVIEW) {
+        NewSaleBillReviewScreen(
+            billNumberLabel = effectiveBillNumber,
+            billDateMillis = effectiveBillDateMillis,
+            isWalkInCash = isWalkInCash,
+            selectedCustomer = liveSelectedCustomer,
+            isCustomerOverdue = isSelectedCustomerOverdue,
+            detailedLines = detailedLines,
+            shippingStr = shippingStr,
+            billDiscountMode = billDiscountMode,
+            billDiscountStr = billDiscountStr,
+            gstEnabled = gstEnabled,
+            paymentType = paymentType,
+            paidAmountStr = paidAmountStr,
+            promiseDateMillis = promiseDateMillis,
+            privateNotes = privateNotes,
+            notePhotoUri = notePhotoUri,
+            summary = billSummary,
+            shopUpiId = shopUpiId,
+            isSaving = isSaving,
+            canSave = canFinalSave,
+            snackbarHostState = snackbarHostState,
+            onBackToEdit = { currentStep = NewSaleBillStep.EDIT },
+            onSharePreview = {
+                BillGenerator.shareTextBill(
+                    context = context,
+                    bill = buildPreviewBillData(),
+                    shopName = shopName
+                )
+            },
+            onShippingChange = { billingViewModel.setShippingStr(it) },
+            onBillDiscountModeChange = { billingViewModel.setBillDiscountMode(it) },
+            onBillDiscountChange = { billingViewModel.setBillDiscountStr(it) },
+            onPaymentTypeChange = { nextType ->
+                billingViewModel.setPaymentType(nextType, billSummary.billAmount)
+            },
+            onPaidAmountChange = { billingViewModel.setCustomPaidAmount(it) },
+            onPromiseDateChange = { billingViewModel.setPromiseDate(it) },
+            onPrivateNotesChange = { billingViewModel.setPrivateNotes(it) },
+            onNotePhotoUriChange = { billingViewModel.setNotePhotoUri(it) },
+            onConfirmSaveAndShare = { executeFinalSaveBill() }
+        )
+        return
+    }
+
+    // =========================================================================
+    // STEP 1: NEW SALE BILL (Guidelines v1.0 §3)
+    // =========================================================================
+    BackHandler { handleBackFromStep1() }
+
+    val headerDateFmt = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
+    val step1CreditGuard = remember(liveSelectedCustomer, isSelectedCustomerOverdue, step1Due, isWalkInCash) {
+        if (isWalkInCash || liveSelectedCustomer == null) null
+        else formatCreditGuardMessage(
+            customer = liveSelectedCustomer,
+            isOverdue = isSelectedCustomerOverdue,
+            newUdhariTotal = liveSelectedCustomer.totalUdhari.add(step1Due),
+            isReviewStep = false
+        )
+    }
 
     Scaffold(
-        containerColor = FlatDarkBg,
+        containerColor = KwBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(FlatDarkBg)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .background(KwBg)
+                    .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
+                Surface(
+                    onClick = { handleBackFromStep1() },
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                    color = KwRaised,
+                    border = BorderStroke(1.dp, KwBorder),
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .size(KwTokens.MIN_TAP_AREA_DP.dp)
+                        .testTag("new_bill_back_btn")
                 ) {
-                    Surface(
-                        onClick = onBack,
-                        shape = RoundedCornerShape(12.dp),
-                        color = FlatDarkCard,
-                        border = BorderStroke(1.dp, FlatDarkBorder),
-                        modifier = Modifier
-                            .size(42.dp)
-                            .testTag("new_bill_back_btn")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = tr("Back", "वापस"),
-                                tint = FlatTextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Column {
-                        Text(
-                            text = tr("New sale bill", "नया बिक्री बिल"),
-                            style = TextStyle(
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.25).sp,
-                                color = FlatTextPrimary
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = tr("Quick chips · Voice · Credit guard", "तेज़ चिप्स · बोलकर लिखें · उधारी जांच"),
-                            fontSize = 11.5.sp,
-                            color = FlatTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = tr("Back", "वापस"),
+                            tint = KwText,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Surface(
-                    onClick = {
-                        try {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak product & quantity (e.g., 'Kapila 5 bag' or 'Bajra 10 kilo')")
-                            }
-                            voiceLauncher.launch(intent)
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Voice input is not supported on this device", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    color = FlatDarkCard,
-                    border = BorderStroke(1.dp, FlatDarkBorder),
+                Column(
                     modifier = Modifier
-                        .size(42.dp)
+                        .weight(1f)
+                        .clickable { showEditHeaderDialog = true }
+                ) {
+                    Text(
+                        text = tr("New sale bill", "नया बिक्री बिल"),
+                        style = TextStyle(
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 24.sp
+                        ).forBilingualText(tr("New sale bill", "नया बिक्री बिल")),
+                        color = KwText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Bill #$effectiveBillNumber · ${headerDateFmt.format(Date(effectiveBillDateMillis))}",
+                        style = TextStyle(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = TabularNumsFeature
+                        ),
+                        color = KwTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // 48dp Raised voice mic button (opens VoiceBillFlowScreen)
+                Surface(
+                    onClick = { showVoiceScreen = true },
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                    color = KwRaised,
+                    border = BorderStroke(1.dp, KwBorder),
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .size(KwTokens.BUTTON_HEIGHT_DP.dp)
                         .testTag("voice_bill_input_btn")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Default.Mic,
+                            imageVector = Icons.Default.Mic,
                             contentDescription = tr("Voice bill input", "बोलकर बिल दर्ज करें"),
-                            tint = FlatTextPrimary,
-                            modifier = Modifier.size(20.dp)
+                            tint = KwText,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
             }
         },
         bottomBar = {
-            // 4. TIGHT PINNED FOOTER: Total / Paid / Due on one line + Quick paid buttons + Save button
-            Surface(
-                color = FlatDarkSurface,
-                border = BorderStroke(1.dp, FlatDarkBorder),
-                shadowElevation = 10.dp
+            // Sticky shadowless footer: TOTAL | PAID (editable) | DUE · UDHARI (normal text — NEVER ruby) + Save & Share Bill
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(KwCard)
+                    .navigationBarsPadding()
             ) {
+                HorizontalDivider(thickness = 1.dp, color = KwBorder)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Single compact line: Total · Paid (editable) · Due
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // TOTAL
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = tr("TOTAL", "कुल"),
-                                fontSize = 10.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = FlatTextSecondary,
-                                letterSpacing = 0.4.sp
+                                letterSpacing = 0.6.sp,
+                                color = KwTextSecondary
                             )
                             Text(
-                                text = CurrencyUtils.formatInr(grandTotal),
+                                text = CurrencyUtils.formatInr(itemsSubtotal),
                                 style = TextStyle(
-                                    fontSize = 16.5.sp,
+                                    fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = FlatTextPrimary,
-                                    fontFeatureSettings = "tnum"
+                                    fontFeatureSettings = TabularNumsFeature
                                 ),
+                                color = KwText,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
 
+                        // PAID (editable)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.weight(1.25f)
+                            modifier = Modifier.weight(1.2f)
                         ) {
                             Text(
                                 text = tr("PAID", "जमा"),
-                                fontSize = 10.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = FlatTextSecondary,
-                                letterSpacing = 0.4.sp
+                                letterSpacing = 0.6.sp,
+                                color = KwTextSecondary
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            val displayedPaidStr = if (isWalkInCashCustomer) {
-                                grandTotal.stripTrailingZeros().toPlainString()
-                            } else if (selectedPayMode == "CUSTOM") {
-                                paidAmountStr
+                            Spacer(modifier = Modifier.height(3.dp))
+                            val displayedPaid = if (isWalkInCash) {
+                                itemsSubtotal.setScale(0, RoundingMode.HALF_UP).toPlainString()
                             } else {
-                                paidAmount.stripTrailingZeros().toPlainString()
+                                paidAmountStr
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(FlatDarkCard)
-                                    .border(1.25.dp, BillBrandGreen, RoundedCornerShape(9.dp))
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    .defaultMinSize(minHeight = 38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(KwRaised)
+                                    .border(1.dp, KwBorder, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = "₹",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FlatTextSecondary
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwTextSecondary
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                BasicTextField(
-                                    value = displayedPaidStr,
-                                    onValueChange = { newVal ->
-                                        if (!isWalkInCashCustomer && (newVal.isEmpty() || newVal.matches(Regex("^\\d*\\.?\\d*$")))) {
-                                            billingViewModel.setCustomPaidAmount(newVal)
-                                        }
-                                    },
-                                    enabled = !isWalkInCashCustomer,
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    textStyle = TextStyle(
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = FlatTextPrimary,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    cursorBrush = SolidColor(BillBrandGreen),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("paid_amount_input")
-                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    if (displayedPaid.isEmpty()) {
+                                        Text(
+                                            text = "0",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KwTextMuted
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = displayedPaid,
+                                        onValueChange = { raw ->
+                                            if (!isWalkInCash && (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d*$")))) {
+                                                billingViewModel.setCustomPaidAmount(raw)
+                                            }
+                                        },
+                                        enabled = !isWalkInCash,
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        textStyle = TextStyle(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KwText,
+                                            fontFeatureSettings = TabularNumsFeature
+                                        ),
+                                        cursorBrush = SolidColor(KwPrimary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("paid_amount_input")
+                                    )
+                                }
                             }
                         }
 
+                        // DUE · UDHARI (normal text — NEVER ruby!)
                         Column(
                             horizontalAlignment = Alignment.End,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = tr("DUE", "बाक़ी"),
-                                fontSize = 10.sp,
+                                text = tr("DUE · UDHARI", "बाक़ी · उधारी"),
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = FlatTextSecondary,
-                                letterSpacing = 0.4.sp
+                                letterSpacing = 0.5.sp,
+                                color = KwTextSecondary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Text(
-                                text = CurrencyUtils.formatInr(udhariDue),
+                                text = CurrencyUtils.formatInr(step1Due),
                                 style = TextStyle(
-                                    fontSize = 16.5.sp,
+                                    fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (udhariDue > BigDecimal.ZERO) BillCrimson else FlatTextSecondary,
-                                    fontFeatureSettings = "tnum"
+                                    fontFeatureSettings = TabularNumsFeature
                                 ),
+                                color = if (step1Due > BigDecimal.ZERO) KwText else KwTextMuted,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -639,200 +830,32 @@ fun BillingScreen(
                         }
                     }
 
-                    // Quick Paid Buttons: Full · Half · Udhari (+ compact Promise date when due > 0)
-                    if (!isWalkInCashCustomer && grandTotal > BigDecimal.ZERO) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                onClick = { billingViewModel.setPayMode("FULL", grandTotal) },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (selectedPayMode == "FULL") BillMintPillBg else FlatDarkCard,
-                                border = BorderStroke(
-                                    width = if (selectedPayMode == "FULL") 1.5.dp else 1.dp,
-                                    color = if (selectedPayMode == "FULL") BillBrandGreen else FlatDarkBorder
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(32.dp)
-                                    .testTag("pay_mode_full_chip")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = tr("Full", "पूरा"),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selectedPayMode == "FULL") BillBrandGreen else FlatTextPrimary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                onClick = { billingViewModel.setPayMode("HALF", grandTotal) },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (selectedPayMode == "HALF") CAmberBg else FlatDarkCard,
-                                border = BorderStroke(
-                                    width = if (selectedPayMode == "HALF") 1.5.dp else 1.dp,
-                                    color = if (selectedPayMode == "HALF") CAmber else FlatDarkBorder
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(32.dp)
-                                    .testTag("pay_mode_half_chip")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = tr("Half", "आधा"),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selectedPayMode == "HALF") CAmber else FlatTextPrimary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                onClick = { billingViewModel.setPayMode("UDHARI", grandTotal) },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (selectedPayMode == "UDHARI") BillCrimsonSoftBg else FlatDarkCard,
-                                border = BorderStroke(
-                                    width = if (selectedPayMode == "UDHARI") 1.5.dp else 1.dp,
-                                    color = if (selectedPayMode == "UDHARI") BillCrimson else FlatDarkBorder
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(32.dp)
-                                    .testTag("pay_mode_udhari_chip")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = tr("Udhari", "उधारी"),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selectedPayMode == "UDHARI") BillCrimson else FlatTextPrimary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            if (udhariDue > BigDecimal.ZERO && canViewFullCustomer) {
-                                Surface(
-                                    onClick = {
-                                        val cal = Calendar.getInstance()
-                                        DatePickerDialog(
-                                            pickerThemedContext(context),
-                                            { _, year, month, dayOfMonth ->
-                                                val chosen = Calendar.getInstance().apply {
-                                                    set(year, month, dayOfMonth, 9, 0, 0)
-                                                }
-                                                billingViewModel.setPromiseDate(chosen.timeInMillis)
-                                            },
-                                            cal.get(Calendar.YEAR),
-                                            cal.get(Calendar.MONTH),
-                                            cal.get(Calendar.DAY_OF_MONTH)
-                                        ).show()
-                                    },
-                                    shape = RoundedCornerShape(9.dp),
-                                    color = if (promiseDateMillis != null) CAmberBg else FlatDarkCard,
-                                    border = BorderStroke(1.dp, CAmberBorder),
-                                    modifier = Modifier.height(32.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.CalendarToday,
-                                            contentDescription = tr("Promise date", "वायदा तिथि"),
-                                            tint = CAmber,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = if (promiseDateMillis != null) {
-                                                promiseShortFmt.format(Date(promiseDateMillis!!))
-                                            } else {
-                                                tr("Promise", "वायदा")
-                                            },
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = CAmber,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Primary Save Button
-                    Button(
+                    KwPrimaryButton(
+                        text = tr("Save & Share Bill", "बिल सेव और शेयर करें"),
+                        enabled = canContinueToReview,
                         onClick = {
-                            if (isExceedingCreditLimit) {
-                                if (currentUser?.role == Role.STAFF) {
-                                    Toast.makeText(
-                                        context,
-                                        "Credit Blocked: Staff cannot record udhari exceeding customer credit limit.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                            // Carry over Paid from Step 1 to Step 5
+                            if (isWalkInCash) {
+                                billingViewModel.setPaymentType(BillPaymentType.CASH, billSummary.billAmount)
+                            } else {
+                                val entered = paidAmountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO
+                                if (entered > BigDecimal.ZERO) {
+                                    if (paymentType == BillPaymentType.UNPAID) {
+                                        billingViewModel.setPaymentType(BillPaymentType.CASH, billSummary.billAmount)
+                                    }
+                                    billingViewModel.setCustomPaidAmount(
+                                        entered.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                                    )
                                 } else {
-                                    showOverLimitConfirmDialog = true
+                                    billingViewModel.setPaymentType(BillPaymentType.UNPAID, billSummary.billAmount)
                                 }
-                            } else {
-                                executeSaveBill()
                             }
+                            currentStep = NewSaleBillStep.REVIEW
                         },
-                        enabled = grandTotal > BigDecimal.ZERO &&
-                            (selectedCustomer != null || isWalkInCashCustomer) &&
-                            !isStaffBlockedByCreditLimit,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isStaffBlockedByCreditLimit) com.example.ui.theme.KwOverdue else com.example.ui.theme.KwPrimary,
-                            contentColor = if (isStaffBlockedByCreditLimit) {
-                                if (com.example.ui.theme.KwThemeState.isDark) Color(0xFF28060D) else Color.White
-                            } else {
-                                com.example.ui.theme.KwOnPrimary
-                            },
-                            disabledContainerColor = com.example.ui.theme.KwPrimary.copy(alpha = 0.45f),
-                            disabledContentColor = com.example.ui.theme.KwOnPrimary.copy(alpha = 0.8f)
-                        ),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
                             .testTag("submit_sale_button")
-                    ) {
-                        if (isStaffBlockedByCreditLimit) {
-                            Icon(
-                                Icons.Default.Block,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            text = if (isStaffBlockedByCreditLimit) {
-                                tr("Credit Blocked (Over Limit)", "उधारी सीमा पार - बिल ब्लॉक")
-                            } else if (grandTotal > BigDecimal.ZERO) {
-                                tr(
-                                    "Save & Share Bill · ${CurrencyUtils.formatInr(grandTotal)}",
-                                    "बिल सेव करें · ${CurrencyUtils.formatInr(grandTotal)}"
-                                )
-                            } else {
-                                tr("Save & Share Bill", "बिल सेव करें")
-                            },
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -841,870 +864,138 @@ fun BillingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // =========================================================================
-            // 1. CUSTOMER CARD (Collapsed to 1 primary row after pick + Credit guard + "Now ✎")
-            // =========================================================================
-            item {
+            // =================================================================
+            // 1. CUSTOMER CARD (Guidelines v1.0 §3)
+            // =================================================================
+            item(key = "step1_customer_card") {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = FlatDarkCard,
-                    border = BorderStroke(1.dp, FlatDarkBorder)
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                    color = KwCard,
+                    border = BorderStroke(1.dp, KwBorder),
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isCustomerCollapsed) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            // Collapsed single row: "Ramu · Gohra · Due ₹3,078" ... "Change"
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (isWalkInCashCustomer) {
-                                    Text(
-                                        text = buildAnnotatedString {
-                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = FlatTextPrimary)) {
-                                                append(tr("Walk-in Cash", "नकद ग्राहक"))
-                                            }
-                                            withStyle(SpanStyle(color = FlatTextSecondary)) {
-                                                append(" · ")
-                                                append(tr("Counter cash", "काउंटर नकद"))
-                                            }
-                                        },
-                                        fontSize = 14.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                } else {
-                                    val cust = selectedCustomer!!
-                                    val statusChip = getCustomerStatusChip(cust)
-                                    Text(
-                                        text = buildAnnotatedString {
-                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = FlatTextPrimary)) {
-                                                append(cust.name)
-                                            }
-                                            if (cust.village.isNotBlank()) {
-                                                withStyle(SpanStyle(color = FlatTextSecondary)) {
-                                                    append(" · ${cust.village}")
-                                                }
-                                            }
-                                            if (canViewFullCustomer) {
-                                                withStyle(SpanStyle(color = FlatTextSecondary)) {
-                                                    append(" · ")
-                                                }
-                                                withStyle(
-                                                    SpanStyle(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (cust.totalUdhari > BigDecimal.ZERO) BillCrimson else BillBrandGreen
-                                                    )
-                                                ) {
-                                                    append(
-                                                        if (cust.totalUdhari > BigDecimal.ZERO) {
-                                                            "Due ${CurrencyUtils.formatInr(cust.totalUdhari)}"
-                                                        } else {
-                                                            tr("Clear", "कोई बाक़ी नहीं")
-                                                        }
-                                                    )
-                                                }
-                                            } else {
-                                                withStyle(SpanStyle(color = FlatTextSecondary)) {
-                                                    append(" · ")
-                                                }
-                                                withStyle(
-                                                    SpanStyle(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = when (statusChip) {
-                                                            CustomerStatusChip.CLEAR -> BillBrandGreen
-                                                            CustomerStatusChip.HAS_UDHARI -> CAmber
-                                                            CustomerStatusChip.OVER_LIMIT -> BillCrimson
-                                                        }
-                                                    )
-                                                ) {
-                                                    append(tr(statusChip.labelEn, statusChip.labelHi))
-                                                }
-                                            }
-                                        },
-                                        fontSize = 14.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                Text(
-                                    text = tr("Change", "बदलें"),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BillBrandGreen,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showCustomerPicker = true }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        .testTag("change_customer_btn")
-                                )
-                            }
-
-                            // Compact Credit Guard + "Now ✎" timing link row
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (!isWalkInCashCustomer && selectedCustomer != null) {
-                                    val cust = selectedCustomer!!
-                                    if (canViewFullCustomer && hasCreditLimit) {
-                                        val effectiveRemaining = if (udhariDue > BigDecimal.ZERO) remainingCreditAfterBill else remainingCreditBeforeBill
-                                        val isOver = effectiveRemaining < BigDecimal.ZERO
-                                        val isTight = !isOver && customerCreditLimit > BigDecimal.ZERO &&
-                                            effectiveRemaining.multiply(BigDecimal("5")) <= customerCreditLimit
-                                        val guardText = if (isOver) {
-                                            "Over ${CurrencyUtils.formatInr(customerCreditLimit)} by ${CurrencyUtils.formatInr(effectiveRemaining.abs())}"
-                                        } else {
-                                            "${CurrencyUtils.formatInr(effectiveRemaining)} left of ${CurrencyUtils.formatInr(customerCreditLimit)}"
-                                        }
-                                        val guardColor = when {
-                                            isOver -> BillCrimson
-                                            isTight -> CAmber
-                                            else -> BillBrandGreen
-                                        }
-                                        Text(
-                                            text = guardText,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = guardColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("customer_credit_guard_text")
-                                        )
-                                    } else if (!canViewFullCustomer) {
-                                        val creditFlagBlocked = isCustomerCreditBlocked(cust, udhariDue.max(BigDecimal.ONE))
-                                        Text(
-                                            text = if (creditFlagBlocked) tr("Credit: Blocked", "क्रेडिट: ब्लॉक") else tr("Credit OK", "क्रेडिट: ठीक है"),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (creditFlagBlocked) BillCrimson else BillBrandGreen,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("staff_credit_flag")
-                                        )
-                                    } else {
-                                        Text(
-                                            text = tr("No credit limit", "कोई उधारी सीमा नहीं"),
-                                            fontSize = 12.sp,
-                                            color = FlatTextMuted,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = tr("Full cash payment", "पूरा नकद भुगतान"),
-                                        fontSize = 12.sp,
-                                        color = FlatTextSecondary,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                Text(
-                                    text = timingLinkLabel,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isCustomTiming) BillBrandGreen else FlatTextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isCustomTiming) BillMintPillBg else Color.Transparent)
-                                        .clickable { showBillTimingDialog = true }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        .testTag("bill_timing_trigger_btn")
-                                )
-                            }
-                        }
-                    } else {
-                        // Expanded customer picker state
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = tr("CUSTOMER", "ग्राहक"),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FlatTextSecondary,
-                                    letterSpacing = 0.6.sp
-                                )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    // Single compact "Now ✎" timing link (replaces bulky date/time boxes)
-                                    Text(
-                                        text = timingLinkLabel,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isCustomTiming) BillBrandGreen else FlatTextSecondary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isCustomTiming) BillMintPillBg else FlatDarkBg)
-                                            .clickable { showBillTimingDialog = true }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                            .testTag("bill_timing_trigger_btn")
-                                    )
-
-                                    // Fixed single "+" icon with "Customer" label (no doubled "+")
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { showAddCustomerDialog = true }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                            .testTag("new_bill_add_customer_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = null,
-                                            tint = BillBrandGreen,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = tr("Customer", "नया ग्राहक"),
-                                            color = BillBrandGreen,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Segmented Toggle: Walk-in Cash | Customer
-                            val walkInPillBg by animateColorAsState(
-                                targetValue = if (isWalkInCashCustomer) BillBrandGreen else Color.Transparent,
-                                animationSpec = tween(durationMillis = 150),
-                                label = "walkInPillBg"
-                            )
-                            val walkInPillFg by animateColorAsState(
-                                targetValue = if (isWalkInCashCustomer) Color.White else FlatTextSecondary,
-                                animationSpec = tween(durationMillis = 150),
-                                label = "walkInPillFg"
-                            )
-                            val customerPillBg by animateColorAsState(
-                                targetValue = if (!isWalkInCashCustomer) BillBrandGreen else Color.Transparent,
-                                animationSpec = tween(durationMillis = 150),
-                                label = "customerPillBg"
-                            )
-                            val customerPillFg by animateColorAsState(
-                                targetValue = if (!isWalkInCashCustomer) Color.White else FlatTextSecondary,
-                                animationSpec = tween(durationMillis = 150),
-                                label = "customerPillFg"
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = FlatDarkBg,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Surface(
-                                        onClick = {
-                                            billingViewModel.toggleWalkInCash(true)
-                                            showCustomerPicker = false
-                                        },
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = walkInPillBg,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .defaultMinSize(minHeight = 36.dp)
-                                            .testTag("walk_in_cash_chip")
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = tr("Walk-in Cash", "नकद ग्राहक"),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = walkInPillFg,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-
-                                    Surface(
-                                        onClick = { billingViewModel.toggleWalkInCash(false) },
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = customerPillBg,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .defaultMinSize(minHeight = 36.dp)
-                                            .testTag("customer_mode_chip")
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = tr("Customer", "खाता ग्राहक"),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = customerPillFg,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (!isWalkInCashCustomer) {
-                                OutlinedTextField(
-                                    value = customerSearchQuery,
-                                    onValueChange = { billingViewModel.setCustomerSearchQuery(it) },
-                                    placeholder = {
-                                        Text(
-                                            tr("Search customer by name or village…", "नाम या गाँव से ग्राहक खोजें…"),
-                                            fontSize = 13.5.sp,
-                                            color = FlatTextMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Search, contentDescription = null, tint = FlatTextMuted, modifier = Modifier.size(18.dp))
-                                    },
-                                    trailingIcon = {
-                                        if (customerSearchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { billingViewModel.setCustomerSearchQuery("") }) {
-                                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = FlatTextMuted, modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = FlatDarkBg,
-                                        unfocusedContainerColor = FlatDarkBg,
-                                        focusedBorderColor = BillBrandGreen,
-                                        unfocusedBorderColor = FlatDarkBorder,
-                                        focusedTextColor = FlatTextPrimary,
-                                        unfocusedTextColor = FlatTextPrimary
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("bill_customer_search_input")
-                                )
-
-                                // Recent customers in a single horizontal row
-                                if (recentCustomers.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        recentCustomers.forEach { cust ->
-                                            val isSelected = selectedCustomer?.id == cust.id
-                                            val statusChip = getCustomerStatusChip(cust)
-                                            Surface(
-                                                onClick = {
-                                                    billingViewModel.selectCustomer(cust)
-                                                    billingViewModel.setCustomerSearchQuery("")
-                                                    showCustomerPicker = false
-                                                },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = if (isSelected) BillMintPillBg else FlatDarkBg,
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (isSelected) BillBrandGreen else FlatDarkBorder
-                                                )
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                                                ) {
-                                                    Text(
-                                                        text = cust.name,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (isSelected) BillBrandGreen else FlatTextPrimary,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    val subText = if (canViewFullCustomer) {
-                                                        when {
-                                                            cust.totalUdhari > BigDecimal.ZERO && cust.village.isNotBlank() ->
-                                                                "${cust.village} · ${CurrencyUtils.formatInr(cust.totalUdhari)}"
-                                                            cust.totalUdhari > BigDecimal.ZERO ->
-                                                                "Due ${CurrencyUtils.formatInr(cust.totalUdhari)}"
-                                                            else -> cust.village.ifBlank { tr("Clear", "क्लियर") }
-                                                        }
-                                                    } else {
-                                                        tr(statusChip.labelEn, statusChip.labelHi)
-                                                    }
-                                                    val subColor = if (canViewFullCustomer) {
-                                                        if (cust.totalUdhari > BigDecimal.ZERO) BillCrimson else FlatTextSecondary
-                                                    } else {
-                                                        when (statusChip) {
-                                                            CustomerStatusChip.CLEAR -> BillBrandGreen
-                                                            CustomerStatusChip.HAS_UDHARI -> CAmber
-                                                            CustomerStatusChip.OVER_LIMIT -> BillCrimson
-                                                        }
-                                                    }
-                                                    Text(
-                                                        text = subText,
-                                                        fontSize = 11.sp,
-                                                        color = subColor,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (selectedCustomer != null) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End
-                                    ) {
-                                        Text(
-                                            text = tr("Done", "हो गया"),
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = BillBrandGreen,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { showCustomerPicker = false }
-                                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // =========================================================================
-            // CREDIT GUARD BILL-LEVEL WARNING (when udhari due crosses limit)
-            // =========================================================================
-            if (isExceedingCreditLimit) {
-                item {
-                    Card(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("credit_limit_warning_card"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = CRedUdhariBg),
-                        border = BorderStroke(1.25.dp, CRedUdhari)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Warning,
-                                contentDescription = "Credit Limit Exceeded",
-                                tint = CRedUdhari,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (currentUser?.role == Role.STAFF) {
-                                        tr("Credit Blocked · Over Limit", "उधारी सीमा पार · क्रेडिट ब्लॉक")
-                                    } else {
-                                        tr(
-                                            "Crosses ${CurrencyUtils.formatInr(customerCreditLimit)} credit limit",
-                                            "${CurrencyUtils.formatInr(customerCreditLimit)} उधारी सीमा पार"
-                                        )
-                                    },
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CRedUdhari
-                                )
-                                Text(
-                                    text = if (!canViewFullCustomer) {
-                                        tr(
-                                            "This udhari bill exceeds the customer's credit limit. Staff cannot override.",
-                                            "यह उधारी बिल ग्राहक की क्रेडिट सीमा से अधिक है।"
-                                        )
-                                    } else {
-                                        val overBy = projectedTotalUdhari.subtract(customerCreditLimit).max(BigDecimal.ZERO)
-                                        "New due ${CurrencyUtils.formatInr(projectedTotalUdhari)} is ${CurrencyUtils.formatInr(overBy)} over ${selectedCustomer?.name}'s limit."
-                                    },
-                                    fontSize = 12.sp,
-                                    color = FlatTextPrimary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // =========================================================================
-            // 2. BILL ITEMS + RUNNING TOTAL (Placed FIRST, right under customer)
-            // =========================================================================
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = FlatDarkCard,
-                    border = BorderStroke(1.dp, FlatDarkBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (cartLines.isEmpty()) {
-                                    tr("BILL ITEMS", "बिल के सामान")
-                                } else {
-                                    tr("BILL ITEMS · ${cartLines.size}", "बिल के सामान · ${cartLines.size}")
-                                },
+                                text = tr("CUSTOMER", "ग्राहक"),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = FlatTextSecondary,
-                                letterSpacing = 0.6.sp
+                                letterSpacing = 0.7.sp,
+                                color = KwTextSecondary
                             )
-                            if (cartLines.isNotEmpty()) {
-                                Text(
-                                    text = CurrencyUtils.formatInr(grandTotal),
-                                    style = TextStyle(
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = BillBrandGreen,
-                                        fontFeatureSettings = "tnum"
-                                    )
-                                )
-                            }
+                            Text(
+                                text = tr("+ New customer", "+ नया ग्राहक"),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KwPrimary,
+                                modifier = Modifier
+                                    .clickable { showAddCustomerScreen = true }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .testTag("step1_new_customer_btn")
+                            )
                         }
 
-                        if (cartLines.isEmpty()) {
-                            Text(
-                                text = tr(
-                                    "No items yet — tap any item below or use Voice.",
-                                    "अभी कोई सामान नहीं — नीचे टैप करें या बोलकर जोड़ें।"
-                                ),
-                                fontSize = 13.sp,
-                                color = FlatTextMuted,
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            )
-                        } else {
-                            cartLines.forEachIndexed { index, line ->
-                                val product = activeProducts.find { it.id == line.productId } ?: return@forEachIndexed
-                                val calc = lineCalculations.find { it.first.id == line.id }
-                                val lineTotal = calc?.third?.second ?: BigDecimal.ZERO
-                                val looseVal = line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                                val isExpandedOptions = showRateOverrideLineId == line.id
-                                val (cleanItemName, _) = remember(product) { splitProductDisplayAndPack(product) }
+                        // Neutral segmented control: Walk-in Cash | Customer
+                        KwSegmentedControl(
+                            options = listOf(tr("Walk-in Cash", "नकद ग्राहक"), tr("Customer", "ग्राहक")),
+                            selectedIndex = if (isWalkInCash) 0 else 1,
+                            onSelect = { idx ->
+                                billingViewModel.toggleWalkInCash(idx == 0)
+                            },
+                            optionTestTags = listOf("segment_walk_in_cash", "segment_customer")
+                        )
 
-                                val rateLabel = if (!product.isLooseOnly && line.bagsCount > 0 && looseVal <= BigDecimal.ZERO) {
-                                    "${CurrencyUtils.formatInr(product.bagSellingPrice)}/bag"
-                                } else if (product.isLooseOnly || (line.bagsCount == 0 && looseVal > BigDecimal.ZERO)) {
-                                    "${CurrencyUtils.formatInr(product.effectiveLooseRatePerKg)}/kg"
-                                } else {
-                                    "${CurrencyUtils.formatInr(product.bagSellingPrice)}/b · ${CurrencyUtils.formatInr(product.effectiveLooseRatePerKg)}/kg"
-                                }
-
-                                val qtyDisplayText = when {
-                                    !product.isLooseOnly && line.bagsCount > 0 && looseVal <= BigDecimal.ZERO ->
-                                        "${line.bagsCount}"
-                                    line.bagsCount == 0 && looseVal > BigDecimal.ZERO ->
-                                        "${line.looseKgStr}kg"
-                                    !product.isLooseOnly && line.bagsCount > 0 && looseVal > BigDecimal.ZERO ->
-                                        "${line.bagsCount}b+${line.looseKgStr}k"
-                                    product.isLooseOnly ->
-                                        "${line.looseKgStr.ifBlank { "0" }}kg"
-                                    else ->
-                                        "${line.bagsCount}"
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
+                        if (!isWalkInCash) {
+                            if (liveSelectedCustomer == null) {
+                                // Tappable 52dp search trigger + quiet hint
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(
+                                        onClick = { showSelectCustomerSheet = true },
+                                        shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                        color = KwRaised,
+                                        border = BorderStroke(1.dp, KwBorder),
+                                        shadowElevation = 0.dp,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable {
-                                                showRateOverrideLineId = if (isExpandedOptions) null else line.id
-                                            }
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            .defaultMinSize(minHeight = KwTokens.INPUT_HEIGHT_DP.dp)
+                                            .testTag("customer_search_trigger")
                                     ) {
-                                        // Compact Name + Rate
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Search,
+                                                contentDescription = null,
+                                                tint = KwTextSecondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                             Text(
-                                                text = cleanItemName,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = FlatTextPrimary,
+                                                text = tr("Search name, father, village, phone…", "नाम, पिता, गांव, फ़ोन खोजें…"),
+                                                fontSize = 14.5.sp,
+                                                color = KwTextMuted,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text(
-                                                    text = rateLabel,
-                                                    fontSize = 11.5.sp,
-                                                    color = FlatTextSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (canOverrideRate) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Edit,
-                                                        contentDescription = "Override Rate",
-                                                        tint = CAmber,
-                                                        modifier = Modifier
-                                                            .size(12.dp)
-                                                            .testTag("override_rate_btn_${product.id}")
-                                                    )
-                                                }
-                                            }
                                         }
+                                    }
+                                    Text(
+                                        text = tr("Select a customer", "एक ग्राहक चुनें"),
+                                        fontSize = 12.5.sp,
+                                        color = KwTextMuted
+                                    )
+                                }
+                            } else {
+                                // Selected customer rendered like a Ledger row
+                                Surface(
+                                    shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                    color = KwRaised.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, KwBorder),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    KwBillCustomerRow(
+                                        customer = liveSelectedCustomer,
+                                        isOverdue = isSelectedCustomerOverdue,
+                                        onClick = { showSelectCustomerSheet = true },
+                                        trailingActionLabel = tr("Change", "बदलें")
+                                    )
+                                }
 
-                                        // Compact Qty Stepper
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Surface(
-                                                onClick = {
-                                                    if (product.isLooseOnly || (line.bagsCount == 0 && looseVal > BigDecimal.ZERO)) {
-                                                        val nextKg = looseVal.subtract(BigDecimal.ONE)
-                                                        if (nextKg <= BigDecimal.ZERO && line.bagsCount <= 0) {
-                                                            cartLines.removeAt(index)
-                                                        } else {
-                                                            cartLines[index] = line.copy(
-                                                                looseKgStr = nextKg.max(BigDecimal.ZERO).stripTrailingZeros().toPlainString()
-                                                            )
-                                                        }
-                                                    } else {
-                                                        val nextBags = line.bagsCount - 1
-                                                        if (nextBags <= 0 && looseVal <= BigDecimal.ZERO) {
-                                                            cartLines.removeAt(index)
-                                                        } else {
-                                                            cartLines[index] = line.copy(bagsCount = nextBags.coerceAtLeast(0))
-                                                        }
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = FlatDarkInput,
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        Icons.Default.Remove,
-                                                        contentDescription = "Decrease quantity",
-                                                        tint = FlatTextPrimary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-
-                                            Text(
-                                                text = qtyDisplayText,
-                                                style = TextStyle(
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = FlatTextPrimary,
-                                                    textAlign = TextAlign.Center,
-                                                    fontFeatureSettings = "tnum"
-                                                ),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.widthIn(min = 28.dp)
-                                            )
-
-                                            Surface(
-                                                onClick = {
-                                                    if (product.isLooseOnly || (line.bagsCount == 0 && looseVal > BigDecimal.ZERO)) {
-                                                        val nextKg = looseVal.add(BigDecimal.ONE)
-                                                        cartLines[index] = line.copy(
-                                                            looseKgStr = nextKg.stripTrailingZeros().toPlainString()
-                                                        )
-                                                    } else {
-                                                        cartLines[index] = line.copy(bagsCount = line.bagsCount + 1)
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = BillBrandGreen,
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        Icons.Default.Add,
-                                                        contentDescription = "Increase quantity",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // Line Price
+                                if (!step1CreditGuard.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = KwUdhariPillBg,
+                                        border = BorderStroke(1.dp, KwUdhariPillBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         Text(
-                                            text = CurrencyUtils.formatInr(lineTotal),
+                                            text = step1CreditGuard,
                                             style = TextStyle(
-                                                fontSize = 14.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = FlatTextPrimary,
-                                                textAlign = TextAlign.End,
-                                                fontFeatureSettings = "tnum"
-                                            ),
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.widthIn(min = 64.dp)
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                lineHeight = 18.sp,
+                                                fontFeatureSettings = TabularNumsFeature
+                                            ).forBilingualText(step1CreditGuard),
+                                            color = KwUdhari,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                                         )
-                                    }
-
-                                    // Expanded Inline Editor for Loose Kg, Rate Override, and Remove
-                                    if (isExpandedOptions) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = FlatDarkBg,
-                                            border = BorderStroke(1.dp, FlatDarkBorder),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = tr("Loose Weight / Custom Rate", "खुला किलो / कस्टम रेट"),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = FlatTextSecondary
-                                                    )
-                                                    IconButton(
-                                                        onClick = { cartLines.removeAt(index) },
-                                                        modifier = Modifier.size(34.dp)
-                                                    ) {
-                                                        Icon(Icons.Default.Delete, contentDescription = "Remove Item", tint = BillCrimson, modifier = Modifier.size(17.dp))
-                                                    }
-                                                }
-
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .horizontalScroll(rememberScrollState()),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    listOf("1", "5", "10", "25").forEach { kgPreset ->
-                                                        FilterChip(
-                                                            selected = line.looseKgStr == kgPreset,
-                                                            onClick = {
-                                                                val nextVal = if (line.looseKgStr == kgPreset) "" else kgPreset
-                                                                cartLines[index] = line.copy(looseKgStr = nextVal)
-                                                            },
-                                                            label = {
-                                                                Text(
-                                                                    text = "${kgPreset}kg",
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    maxLines = 1,
-                                                                    softWrap = false
-                                                                )
-                                                            },
-                                                            colors = FilterChipDefaults.filterChipColors(
-                                                                selectedContainerColor = BillMintPillBg,
-                                                                selectedLabelColor = BillBrandGreen
-                                                            )
-                                                        )
-                                                    }
-                                                }
-
-                                                OutlinedTextField(
-                                                    value = line.looseKgStr,
-                                                    onValueChange = { v ->
-                                                        cartLines[index] = line.copy(looseKgStr = v)
-                                                    },
-                                                    label = { Text(tr("Loose Weight (Kg)", "खुला वज़न (किलो)")) },
-                                                    singleLine = true,
-                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-
-                                                if (canOverrideRate) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        if (!product.isLooseOnly) {
-                                                            OutlinedTextField(
-                                                                value = line.customBagRateStr,
-                                                                onValueChange = { v -> cartLines[index] = line.copy(customBagRateStr = v) },
-                                                                label = { Text("Bag ₹") },
-                                                                singleLine = true,
-                                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                                modifier = Modifier.weight(1f)
-                                                            )
-                                                        }
-                                                        OutlinedTextField(
-                                                            value = line.customLooseRateStr,
-                                                            onValueChange = { v -> cartLines[index] = line.copy(customLooseRateStr = v) },
-                                                            label = { Text("Loose ₹/kg") },
-                                                            singleLine = true,
-                                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                            modifier = Modifier.weight(1f)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    if (index < cartLines.lastIndex) {
-                                        HorizontalDivider(color = FlatDarkBorder)
                                     }
                                 }
                             }
@@ -1713,574 +1004,378 @@ fun BillingScreen(
                 }
             }
 
-            // =========================================================================
-            // 3. ADD ITEMS (Search + 2-Column Grid of Top 6 Frequently Sold + "See all")
-            // =========================================================================
-            item {
+            // =================================================================
+            // 2. BILL ITEMS CARD (Guidelines v1.0 §3)
+            // =================================================================
+            item(key = "step1_bill_items_card") {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = FlatDarkCard,
-                    border = BorderStroke(1.dp, FlatDarkBorder)
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                    color = KwCard,
+                    border = BorderStroke(1.dp, KwBorder),
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = tr("ADD ITEMS", "सामान जोड़ें"),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FlatTextSecondary,
-                                letterSpacing = 0.6.sp
-                            )
-
-                            if (productSearchQuery.isBlank() && activeProducts.size > 6) {
-                                Text(
-                                    text = if (showAllProducts) {
-                                        tr("Show top 6", "शीर्ष 6 दिखाएं")
-                                    } else {
-                                        tr("See all (${activeProducts.size})", "सभी देखें (${activeProducts.size})")
-                                    },
-                                    fontSize = 12.5.sp,
+                                text = tr("BILL ITEMS · ${detailedLines.size}", "बिल सामान · ${detailedLines.size}"),
+                                style = TextStyle(
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = BillBrandGreen,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showAllProducts = !showAllProducts }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        .testTag("billing_see_all_products_btn")
+                                    letterSpacing = 0.7.sp,
+                                    fontFeatureSettings = TabularNumsFeature
+                                ),
+                                color = KwTextSecondary
+                            )
+                            if (detailedLines.isNotEmpty()) {
+                                Text(
+                                    text = tr("Tap unit to change", "इकाई बदलने के लिए टैप करें"),
+                                    fontSize = 12.sp,
+                                    color = KwTextMuted
                                 )
                             }
                         }
 
-                        OutlinedTextField(
-                            value = productSearchQuery,
-                            onValueChange = { productSearchQuery = it },
-                            placeholder = {
-                                Text(
-                                    text = tr("Search item…", "सामान खोजें…"),
-                                    color = FlatTextMuted,
-                                    fontSize = 13.5.sp
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = null,
-                                    tint = BillBrandGreen,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            trailingIcon = {
-                                if (productSearchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { productSearchQuery = "" }) {
-                                        Icon(Icons.Default.Close, contentDescription = tr("Close", "बंद करें"), tint = FlatTextSecondary, modifier = Modifier.size(18.dp))
-                                    }
+                        if (detailedLines.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                color = KwRaised.copy(alpha = 0.6f),
+                                border = BorderStroke(1.dp, KwBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "No items yet. Tap Add items or use voice.",
+                                            "अभी कोई सामान नहीं है। सामान जोड़ें या बोलकर लिखें।"
+                                        ),
+                                        fontSize = 14.sp,
+                                        color = KwTextSecondary
+                                    )
                                 }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = FlatDarkBg,
-                                unfocusedContainerColor = FlatDarkBg,
-                                focusedBorderColor = BillBrandGreen,
-                                unfocusedBorderColor = FlatDarkBorder,
-                                focusedTextColor = FlatTextPrimary,
-                                unfocusedTextColor = FlatTextPrimary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Text(
-                            text = if (productSearchQuery.isBlank()) {
-                                if (showAllProducts) {
-                                    tr("All items", "सभी सामान")
-                                } else {
-                                    tr("Frequently sold", "अक्सर बिकने वाले")
-                                }
-                            } else {
-                                tr("${displayedGridProducts.size} matching items", "${displayedGridProducts.size} सामान मिले")
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FlatTextSecondary
-                        )
-
-                        if (displayedGridProducts.isEmpty()) {
-                            Text(
-                                text = tr("No matching inventory items found.", "कोई सामान नहीं मिला।"),
-                                fontSize = 13.sp,
-                                color = FlatTextMuted,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
+                            }
                         } else {
-                            // 2-Column Grid of Short Chips with Pack Size on Second Line
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                displayedGridProducts.chunked(2).forEach { pair ->
-                                    Row(
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                detailedLines.forEachIndexed { idx, (line, prod, breakdown) ->
+                                    val liveConfig = rateConfigProvider(prod)
+                                    val rateChanged = hasLineRateChangedSinceAdded(line, prod, liveConfig)
+                                    val exceedsStock = breakdown.totalKg > prod.currentStockKg
+                                    val stockRemainingLabel = if (prod.isLooseOnly) {
+                                        "${prod.currentStockKg.setScale(0, RoundingMode.DOWN).toPlainString()} kg"
+                                    } else {
+                                        val bagsLeft = prod.currentStockKg
+                                            .divide(prod.safeKgPerBag, 0, RoundingMode.DOWN)
+                                            .toInt()
+                                            .coerceAtLeast(0)
+                                        "$bagsLeft ${tr("bags", "कट्टे")}"
+                                    }
+
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        pair.forEach { prod ->
-                                            val cartLine = cartLines.find { it.productId == prod.id }
-                                            val inCartQtyLabel = when {
-                                                cartLine == null -> null
-                                                prod.isLooseOnly -> {
-                                                    val kg = cartLine.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                                                    if (kg > BigDecimal.ZERO) "${kg.stripTrailingZeros().toPlainString()}kg" else null
-                                                }
-                                                cartLine.bagsCount > 0 -> "×${cartLine.bagsCount}"
-                                                else -> null
-                                            }
-                                            val isSelected = inCartQtyLabel != null
-                                            val (shortName, packSubtitle) = remember(prod) { splitProductDisplayAndPack(prod) }
-
-                                            Surface(
-                                                onClick = { billingViewModel.addOrIncrementProduct(prod) },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = if (isSelected) BillMintPillBg else FlatDarkBg,
-                                                border = BorderStroke(
-                                                    width = if (isSelected) 1.25.dp else 1.dp,
-                                                    color = if (isSelected) BillBrandGreen else FlatDarkBorder
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .defaultMinSize(minHeight = 56.dp)
+                                        // Top row: wrapping item name + tabular line total
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    editLineTarget = EditLineTarget(prod, line, autoFocusPrice = false)
+                                                },
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
-                                                Column(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 11.dp, vertical = 9.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween
-                                                    ) {
-                                                        Text(
-                                                            text = shortName,
-                                                            fontSize = 13.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (isSelected) BillBrandGreen else FlatTextPrimary,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        if (inCartQtyLabel != null) {
-                                                            Surface(
-                                                                shape = CircleShape,
-                                                                color = BillBrandGreen
-                                                            ) {
-                                                                Text(
-                                                                    text = inCartQtyLabel,
-                                                                    fontSize = 11.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = Color.White,
-                                                                    maxLines = 1,
-                                                                    softWrap = false,
-                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                                )
-                                                            }
-                                                        } else {
-                                                            Icon(
-                                                                imageVector = Icons.Default.Add,
-                                                                contentDescription = null,
-                                                                tint = BillBrandGreen,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                    }
+                                                Text(
+                                                    text = prod.feedName,
+                                                    style = TextStyle(
+                                                        fontSize = 15.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        lineHeight = 22.sp
+                                                    ).forBilingualText(prod.feedName),
+                                                    color = KwText,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val rateMeta = if (breakdown.discountRupees > BigDecimal.ZERO) {
+                                                    "${CurrencyUtils.formatInr(breakdown.effectiveUnitPrice)} · −${CurrencyUtils.formatInr(breakdown.discountRupees)}"
+                                                } else {
+                                                    CurrencyUtils.formatInr(breakdown.effectiveUnitPrice)
+                                                }
+                                                Text(
+                                                    text = rateMeta,
+                                                    style = TextStyle(
+                                                        fontSize = 12.5.sp,
+                                                        fontFeatureSettings = TabularNumsFeature
+                                                    ),
+                                                    color = KwTextSecondary
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Text(
+                                                text = CurrencyUtils.formatInr(breakdown.lineTotal),
+                                                style = TextStyle(
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = TabularNumsFeature
+                                                ),
+                                                color = KwText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
 
+                                        // Bottom row: unit chip (Bag · 50 kg ▾) + 44dp stepper
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Surface(
+                                                onClick = {
+                                                    editLineTarget = EditLineTarget(prod, line, autoFocusPrice = false)
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = KwRaised,
+                                                border = BorderStroke(1.dp, KwBorder),
+                                                shadowElevation = 0.dp,
+                                                modifier = Modifier.defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
                                                     Text(
-                                                        text = packSubtitle,
-                                                        fontSize = 11.5.sp,
-                                                        color = if (isSelected) BillBrandGreen.copy(alpha = 0.85f) else FlatTextSecondary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        text = breakdown.unitOption.label,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = KwText
+                                                    )
+                                                    Icon(
+                                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                                        contentDescription = null,
+                                                        tint = KwTextSecondary,
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
+
+                                            KwBillStepper(
+                                                quantityText = breakdown.quantity.stripTrailingZeros().toPlainString(),
+                                                onDecrement = { billingViewModel.decrementOrRemoveProduct(prod) },
+                                                onIncrement = {
+                                                    billingViewModel.addOrIncrementProduct(
+                                                        prod = prod,
+                                                        rateConfig = liveConfig,
+                                                        soldDespiteZeroStock = line.soldDespiteZeroStock
+                                                    )
+                                                },
+                                                onQuantityClick = {
+                                                    editLineTarget = EditLineTarget(prod, line, autoFocusPrice = false)
+                                                }
+                                            )
                                         }
-                                        if (pair.size == 1) {
-                                            Spacer(modifier = Modifier.weight(1f))
+
+                                        // Guidelines §10: Quiet terracotta note if quantity exceeds stock
+                                        if (exceedsStock) {
+                                            Text(
+                                                text = tr("Only $stockRemainingLabel in stock", "स्टॉक में केवल $stockRemainingLabel बचा है"),
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = KwUdhari
+                                            )
+                                        }
+
+                                        // Guidelines §10: Quiet terracotta note if Today's Rate changed after adding
+                                        if (rateChanged) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = tr("Price changed since you added this", "जोड़ने के बाद भाव बदल गया है"),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = KwUdhari,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = tr("Update", "अपडेट करें"),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = KwPrimary,
+                                                    modifier = Modifier.clickable {
+                                                        val liveOptions = buildBillUnitOptions(prod, liveConfig)
+                                                        val liveOpt = liveOptions.firstOrNull { it.unitType == line.unitType } ?: liveOptions.first()
+                                                        val lineIdx = cartLines.indexOfFirst { it.id == line.id }
+                                                        if (lineIdx >= 0) {
+                                                            cartLines[lineIdx] = line.copy(
+                                                                snapshotUnitRate = liveOpt.ratePerUnit,
+                                                                unitPriceOverrideStr = ""
+                                                            )
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+
+                                        if (idx < detailedLines.lastIndex) {
+                                            HorizontalDivider(thickness = 1.dp, color = KwBorder)
                                         }
                                     }
                                 }
                             }
                         }
+
+                        KwSecondaryButton(
+                            text = tr("Add items", "सामान जोड़ें"),
+                            leadingIcon = Icons.Default.Add,
+                            onClick = { showAddItemsSheet = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("step1_add_items_btn")
+                        )
                     }
                 }
             }
+
+            item { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 
-    // Bill Timing Dialog (opened from "Now ✎" link)
-    if (showBillTimingDialog) {
-        AlertDialog(
-            onDismissRequest = { showBillTimingDialog = false },
-            containerColor = FlatDarkCard,
-            title = {
-                Text(
-                    text = tr("Bill date & time", "बिल की तारीख और समय"),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = FlatTextPrimary
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        onClick = {
-                            val cal = Calendar.getInstance().apply { timeInMillis = effectiveTimingMillis }
-                            DatePickerDialog(
-                                pickerThemedContext(context),
-                                { _, year, month, dayOfMonth ->
-                                    cal.set(Calendar.YEAR, year)
-                                    cal.set(Calendar.MONTH, month)
-                                    cal.set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                                    billingViewModel.setCustomBillDateMillis(cal.timeInMillis)
-                                },
-                                cal.get(Calendar.YEAR),
-                                cal.get(Calendar.MONTH),
-                                cal.get(Calendar.DAY_OF_MONTH)
-                            ).show()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = FlatDarkBg,
-                        border = BorderStroke(1.dp, if (isCustomTiming) BillBrandGreen else FlatDarkBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("bill_custom_date_btn")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Default.CalendarToday, contentDescription = null, tint = BillBrandGreen, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = billDateFmt.format(Date(effectiveTimingMillis)),
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = FlatTextPrimary
-                                )
-                            }
-                            Text(tr("Change", "बदलें"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = BillBrandGreen)
-                        }
-                    }
+    // =========================================================================
+    // SHEETS & DIALOGS
+    // =========================================================================
 
-                    Surface(
-                        onClick = {
-                            val cal = Calendar.getInstance().apply { timeInMillis = effectiveTimingMillis }
-                            TimePickerDialog(
-                                pickerThemedContext(context),
-                                { _, hourOfDay, minute ->
-                                    cal.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                                    cal.set(Calendar.MINUTE, minute)
-                                    cal.set(Calendar.SECOND, 0)
-                                    billingViewModel.setCustomBillDateMillis(cal.timeInMillis)
-                                },
-                                cal.get(Calendar.HOUR_OF_DAY),
-                                cal.get(Calendar.MINUTE),
-                                false
-                            ).show()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = FlatDarkBg,
-                        border = BorderStroke(1.dp, if (isCustomTiming) BillBrandGreen else FlatDarkBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("bill_custom_time_btn")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Default.AccessTime, contentDescription = null, tint = BillBrandGreen, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = billTimeFmt.format(Date(effectiveTimingMillis)),
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = FlatTextPrimary
-                                )
-                            }
-                            Text(tr("Change", "बदलें"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = BillBrandGreen)
-                        }
-                    }
-                }
+    if (showSelectCustomerSheet) {
+        SelectCustomerSheet(
+            customers = customers,
+            overdueCustomerIds = overdueCustomerIds,
+            onSelectCustomer = { customer ->
+                billingViewModel.selectCustomer(customer)
+                showSelectCustomerSheet = false
             },
-            confirmButton = {
-                Button(
-                    onClick = { showBillTimingDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = BillBrandGreen, contentColor = Color.White),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(tr("Done", "हो गया"), fontWeight = FontWeight.Bold)
-                }
+            onAddNewCustomer = {
+                showSelectCustomerSheet = false
+                showAddCustomerScreen = true
             },
-            dismissButton = {
-                if (isCustomTiming) {
-                    TextButton(
-                        onClick = {
-                            billingViewModel.setCustomBillDateMillis(null)
-                            showBillTimingDialog = false
-                        },
-                        modifier = Modifier.testTag("bill_timing_reset_now_btn")
-                    ) {
-                        Text(tr("Reset to Now", "अभी का समय"), color = BillBrandGreen, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
+            onDismiss = { showSelectCustomerSheet = false }
         )
     }
 
-    // Over-Credit-Limit Confirmation / Admin Approval Dialog
-    if (showOverLimitConfirmDialog) {
-        val isManager = currentUser?.role == Role.MANAGER
-        var adminApprovalPin by remember { mutableStateOf("") }
-        var pinError by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showOverLimitConfirmDialog = false },
-            containerColor = FlatDarkCard,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(if (isManager) Icons.Default.Lock else Icons.Default.Warning, contentDescription = null, tint = CRedUdhari)
-                    Text(
-                        text = if (isManager) tr("Admin approval required", "एडमिन की अनुमति आवश्यक") else tr("Credit limit exceeded", "उधारी सीमा पार!"),
-                        color = CRedUdhari,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+    if (showAddItemsSheet) {
+        AddItemsSheet(
+            products = activeProducts,
+            cartLines = cartLines,
+            rateConfigProvider = rateConfigProvider,
+            detailedLines = detailedLines,
+            onIncrementProduct = { prod, allowZero ->
+                billingViewModel.addOrIncrementProduct(
+                    prod = prod,
+                    rateConfig = rateConfigProvider(prod),
+                    soldDespiteZeroStock = allowZero
+                )
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "This bill brings ${selectedCustomer?.name}'s total Udhari to ${CurrencyUtils.formatInr(projectedTotalUdhari)}, which is above their limit of ${CurrencyUtils.formatInr(customerCreditLimit)}.",
-                        color = FlatTextPrimary
-                    )
-                    if (isManager) {
-                        Text(
-                            text = tr(
-                                "Managers need Administrator approval to override a customer's credit limit. Enter Admin PIN below:",
-                                "ग्राहक की उधारी सीमा पार करने के लिए एडमिन पिन दर्ज करें:"
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CAmber
+            onDecrementProduct = { prod ->
+                billingViewModel.decrementOrRemoveProduct(prod)
+            },
+            onEditProductLine = { prod, focusPrice ->
+                val existing = cartLines.firstOrNull { it.productId == prod.id }
+                showAddItemsSheet = false
+                editLineTarget = EditLineTarget(prod, existing, autoFocusPrice = focusPrice)
+            },
+            onDismiss = { showAddItemsSheet = false }
+        )
+    }
+
+    editLineTarget?.let { target ->
+        val rateConfig = rateConfigProvider(target.product)
+        EditItemLineSheet(
+            product = target.product,
+            existingLine = target.existingLine,
+            rateConfig = rateConfig,
+            canOverrideRate = canOverrideRate,
+            gstEnabled = gstEnabled,
+            autoFocusPrice = target.autoFocusPrice,
+            onSaveLine = { updatedLine ->
+                val idx = cartLines.indexOfFirst { it.productId == updatedLine.productId }
+                if (idx >= 0) {
+                    cartLines[idx] = updatedLine
+                } else {
+                    cartLines.add(updatedLine)
+                }
+                editLineTarget = null
+            },
+            onRemoveLine = if (target.existingLine != null) {
+                {
+                    val removedLine = target.existingLine
+                    val removedIndex = cartLines.indexOfFirst { it.id == removedLine.id }
+                    if (removedIndex >= 0) {
+                        cartLines.removeAt(removedIndex)
+                    }
+                    editLineTarget = null
+                    val removedMsg = if (isHindiUi) {
+                        "${target.product.feedName} हटाया गया"
+                    } else {
+                        "Removed ${target.product.feedName}"
+                    }
+                    scope.launch {
+                        val res = snackbarHostState.showSnackbar(
+                            message = removedMsg,
+                            actionLabel = msgUndoLabel,
+                            duration = SnackbarDuration.Short
                         )
-                        OutlinedTextField(
-                            value = adminApprovalPin,
-                            onValueChange = {
-                                if (it.length <= 4 && it.all { ch -> ch.isDigit() }) {
-                                    adminApprovalPin = it
-                                    pinError = null
-                                }
-                            },
-                            label = { Text(tr("Admin 4-Digit PIN", "एडमिन 4-अंकीय पिन")) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (pinError != null) {
-                            Text(pinError!!, color = CRedUdhari, style = MaterialTheme.typography.bodySmall)
+                        if (res == SnackbarResult.ActionPerformed) {
+                            val restoreIdx = removedIndex.coerceIn(0, cartLines.size)
+                            cartLines.add(restoreIdx, removedLine)
                         }
                     }
                 }
-            },
-            confirmButton = {
-                val adminPinRequiredMsg = tr(
-                    "Admin must set a 4-digit PIN in Settings before approving credit overrides.",
-                    "क्रेडिट ओवरराइड मंजूर करने से पहले एडमिन को सेटिंग्स में 4-अंकीय पिन सेट करना होगा।"
-                )
-                val invalidAdminPinMsg = tr("Invalid Administrator PIN", "गलत एडमिन पिन")
-                val lockedAdminPinTemplate = tr(
-                    "Too many failed attempts! Locked for %ds.",
-                    "बहुत सारे गलत प्रयास! %d सेकंड के लिए लॉक।"
-                )
-                Button(
-                    onClick = {
-                        if (isManager) {
-                            val adminsWithPin = allUsers.filter {
-                                !it.isDeleted && it.isActive && it.role == Role.ADMINISTRATOR && it.pinHash.isNotBlank()
-                            }
-                            val lockoutKey = "admin_override"
-                            if (adminsWithPin.isEmpty()) {
-                                pinError = adminPinRequiredMsg
-                            } else if (SecurityUtils.isPinLockedOut(lockoutKey)) {
-                                val remSec = SecurityUtils.getRemainingLockoutSeconds(lockoutKey)
-                                pinError = String.format(Locale.getDefault(), lockedAdminPinTemplate, remSec)
-                            } else {
-                                val approved = adminsWithPin.any { admin ->
-                                    SecurityUtils.verifyPin(adminApprovalPin, admin.pinHash)
-                                }
-                                if (approved) {
-                                    SecurityUtils.resetLockout(lockoutKey)
-                                    showOverLimitConfirmDialog = false
-                                    executeSaveBill()
-                                } else {
-                                    val res = SecurityUtils.recordFailedPinAttempt(userId = lockoutKey)
-                                    pinError = if (res.isLockedOut) {
-                                        String.format(
-                                            Locale.getDefault(),
-                                            lockedAdminPinTemplate,
-                                            res.remainingLockoutSeconds
-                                        )
-                                    } else {
-                                        invalidAdminPinMsg
-                                    }
-                                }
-                            }
-                        } else {
-                            showOverLimitConfirmDialog = false
-                            executeSaveBill()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C), contentColor = Color.White)
-                ) {
-                    Text(
-                        text = if (isManager) tr("Verify Admin & Approve", "एडमिन पिन सत्यापित करें") else tr("Approve Over-Limit Sale", "उधारी बिल मंजूर करें"),
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showOverLimitConfirmDialog = false }) {
-                    Text(tr("Cancel", "रद्द करें"), color = FlatTextSecondary)
-                }
-            }
+            } else null,
+            onDismiss = { editLineTarget = null }
         )
     }
 
-    // Add New Customer Dialog using the redesigned QuickAddCustomerDialog
-    if (showAddCustomerDialog) {
-        QuickAddCustomerDialog(
-            currentUserId = currentUser?.id ?: "",
-            currentUserRole = currentUser?.role,
-            onDismiss = { showAddCustomerDialog = false },
-            onCustomerAdded = { customer ->
-                scope.launch {
-                    repository.saveCustomer(customer, currentUser)
-                    billingViewModel.selectCustomer(customer)
-                    showCustomerPicker = false
-                    showAddCustomerDialog = false
-                }
-            }
-        )
-    }
-
-    // Bill Generated Dialog
-    generatedBill?.let { bill ->
-        AlertDialog(
-            onDismissRequest = {
-                billingViewModel.setGeneratedBill(null)
+    if (showDiscardSheet) {
+        DiscardBillConfirmSheet(
+            itemCount = cartLines.size,
+            onKeepEditing = { showDiscardSheet = false },
+            onDiscard = {
+                showDiscardSheet = false
+                billingViewModel.resetBillForNewEntry()
                 onBack()
-            },
-            containerColor = FlatDarkCard,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = CGreen)
-                    Text(tr("Bill #${bill.billNumber} Saved!", "बिल #${bill.billNumber} सेव हो गया!"), color = FlatTextPrimary, fontWeight = FontWeight.Bold)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${bill.customerName} (${bill.customerVillage.ifBlank { "Local" }})", fontWeight = FontWeight.Bold, color = FlatTextPrimary)
-                    HorizontalDivider(color = FlatDarkBorder)
-                    bill.items.forEach { item ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${item.feedName} (${CurrencyUtils.formatWeight(item.totalKg)}kg)", color = FlatTextSecondary, style = MaterialTheme.typography.bodySmall)
-                            Text(CurrencyUtils.formatInr(item.itemTotal), color = FlatTextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    HorizontalDivider(color = FlatDarkBorder)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(tr("Total Bill:", "कुल बिल:"), color = FlatTextSecondary)
-                        Text(CurrencyUtils.formatInr(bill.subtotal), fontWeight = FontWeight.Bold, color = FlatTextPrimary)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(tr("Paid Now:", "जमा राशि:"), color = FlatTextSecondary)
-                        Text(CurrencyUtils.formatInr(bill.paidAmount), fontWeight = FontWeight.Bold, color = CGreen)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(tr("Udhari Added:", "नई उधारी:"), color = FlatTextSecondary)
-                        Text(CurrencyUtils.formatInr(bill.udhariAmount), fontWeight = FontWeight.Bold, color = CRedUdhari)
-                    }
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val configuredShopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise"
-                    OutlinedButton(
-                        onClick = { BillGenerator.shareTextBill(context, bill, configuredShopName) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BillBrandGreen),
-                        border = BorderStroke(1.dp, BillBrandGreen)
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "WhatsApp",
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Button(
-                        onClick = { BillGenerator.sharePictureBill(context, bill, configuredShopName) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BillBrandGreen, contentColor = Color.White)
-                    ) {
-                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = tr("Receipt", "पर्ची फोटो"),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        billingViewModel.setGeneratedBill(null)
-                        onBack()
-                    }
-                ) {
-                    Text(
-                        text = tr("Done", "बंद करें"),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
+        )
+    }
+
+    if (showEditHeaderDialog) {
+        EditBillHeaderDialog(
+            currentBillNumber = effectiveBillNumber,
+            currentDateMillis = effectiveBillDateMillis,
+            onSave = { billNo, dateMs ->
+                billingViewModel.setCustomBillNumber(billNo)
+                billingViewModel.setCustomBillDateMillis(dateMs)
+                showEditHeaderDialog = false
+            },
+            onDismiss = { showEditHeaderDialog = false }
         )
     }
 }

@@ -8,6 +8,7 @@ import com.example.model.Permission
 import com.example.model.Product
 import com.example.model.Role
 import com.example.model.can
+import com.example.ui.rates.RateCardDisplayConfig
 import com.example.util.CurrencyUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,8 +38,36 @@ class BillingViewModel : ViewModel() {
     private val _customBillDateMillis = MutableStateFlow<Long?>(null)
     val customBillDateMillis: StateFlow<Long?> = _customBillDateMillis.asStateFlow()
 
+    private val _customBillNumber = MutableStateFlow<String?>(null)
+    val customBillNumber: StateFlow<String?> = _customBillNumber.asStateFlow()
+
+    // Review & Pay state (Guidelines v1.0 §7)
+    private val _shippingStr = MutableStateFlow("")
+    val shippingStr: StateFlow<String> = _shippingStr.asStateFlow()
+
+    private val _billDiscountMode = MutableStateFlow(ItemDiscountMode.RUPEE)
+    val billDiscountMode: StateFlow<ItemDiscountMode> = _billDiscountMode.asStateFlow()
+
+    private val _billDiscountStr = MutableStateFlow("")
+    val billDiscountStr: StateFlow<String> = _billDiscountStr.asStateFlow()
+
+    private val _paymentType = MutableStateFlow(BillPaymentType.CASH)
+    val paymentType: StateFlow<BillPaymentType> = _paymentType.asStateFlow()
+
+    private val _privateNotes = MutableStateFlow("")
+    val privateNotes: StateFlow<String> = _privateNotes.asStateFlow()
+
+    private val _notePhotoUri = MutableStateFlow<String?>(null)
+    val notePhotoUri: StateFlow<String?> = _notePhotoUri.asStateFlow()
+
     private val _generatedBill = MutableStateFlow<BillData?>(null)
     val generatedBill: StateFlow<BillData?> = _generatedBill.asStateFlow()
+
+    private val _lastSavedSaleIds = MutableStateFlow<List<String>>(emptyList())
+    val lastSavedSaleIds: StateFlow<List<String>> = _lastSavedSaleIds.asStateFlow()
+
+    private val _lastSavedCustomerId = MutableStateFlow<String?>(null)
+    val lastSavedCustomerId: StateFlow<String?> = _lastSavedCustomerId.asStateFlow()
 
     val cartLines = mutableStateListOf<BillCartLine>()
 
@@ -54,6 +83,9 @@ class BillingViewModel : ViewModel() {
         if (isWalkIn) {
             _selectedCustomer.value = null
             _selectedPayMode.value = "FULL"
+            if (_paymentType.value == BillPaymentType.UNPAID) {
+                _paymentType.value = BillPaymentType.CASH
+            }
         }
     }
 
@@ -64,7 +96,7 @@ class BillingViewModel : ViewModel() {
     fun setPayMode(mode: String, grandTotal: BigDecimal) {
         _selectedPayMode.value = mode
         when (mode) {
-            "FULL" -> _paidAmountStr.value = grandTotal.stripTrailingZeros().toPlainString()
+            "FULL" -> _paidAmountStr.value = grandTotal.setScale(0, RoundingMode.HALF_UP).toPlainString()
             "HALF" -> {
                 val half = grandTotal.divide(BigDecimal("2"), 0, RoundingMode.HALF_UP)
                 _paidAmountStr.value = half.toPlainString()
@@ -86,32 +118,200 @@ class BillingViewModel : ViewModel() {
         _customBillDateMillis.value = millis
     }
 
-    fun setGeneratedBill(bill: BillData?) {
-        _generatedBill.value = bill
+    fun setCustomBillNumber(number: String?) {
+        _customBillNumber.value = number?.trim()?.takeIf { it.isNotBlank() }
     }
 
-    fun addOrIncrementProduct(prod: Product) {
+    fun setShippingStr(value: String) {
+        _shippingStr.value = value
+    }
+
+    fun setBillDiscountMode(mode: ItemDiscountMode) {
+        _billDiscountMode.value = mode
+    }
+
+    fun setBillDiscountStr(value: String) {
+        _billDiscountStr.value = value
+    }
+
+    fun setPaymentType(type: BillPaymentType, billAmount: BigDecimal) {
+        _paymentType.value = type
+        when (type) {
+            BillPaymentType.UNPAID -> {
+                _selectedPayMode.value = "UDHARI"
+                _paidAmountStr.value = "0"
+            }
+            BillPaymentType.CASH, BillPaymentType.ONLINE -> {
+                if (_paidAmountStr.value.isBlank() || _paidAmountStr.value == "0") {
+                    _selectedPayMode.value = "FULL"
+                    _paidAmountStr.value = billAmount.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                }
+            }
+        }
+    }
+
+    fun setPrivateNotes(notes: String) {
+        _privateNotes.value = notes
+    }
+
+    fun setNotePhotoUri(uri: String?) {
+        _notePhotoUri.value = uri
+    }
+
+    fun setGeneratedBill(bill: BillData?, saleIds: List<String> = emptyList(), customerId: String? = null) {
+        _generatedBill.value = bill
+        _lastSavedSaleIds.value = saleIds
+        _lastSavedCustomerId.value = customerId
+    }
+
+    fun resetBillForNewEntry() {
+        cartLines.clear()
+        _paidAmountStr.value = ""
+        _selectedPayMode.value = "CUSTOM"
+        _shippingStr.value = ""
+        _billDiscountStr.value = ""
+        _billDiscountMode.value = ItemDiscountMode.RUPEE
+        _privateNotes.value = ""
+        _notePhotoUri.value = null
+        _promiseDateMillis.value = null
+        _customBillNumber.value = null
+        _customBillDateMillis.value = null
+        _generatedBill.value = null
+        _lastSavedSaleIds.value = emptyList()
+        _lastSavedCustomerId.value = null
+    }
+
+    fun addOrIncrementProduct(
+        prod: Product,
+        rateConfig: RateCardDisplayConfig? = null,
+        soldDespiteZeroStock: Boolean = false
+    ) {
+        val defaultUnit = if (rateConfig != null) {
+            defaultBillUnitOption(prod, rateConfig)
+        } else {
+            defaultBillUnitOption(prod)
+        }
         val existingIdx = cartLines.indexOfFirst { it.productId == prod.id }
         if (existingIdx >= 0) {
             val current = cartLines[existingIdx]
-            if (prod.isLooseOnly) {
-                val nextKg = (current.looseKgStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO)
-                    .add(BigDecimal.ONE)
-                cartLines[existingIdx] = current.copy(looseKgStr = nextKg.stripTrailingZeros().toPlainString())
-            } else {
-                cartLines[existingIdx] = current.copy(bagsCount = current.bagsCount.coerceAtLeast(0) + 1)
-            }
+            val currentQty = resolveLineQuantity(current, prod)
+            val nextQty = currentQty.add(BigDecimal.ONE)
+            cartLines[existingIdx] = updateLineQuantity(current, prod, nextQty)
         } else {
+            val qtyStr = "1"
             cartLines.add(
                 BillCartLine(
                     productId = prod.id,
-                    bagsCount = if (prod.isLooseOnly) 0 else 1,
-                    looseKgStr = if (prod.isLooseOnly) "1" else ""
+                    bagsCount = if (defaultUnit.unitType == BillUnitType.BAG) 1 else 0,
+                    looseKgStr = if (defaultUnit.unitType == BillUnitType.BAG) "" else defaultUnit.kgPerUnit.stripTrailingZeros().toPlainString(),
+                    unitType = defaultUnit.unitType,
+                    unitQtyStr = qtyStr,
+                    snapshotUnitRate = defaultUnit.ratePerUnit,
+                    soldDespiteZeroStock = soldDespiteZeroStock
                 )
             )
         }
     }
 
+    fun decrementOrRemoveProduct(prod: Product) {
+        val existingIdx = cartLines.indexOfFirst { it.productId == prod.id }
+        if (existingIdx < 0) return
+        val current = cartLines[existingIdx]
+        val currentQty = resolveLineQuantity(current, prod)
+        val nextQty = currentQty.subtract(BigDecimal.ONE)
+        if (nextQty <= BigDecimal.ZERO) {
+            cartLines.removeAt(existingIdx)
+        } else {
+            cartLines[existingIdx] = updateLineQuantity(current, prod, nextQty)
+        }
+    }
+
+    fun resolveLineQuantity(line: BillCartLine, prod: Product): BigDecimal {
+        if (line.unitQtyStr.isNotBlank()) {
+            return (line.unitQtyStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+        }
+        return when (line.unitType) {
+            BillUnitType.BAG -> if (prod.isLooseOnly) {
+                (line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+            } else {
+                BigDecimal(line.bagsCount.coerceAtLeast(0))
+            }
+            BillUnitType.FIVE_KG -> {
+                val kg = (line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+                if (kg > BigDecimal.ZERO) kg.divide(BigDecimal("5"), 2, RoundingMode.HALF_UP) else BigDecimal.ONE
+            }
+            BillUnitType.ONE_KG -> (line.looseKgStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+        }
+    }
+
+    fun updateLineQuantity(line: BillCartLine, prod: Product, newQty: BigDecimal): BillCartLine {
+        val safeQty = newQty.max(BigDecimal.ZERO)
+        val qtyStr = safeQty.stripTrailingZeros().toPlainString()
+        return when (line.unitType) {
+            BillUnitType.BAG -> {
+                val intBags = safeQty.setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(0)
+                line.copy(
+                    unitQtyStr = intBags.toString(),
+                    bagsCount = intBags,
+                    looseKgStr = ""
+                )
+            }
+            BillUnitType.FIVE_KG -> {
+                val intPacks = safeQty.setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(0)
+                line.copy(
+                    unitQtyStr = intPacks.toString(),
+                    bagsCount = 0,
+                    looseKgStr = BigDecimal(intPacks * 5).toPlainString()
+                )
+            }
+            BillUnitType.ONE_KG -> {
+                line.copy(
+                    unitQtyStr = qtyStr,
+                    bagsCount = 0,
+                    looseKgStr = qtyStr
+                )
+            }
+        }
+    }
+
+    /**
+     * Guidelines v1.0 full line breakdown (respects Today's Rates tiles, per-bill price overrides, and item discounts).
+     */
+    fun calculateDetailedCartLines(
+        activeProducts: List<Product>,
+        actorRole: Role?,
+        rateConfigProvider: (Product) -> RateCardDisplayConfig
+    ): List<Triple<BillCartLine, Product, LineCalculationBreakdown>> {
+        val allowOverride = can(actorRole, Permission.OVERRIDE_BILL_RATE)
+        return cartLines.mapNotNull { line ->
+            val prod = activeProducts.find { it.id == line.productId } ?: return@mapNotNull null
+            val config = rateConfigProvider(prod)
+            val options = buildBillUnitOptions(prod, config)
+            val unitOption = options.firstOrNull { it.unitType == line.unitType } ?: options.first()
+            val qty = resolveLineQuantity(line, prod)
+            val overridePrice = if (allowOverride) {
+                line.unitPriceOverrideStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO)
+            } else {
+                // Allow setting a price when product's base rate is ₹0 (Guidelines §5: "Set price")
+                if (unitOption.ratePerUnit <= BigDecimal.ZERO) {
+                    line.unitPriceOverrideStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO)
+                } else null
+            }
+            val discountVal = line.discountValueStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
+            val breakdown = computeLineBreakdown(
+                unitOption = unitOption,
+                quantity = qty,
+                overrideUnitPrice = overridePrice,
+                discountMode = line.discountMode,
+                discountValue = discountVal
+            )
+            Triple(line, prod, breakdown)
+        }
+    }
+
+    /**
+     * Backward-compatible calculation API kept for BugFixRegressionTest.
+     */
     fun calculateCartLines(
         activeProducts: List<Product>,
         actorRole: Role?

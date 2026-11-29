@@ -46,7 +46,8 @@ data class SaleItemRequest(
     val bags: Int,
     val looseKg: BigDecimal,
     val customBagPrice: BigDecimal? = null,
-    val customLoosePricePerKg: BigDecimal? = null
+    val customLoosePricePerKg: BigDecimal? = null,
+    val lineDiscountAmount: BigDecimal = BigDecimal.ZERO
 )
 
 data class PurchaseInvoiceItemRequest(
@@ -528,7 +529,12 @@ class CattleFeedRepository(private val context: Context) {
         soldByUserId: String,
         performedByRole: Role? = null,
         paymentMode: String = "CASH",
-        customDateMillis: Long? = null
+        customDateMillis: Long? = null,
+        customBillNumber: String? = null,
+        shippingCharge: BigDecimal = BigDecimal.ZERO,
+        billDiscountAmount: BigDecimal = BigDecimal.ZERO,
+        gstTaxAmount: BigDecimal = BigDecimal.ZERO,
+        allowZeroStock: Boolean = false
     ): Pair<List<SaleEntry>, BillData> = withContext(Dispatchers.IO) {
         if (items.isEmpty()) {
             throw IllegalArgumentException("At least one item is required to record a sale")
@@ -580,22 +586,30 @@ class CattleFeedRepository(private val context: Context) {
                 requestedKgByProduct[product.id] = (requestedKgByProduct[product.id] ?: BigDecimal.ZERO).add(totalQuantityKg)
             }
 
-            // Enforce stock availability per product
-            for ((prodId, totalRequestedKg) in requestedKgByProduct) {
-                val product = productCache.getValue(prodId)
-                if (totalRequestedKg > product.currentStockKg) {
-                    throw IllegalArgumentException(
-                        "Insufficient stock for ${product.feedName}: requested ${CurrencyUtils.formatWeightKg(totalRequestedKg)}, available ${CurrencyUtils.formatWeightKg(product.currentStockKg)}"
-                    )
+            // Enforce stock availability per product unless shopkeeper confirmed selling zero/low stock
+            if (!allowZeroStock) {
+                for ((prodId, totalRequestedKg) in requestedKgByProduct) {
+                    val product = productCache.getValue(prodId)
+                    if (totalRequestedKg > product.currentStockKg) {
+                        throw IllegalArgumentException(
+                            "Insufficient stock for ${product.feedName}: requested ${CurrencyUtils.formatWeightKg(totalRequestedKg)}, available ${CurrencyUtils.formatWeightKg(product.currentStockKg)}"
+                        )
+                    }
                 }
             }
 
-            // Allocate sequential bill number atomically
+            // Allocate sequential bill number atomically (or respect user-edited customBillNumber)
             settingsDao.ensureDefaultSettings()
             val currentSettings = settingsDao.getSettings()
-            val assignedBillNumInt = (currentSettings?.nextBillNumber ?: 1001).coerceAtLeast(1001)
-            val billNumber = assignedBillNumInt.toString()
-            settingsDao.updateNextBillNumber(assignedBillNumInt + 1)
+            val nextDefaultInt = (currentSettings?.nextBillNumber ?: 1001).coerceAtLeast(1001)
+            val cleanedCustomBill = customBillNumber?.trim()?.removePrefix("#")?.takeIf { it.isNotBlank() }
+            val billNumber = cleanedCustomBill ?: nextDefaultInt.toString()
+            val parsedBillInt = billNumber.toIntOrNull()
+            if (parsedBillInt != null && parsedBillInt >= nextDefaultInt) {
+                settingsDao.updateNextBillNumber(parsedBillInt + 1)
+            } else if (cleanedCustomBill == null) {
+                settingsDao.updateNextBillNumber(nextDefaultInt + 1)
+            }
 
             val runningStockByProduct = productCache.mapValues { it.value.currentStockKg }.toMutableMap()
             var calculatedSubtotal = BigDecimal.ZERO
@@ -624,7 +638,11 @@ class CattleFeedRepository(private val context: Context) {
 
                 val bagTotal = if (itemReq.bags > 0) effectiveBagRate.multiply(BigDecimal(itemReq.bags)) else BigDecimal.ZERO
                 val looseTotal = if (itemReq.looseKg > BigDecimal.ZERO) effectiveLooseRate.multiply(itemReq.looseKg) else BigDecimal.ZERO
-                val itemSalePrice = bagTotal.add(looseTotal).setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+                val grossLinePrice = bagTotal.add(looseTotal)
+                val clampedLineDiscount = itemReq.lineDiscountAmount.max(BigDecimal.ZERO).min(grossLinePrice)
+                val itemSalePrice = grossLinePrice.subtract(clampedLineDiscount)
+                    .max(BigDecimal.ZERO)
+                    .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
 
                 calculatedSubtotal = calculatedSubtotal.add(itemSalePrice)
 
@@ -671,9 +689,28 @@ class CattleFeedRepository(private val context: Context) {
                 )
             }
 
+            // Apply bill-level adjustments (shipping + GST - bill discount) cleanly onto the last sale line so ledger totals match 100%
+            val netBillAdjustment = shippingCharge.max(BigDecimal.ZERO)
+                .add(gstTaxAmount.max(BigDecimal.ZERO))
+                .subtract(billDiscountAmount.max(BigDecimal.ZERO))
+            val adjustedBillTotal = calculatedSubtotal.add(netBillAdjustment)
+                .max(BigDecimal.ZERO)
+                .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            if (createdSales.isNotEmpty() && netBillAdjustment.compareTo(BigDecimal.ZERO) != 0) {
+                val lastIdx = createdSales.lastIndex
+                val lastSale = createdSales[lastIdx]
+                val adjustedLastTotal = lastSale.totalSalePrice.add(netBillAdjustment)
+                    .max(BigDecimal.ZERO)
+                    .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+                createdSales[lastIdx] = lastSale.copy(
+                    totalSalePrice = adjustedLastTotal,
+                    udhariAmount = adjustedLastTotal
+                )
+            }
+
             // Allocate paid amount across sales (preserving any overpayment on the final line item as advance credit)
             val normalizedPaid = paidAmount.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
-            val overallUdhari = calculatedSubtotal.subtract(normalizedPaid).max(BigDecimal.ZERO)
+            val overallUdhari = adjustedBillTotal.subtract(normalizedPaid).max(BigDecimal.ZERO)
                 .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
 
             var remainingPaidToAllocate = normalizedPaid
@@ -711,7 +748,7 @@ class CattleFeedRepository(private val context: Context) {
                 customerPhone = customer.phone,
                 customerVillage = customer.village,
                 items = billItems,
-                subtotal = calculatedSubtotal,
+                subtotal = adjustedBillTotal,
                 paidAmount = normalizedPaid,
                 udhariAmount = overallUdhari,
                 previousUdhari = customer.totalUdhari,
@@ -1680,6 +1717,38 @@ class CattleFeedRepository(private val context: Context) {
             triggerAutoSync()
         }
         newSale
+    }
+
+    /**
+     * Undoes a just-saved sale bill (used by the 5-second Undo snackbar in New Sale Bill):
+     * soft-deletes the created sale lines, restores deducted stock, and recalculates customer udhari.
+     */
+    suspend fun undoRecentSaleBill(saleIds: List<String>, customerId: String): Boolean = withContext(Dispatchers.IO) {
+        if (saleIds.isEmpty()) return@withContext false
+        val undone = db.withTransaction {
+            var anyUndone = false
+            val now = System.currentTimeMillis()
+            for (saleId in saleIds) {
+                val sale = saleDao.getSaleById(saleId) ?: continue
+                if (sale.isDeleted) continue
+                val product = productDao.getProductById(sale.productId)
+                if (product != null && sale.quantityKg > BigDecimal.ZERO) {
+                    val restored = product.currentStockKg.add(sale.quantityKg)
+                        .setScale(CurrencyUtils.WEIGHT_SCALE, CurrencyUtils.ROUNDING)
+                    productDao.updateProductStock(product.id, restored.toPlainString())
+                }
+                saleDao.softDeleteSale(saleId, now)
+                anyUndone = true
+            }
+            if (anyUndone) {
+                recalculateCustomerUdhariInternal(customerId)
+            }
+            anyUndone
+        }
+        if (undone) {
+            triggerAutoSync()
+        }
+        undone
     }
 
     /**
