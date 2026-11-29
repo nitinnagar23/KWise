@@ -40,12 +40,14 @@ import com.example.data.repository.CattleFeedRepository
 import com.example.model.Permission
 import com.example.model.User
 import com.example.model.can
+import com.example.ui.components.KwPrimaryButton
 import com.example.ui.theme.CGreen
 import com.example.ui.theme.FlatDarkBg
 import com.example.ui.theme.FlatDarkBorder
 import com.example.ui.theme.FlatDarkCard
 import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
+import com.example.ui.theme.KwTokens
 import com.example.ui.theme.kw
 import com.example.util.tr
 import kotlinx.coroutines.launch
@@ -113,17 +115,17 @@ fun CustomersScreen(
             .background(FlatDarkBg)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Unified 42dp rounded back-button header (replaces legacy TopAppBar)
+            // Unified 44dp rounded back-button header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     onClick = onBack,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(KwTokens.MIN_TAP_AREA_DP.dp)
                         .testTag("customers_back_btn"),
                     shape = RoundedCornerShape(13.dp),
                     color = FlatDarkCard,
@@ -199,42 +201,23 @@ fun CustomersScreen(
                 )
             }
 
-            // Pinned Add Customer bar below list (Guidelines §10: don't float buttons over list content)
+            // Pinned Add Customer bar below list (Guidelines v2.1 §4 & §10)
             if (canAddCustomer) {
                 androidx.compose.material3.HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(FlatDarkBg)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 10.dp)
                 ) {
-                    androidx.compose.material3.Button(
+                    KwPrimaryButton(
+                        text = tr("Add customer", "ग्राहक जोड़ें"),
+                        leadingIcon = Icons.Default.Add,
                         onClick = { showAddCustomerDialog = true },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("customers_add_fab"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = com.example.ui.theme.KwPrimary,
-                            contentColor = com.example.ui.theme.KwOnPrimary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = tr("Add customer", "ग्राहक जोड़ें"),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tr("Add customer", "ग्राहक जोड़ें"),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.5.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                            .testTag("customers_add_fab")
+                    )
                 }
             }
         }

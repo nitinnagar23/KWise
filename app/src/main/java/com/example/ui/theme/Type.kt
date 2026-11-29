@@ -70,7 +70,7 @@ val Typography = Typography(
         fontFamily = KhataFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp,
-        lineHeight = 23.sp,
+        lineHeight = 25.5.sp,
         letterSpacing = 0.sp,
         fontFeatureSettings = TabularNumsFeature
     ),
@@ -78,7 +78,7 @@ val Typography = Typography(
         fontFamily = KhataFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
-        lineHeight = 21.sp,
+        lineHeight = 22.5.sp,
         letterSpacing = 0.sp,
         fontFeatureSettings = TabularNumsFeature
     ),
@@ -86,16 +86,16 @@ val Typography = Typography(
         fontFamily = KhataFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
-        lineHeight = 23.sp,
+        lineHeight = 24.sp,
         letterSpacing = 0.1.sp,
         fontFeatureSettings = TabularNumsFeature
     ),
-    // Body: 14.5px medium
+    // Body: 14.5px medium (1.5x line-height for Devanagari matra clearance)
     bodyMedium = TextStyle(
         fontFamily = KhataFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 14.5.sp,
-        lineHeight = 21.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.1.sp,
         fontFeatureSettings = TabularNumsFeature
     ),
@@ -103,7 +103,7 @@ val Typography = Typography(
         fontFamily = KhataFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.5.sp,
-        lineHeight = 18.sp,
+        lineHeight = 19.sp,
         letterSpacing = 0.15.sp,
         fontFeatureSettings = TabularNumsFeature
     ),
@@ -111,16 +111,16 @@ val Typography = Typography(
         fontFamily = KhataFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.5.sp,
-        lineHeight = 20.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.1.sp,
         fontFeatureSettings = TabularNumsFeature
     ),
-    // Captions and pills: 12.5px semibold
+    // Captions and pills: 12.5px semibold (1.5x line-height for Hindi pills/labels)
     labelMedium = TextStyle(
         fontFamily = KhataFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.5.sp,
-        lineHeight = 17.sp,
+        lineHeight = 19.sp,
         letterSpacing = 0.1.sp,
         fontFeatureSettings = TabularNumsFeature
     ),
@@ -128,8 +128,24 @@ val Typography = Typography(
         fontFamily = KhataFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.5.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.5.sp,
         letterSpacing = 0.15.sp,
         fontFeatureSettings = TabularNumsFeature
     )
 )
+
+/**
+ * Guidelines v2.1 §3: Returns true if the string contains any Devanagari (Hindi) code point
+ * so labels can add ~1.05em size and 1.5x line-height without clipping matras (ि ी ु ू े).
+ */
+fun containsDevanagari(text: String): Boolean =
+    text.any { ch -> ch in '\u0900'..'\u097F' }
+
+fun TextStyle.forBilingualText(text: String): TextStyle {
+    if (!containsDevanagari(text)) return this
+    val bumpedSize = (fontSize.value * 1.05f).sp
+    return copy(
+        fontSize = bumpedSize,
+        lineHeight = (bumpedSize.value * 1.5f).sp
+    )
+}

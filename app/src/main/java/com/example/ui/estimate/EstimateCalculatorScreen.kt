@@ -43,13 +43,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +75,11 @@ import com.example.model.Role
 import com.example.model.User
 import com.example.model.can
 import com.example.model.isCustomerCreditBlocked
+import com.example.ui.components.KwFilterChip
+import com.example.ui.components.KwPrimaryButton
+import com.example.ui.components.KwQuietButton
+import com.example.ui.components.KwSecondaryButton
+import com.example.ui.components.KwSegmentedControl
 import com.example.ui.home.CustomerDropdownSelector
 import com.example.ui.home.QuickAddCustomerDialog
 import com.example.ui.theme.CAmber
@@ -83,6 +91,19 @@ import com.example.ui.theme.FlatDarkCard
 import com.example.ui.theme.FlatDarkInput
 import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
+import com.example.ui.theme.KwBorder
+import com.example.ui.theme.KwBorderStrong
+import com.example.ui.theme.KwOnPrimary
+import com.example.ui.theme.KwPrimary
+import com.example.ui.theme.KwRaised
+import com.example.ui.theme.KwText
+import com.example.ui.theme.KwTextSecondary
+import com.example.ui.theme.KwThemeState
+import com.example.ui.theme.KwTokens
+import com.example.ui.theme.KwUdhari
+import com.example.ui.theme.KwUdhariPillBg
+import com.example.ui.theme.KwUdhariPillBorder
+import com.example.ui.theme.TabularNumsFeature
 import com.example.util.BudgetSplitItemInput
 import com.example.util.BudgetSplitMode
 import com.example.util.BudgetSplitRowResult
@@ -99,9 +120,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val EstimateBrandGreen: Color get() = kw(0xFF0E6F43)
-private val EstimateMintSurface: Color get() = kw(0xFFE1F5EB)
-private val EstimateStepperMinusBg: Color get() = kw(0xFFE5E7EB)
+private val EstimateBrandGreen: Color get() = KwPrimary
+private val EstimateMintSurface: Color get() = KwRaised
+private val EstimateStepperMinusBg: Color get() = KwRaised
 private enum class CalculatorTabMode {
     ITEMS,
     BUDGET
@@ -179,6 +200,7 @@ fun EstimateCalculatorScreen(
     var showDraftsDialog by remember { mutableStateOf(false) }
     var showSaveDraftDialog by remember { mutableStateOf(false) }
     var showVoiceBillFlow by remember { mutableStateOf(false) }
+    var isSavingSale by remember { mutableStateOf(false) }
     var draftTitleInput by remember { mutableStateOf("") }
     var itemPickerTargetRowIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -422,18 +444,19 @@ fun EstimateCalculatorScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            // Sticky Bottom Bar with Total Kg, Total Amount, Share and Make Sale
+            // Sticky Bottom Bar with Total Kg, Total Amount, Share (Quiet) and Make Sale (Primary)
+            // Guidelines v2.1 §1 #6: No drop shadows; depth via surface color + 1dp border
             Surface(
                 color = FlatDarkCard,
-                tonalElevation = 4.dp,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, FlatDarkBorder)
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                border = BorderStroke(1.dp, KwBorder)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (onBack != null) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -445,7 +468,7 @@ fun EstimateCalculatorScreen(
                             Text(
                                 text = tr("TOTAL WEIGHT", "कुल वजन"),
                                 fontSize = 11.sp,
-                                color = FlatTextSecondary,
+                                color = KwTextSecondary,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.5.sp
                             )
@@ -454,9 +477,9 @@ fun EstimateCalculatorScreen(
                                 text = CurrencyUtils.formatWeightKg(activeTotalWeight),
                                 style = TextStyle(
                                     fontSize = 20.sp,
-                                    color = FlatTextPrimary,
+                                    color = KwText,
                                     fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum"
+                                    fontFeatureSettings = TabularNumsFeature
                                 )
                             )
                         }
@@ -464,7 +487,7 @@ fun EstimateCalculatorScreen(
                             Text(
                                 text = tr("TOTAL AMOUNT", "कुल राशि"),
                                 fontSize = 11.sp,
-                                color = FlatTextSecondary,
+                                color = KwTextSecondary,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.5.sp
                             )
@@ -473,10 +496,10 @@ fun EstimateCalculatorScreen(
                                 text = CurrencyUtils.formatInr(activeTotalPrice),
                                 style = TextStyle(
                                     fontSize = 26.sp,
-                                    color = EstimateBrandGreen,
+                                    color = KwText,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = (-0.3).sp,
-                                    fontFeatureSettings = "tnum"
+                                    fontFeatureSettings = TabularNumsFeature
                                 ),
                                 modifier = Modifier.testTag("calculator_total_amount")
                             )
@@ -487,7 +510,10 @@ fun EstimateCalculatorScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        OutlinedButton(
+                        KwQuietButton(
+                            text = tr("Share", "शेयर करें"),
+                            leadingIcon = Icons.Default.Share,
+                            enabled = hasValidSaleItems && !isSavingSale,
                             onClick = {
                                 val shopTitle = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise"
                                 val text = buildString {
@@ -541,49 +567,21 @@ fun EstimateCalculatorScreen(
                                     "No app found to share estimate"
                                 )
                             },
-                            enabled = hasValidSaleItems,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
-                                .testTag("share_estimate_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.5.dp, com.example.ui.theme.KwPrimary),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = com.example.ui.theme.KwPrimary)
-                        ) {
-                            Text(
-                                text = tr("Share", "शेयर करें"),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                                .testTag("share_estimate_button")
+                        )
 
-                        Button(
-                            onClick = { showConvertToSaleDialog = true },
+                        KwPrimaryButton(
+                            text = tr("Make sale", "बिक्री बनाएं"),
                             enabled = hasValidSaleItems,
+                            isLoading = isSavingSale,
+                            strongHaptic = true,
+                            onClick = { showConvertToSaleDialog = true },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
-                                .testTag("make_sale_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = com.example.ui.theme.KwPrimary,
-                                contentColor = com.example.ui.theme.KwOnPrimary
-                            )
-                        ) {
-                            Text(
-                                text = tr("Make sale", "बिक्री बनाएं"),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                                .testTag("make_sale_button")
+                        )
                     }
                 }
             }
@@ -593,7 +591,7 @@ fun EstimateCalculatorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
         ) {
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -611,7 +609,7 @@ fun EstimateCalculatorScreen(
                             letterSpacing = (-0.3).sp
                         ),
                         fontWeight = FontWeight.Bold,
-                        color = FlatTextPrimary,
+                        color = KwText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -623,7 +621,7 @@ fun EstimateCalculatorScreen(
                             tr("Split ₹ budget across items", "बजट को सामानों में बांटें")
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = FlatTextSecondary,
+                        color = KwTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -635,34 +633,34 @@ fun EstimateCalculatorScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 0. Voice Bill Mic circular button
+                    // 0. Voice Bill Mic idle button (Guidelines v2.1 §15: 48dp Raised + 1dp Border)
                     Surface(
                         onClick = { showVoiceBillFlow = true },
                         shape = CircleShape,
-                        color = EstimateMintSurface,
-                        border = BorderStroke(1.dp, EstimateBrandGreen.copy(alpha = 0.35f)),
+                        color = KwRaised,
+                        border = BorderStroke(1.dp, KwBorder),
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("open_voice_bill_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = tr("Voice bill", "बोलकर बिल"),
-                                tint = EstimateBrandGreen,
-                                modifier = Modifier.size(19.dp)
+                                tint = KwText,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
 
-                    // 1. Today's Rates circular button
+                    // 1. Today's Rates circular button (44dp minimum tap area)
                     Surface(
                         onClick = onNavigateToDailyRates,
                         shape = CircleShape,
                         color = FlatDarkCard,
-                        border = BorderStroke(1.dp, FlatDarkBorder),
+                        border = BorderStroke(1.dp, KwBorder),
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(KwTokens.MIN_TAP_AREA_DP.dp)
                             .testTag("open_daily_rates_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -670,32 +668,32 @@ fun EstimateCalculatorScreen(
                                 imageVector = Icons.Outlined.LocalOffer,
                                 contentDescription = tr("Today's Rates", "आज के भाव"),
                                 tint = CAmber,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
 
-                    // 2. Open Drafts folder circular button
+                    // 2. Open Drafts folder circular button (44dp minimum tap area)
                     Surface(
                         onClick = { showDraftsDialog = true },
                         shape = CircleShape,
                         color = FlatDarkCard,
-                        border = BorderStroke(1.dp, FlatDarkBorder),
+                        border = BorderStroke(1.dp, KwBorder),
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(KwTokens.MIN_TAP_AREA_DP.dp)
                             .testTag("open_drafts_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Outlined.FolderOpen,
                                 contentDescription = tr("Drafts", "ड्राफ्ट"),
-                                tint = FlatTextPrimary,
-                                modifier = Modifier.size(18.dp)
+                                tint = KwText,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
 
-                    // 3. Save Draft circular button
+                    // 3. Save Draft circular button (44dp minimum tap area)
                     Surface(
                         onClick = {
                             if (hasValidSaleItems) {
@@ -719,17 +717,17 @@ fun EstimateCalculatorScreen(
                         },
                         shape = CircleShape,
                         color = FlatDarkCard,
-                        border = BorderStroke(1.dp, FlatDarkBorder),
+                        border = BorderStroke(1.dp, KwBorder),
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(KwTokens.MIN_TAP_AREA_DP.dp)
                             .testTag("save_draft_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Outlined.Save,
                                 contentDescription = tr("Save draft", "ड्राफ्ट सेव"),
-                                tint = if (hasValidSaleItems) FlatTextPrimary else FlatTextSecondary,
-                                modifier = Modifier.size(18.dp)
+                                tint = if (hasValidSaleItems) KwText else KwTextSecondary,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -738,77 +736,15 @@ fun EstimateCalculatorScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Full-Width Mode Toggle ("Items" | "Budget") — Concentric radius: 16dp outer - 4dp pad = 12dp inner
-            val isItems = calcMode == CalculatorTabMode.ITEMS
-            val itemsTabBg by animateColorAsState(
-                targetValue = if (isItems) EstimateBrandGreen else Color.Transparent,
-                animationSpec = tween(durationMillis = 150),
-                label = "itemsTabBg"
+            // Guidelines v2.1 §8: Segmented control uses Raised track + Selected surface active segment (never solid green)
+            KwSegmentedControl(
+                options = listOf(tr("Items", "सामान"), tr("Budget", "बजट")),
+                selectedIndex = if (calcMode == CalculatorTabMode.ITEMS) 0 else 1,
+                onSelect = { idx ->
+                    calcMode = if (idx == 0) CalculatorTabMode.ITEMS else CalculatorTabMode.BUDGET
+                },
+                optionTestTags = listOf("calc_mode_items", "calc_mode_budget")
             )
-            val itemsTabFg by animateColorAsState(
-                targetValue = if (isItems) Color.White else FlatTextSecondary,
-                animationSpec = tween(durationMillis = 150),
-                label = "itemsTabFg"
-            )
-            val isBudget = calcMode == CalculatorTabMode.BUDGET
-            val budgetTabBg by animateColorAsState(
-                targetValue = if (isBudget) EstimateBrandGreen else Color.Transparent,
-                animationSpec = tween(durationMillis = 150),
-                label = "budgetTabBg"
-            )
-            val budgetTabFg by animateColorAsState(
-                targetValue = if (isBudget) Color.White else FlatTextSecondary,
-                animationSpec = tween(durationMillis = 150),
-                label = "budgetTabFg"
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(FlatDarkInput)
-                    .border(1.dp, FlatDarkBorder, RoundedCornerShape(16.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(itemsTabBg)
-                        .clickable { calcMode = CalculatorTabMode.ITEMS }
-                        .padding(vertical = 10.dp)
-                        .testTag("calc_mode_items"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = tr("Items", "सामान"),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = itemsTabFg
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(budgetTabBg)
-                        .clickable { calcMode = CalculatorTabMode.BUDGET }
-                        .padding(vertical = 10.dp)
-                        .testTag("calc_mode_budget"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = tr("Budget", "बजट"),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = budgetTabFg
-                    )
-                }
-            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -816,6 +752,21 @@ fun EstimateCalculatorScreen(
                 // ==========================================
                 // ITEMS CALCULATOR MODE
                 // ==========================================
+                // Guidelines v2.1 §12 Billing Link: quiet note if a rate changed after line items started
+                val hasRateChangedSinceStart = remember(lineItems, products) {
+                    lineItems.any { item ->
+                        val prod = item.product ?: return@any false
+                        val liveProd = products.find { it.id == prod.id } ?: prod
+                        val bagChanged = item.snapshotSellingPricePerBag != null &&
+                            item.customBagPrice.isBlank() &&
+                            liveProd.bagSellingPrice.compareTo(item.snapshotSellingPricePerBag) != 0
+                        val looseChanged = item.snapshotLoosePricePerKg != null &&
+                            item.customLoosePrice.isBlank() &&
+                            liveProd.effectiveLooseRatePerKg.compareTo(item.snapshotLoosePricePerKg) != 0
+                        bagChanged || looseChanged
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
@@ -823,6 +774,63 @@ fun EstimateCalculatorScreen(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (hasRateChangedSinceStart) {
+                        item(key = "rate_changed_note") {
+                            Surface(
+                                onClick = {
+                                    lineItems = lineItems.map { item ->
+                                        val live = products.find { it.id == item.product?.id } ?: item.product
+                                        item.copy(
+                                            product = live,
+                                            snapshotSellingPricePerBag = live?.bagSellingPrice,
+                                            snapshotLoosePricePerKg = live?.effectiveLooseRatePerKg
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                color = KwUdhariPillBg,
+                                border = BorderStroke(1.dp, KwUdhariPillBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = KwUdhari,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = tr(
+                                                "Rates changed since you started",
+                                                "बिल शुरू करने के बाद भाव बदले हैं"
+                                            ),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = KwUdhari
+                                        )
+                                    }
+                                    Text(
+                                        text = tr("Update", "अपडेट करें"),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KwPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     itemsIndexed(lineItems, key = { _, it -> it.id }) { index, item ->
                         EstimateItemRowCard(
                             index = index,
@@ -849,46 +857,28 @@ fun EstimateCalculatorScreen(
                     }
 
                     item {
-                        Box(
+                        KwSecondaryButton(
+                            text = tr("Add another item", "एक और सामान जोड़ें"),
+                            leadingIcon = Icons.Default.Add,
+                            onClick = {
+                                val nextProd = sortedProductsWithRecentFirst.firstOrNull { candidate ->
+                                    lineItems.none { it.product?.id == candidate.id }
+                                } ?: sortedProductsWithRecentFirst.firstOrNull()
+                                val newId = nextId++
+                                lineItems = lineItems + EstimateLineItem(
+                                    id = newId,
+                                    product = nextProd,
+                                    bags = if (nextProd?.isLooseOnly == true) 0 else 1,
+                                    looseKg = if (nextProd?.isLooseOnly == true) "5" else "0",
+                                    snapshotSellingPricePerBag = nextProd?.bagSellingPrice,
+                                    snapshotLoosePricePerKg = nextProd?.effectiveLooseRatePerKg
+                                )
+                                expandedItemId = newId
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .drawBehind {
-                                    drawRoundRect(
-                                        color = EstimateBrandGreen,
-                                        style = Stroke(
-                                            width = 1.5.dp.toPx(),
-                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
-                                        ),
-                                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-                                    )
-                                }
-                                .clickable {
-                                    val nextProd = sortedProductsWithRecentFirst.firstOrNull { candidate ->
-                                        lineItems.none { it.product?.id == candidate.id }
-                                    } ?: sortedProductsWithRecentFirst.firstOrNull()
-                                    val newId = nextId++
-                                    lineItems = lineItems + EstimateLineItem(
-                                        id = newId,
-                                        product = nextProd,
-                                        bags = if (nextProd?.isLooseOnly == true) 0 else 1,
-                                        looseKg = if (nextProd?.isLooseOnly == true) "5" else "0",
-                                        snapshotSellingPricePerBag = nextProd?.bagSellingPrice,
-                                        snapshotLoosePricePerKg = nextProd?.effectiveLooseRatePerKg
-                                    )
-                                    expandedItemId = newId
-                                }
-                                .testTag("add_estimate_item_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "+ ${tr("Add another item", "एक और सामान जोड़ें")}",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = EstimateBrandGreen
-                            )
-                        }
+                                .testTag("add_estimate_item_button")
+                        )
                     }
                 }
             } else {
@@ -1569,44 +1559,46 @@ fun EstimateCalculatorScreen(
                 isCustomerCreditBlocked(effectiveCustomer, udhariGenerated)
 
             fun executeSaleConversion() {
+                if (isSavingSale) return
+                isSavingSale = true
                 scope.launch {
-                    val targetCustomer = if (useWalkInCustomer) {
-                        repository.getOrCreateWalkInCustomer(currentUser?.id ?: "")
-                    } else {
-                        selectedCustomer ?: return@launch
-                    }
-
-                    val requests = if (calcMode == CalculatorTabMode.ITEMS) {
-                        lineItems.mapNotNull { item ->
-                            val prod = item.product ?: return@mapNotNull null
-                            val looseVal = item.looseKg.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
-                            val bagsCount = if (prod.isLooseOnly) 0 else item.bags
-                            if (bagsCount > 0 || looseVal > BigDecimal.ZERO) {
-                                SaleItemRequest(
-                                    productId = prod.id,
-                                    bags = bagsCount,
-                                    looseKg = looseVal,
-                                    customBagPrice = if (canOverrideRate) item.customBagPrice.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO } else null,
-                                    customLoosePricePerKg = if (canOverrideRate) item.customLoosePrice.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO } else null
-                                )
-                            } else null
+                    try {
+                        val targetCustomer = if (useWalkInCustomer) {
+                            repository.getOrCreateWalkInCustomer(currentUser?.id ?: "")
+                        } else {
+                            selectedCustomer ?: return@launch
                         }
-                    } else {
-                        budgetSplitResult.rows.mapNotNull { row ->
-                            if (row.allocatedKg > BigDecimal.ZERO) {
-                                SaleItemRequest(
-                                    productId = row.productId,
-                                    bags = 0,
-                                    looseKg = row.allocatedKg,
-                                    customBagPrice = null,
-                                    customLoosePricePerKg = row.ratePerKg
-                                )
-                            } else null
-                        }
-                    }
 
-                    if (requests.isNotEmpty()) {
-                        try {
+                        val requests = if (calcMode == CalculatorTabMode.ITEMS) {
+                            lineItems.mapNotNull { item ->
+                                val prod = item.product ?: return@mapNotNull null
+                                val looseVal = item.looseKg.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
+                                val bagsCount = if (prod.isLooseOnly) 0 else item.bags
+                                if (bagsCount > 0 || looseVal > BigDecimal.ZERO) {
+                                    SaleItemRequest(
+                                        productId = prod.id,
+                                        bags = bagsCount,
+                                        looseKg = looseVal,
+                                        customBagPrice = if (canOverrideRate) item.customBagPrice.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO } else null,
+                                        customLoosePricePerKg = if (canOverrideRate) item.customLoosePrice.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO } else null
+                                    )
+                                } else null
+                            }
+                        } else {
+                            budgetSplitResult.rows.mapNotNull { row ->
+                                if (row.allocatedKg > BigDecimal.ZERO) {
+                                    SaleItemRequest(
+                                        productId = row.productId,
+                                        bags = 0,
+                                        looseKg = row.allocatedKg,
+                                        customBagPrice = null,
+                                        customLoosePricePerKg = row.ratePerKg
+                                    )
+                                } else null
+                            }
+                        }
+
+                        if (requests.isNotEmpty()) {
                             repository.recordMultiItemSale(
                                 customerId = targetCustomer.id,
                                 items = requests,
@@ -1629,9 +1621,11 @@ fun EstimateCalculatorScreen(
                                 )
                             )
                             snackbarHostState.showSnackbar("Sale recorded for ${targetCustomer.name}!")
-                        } catch (e: Exception) {
-                            snackbarHostState.showSnackbar(e.message ?: "Unable to record sale")
                         }
+                    } catch (e: Exception) {
+                        snackbarHostState.showSnackbar(e.message ?: "Unable to record sale")
+                    } finally {
+                        isSavingSale = false
                     }
                 }
             }
@@ -1671,8 +1665,8 @@ fun EstimateCalculatorScreen(
                         if (discrepancyWarnings.isNotEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = CRedUdhari.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, CRedUdhari.copy(alpha = 0.4f)),
+                                color = KwUdhariPillBg,
+                                border = BorderStroke(1.dp, KwUdhariPillBorder),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -1682,7 +1676,7 @@ fun EstimateCalculatorScreen(
                                     Text(
                                         text = tr("Rate or stock has changed", "भाव / स्टॉक में बदलाव मिला"),
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = CRedUdhari,
+                                        color = KwUdhari,
                                         fontWeight = FontWeight.Bold
                                     )
                                     discrepancyWarnings.forEach { warn ->
@@ -1782,7 +1776,7 @@ fun EstimateCalculatorScreen(
                                 SalePaymentQuickChip(
                                     label = tr("Udhari", "उधारी"),
                                     isSelected = paymentType == "UDHARI",
-                                    color = CRedUdhari,
+                                    color = KwUdhari,
                                     onClick = { paymentType = "UDHARI" },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1799,7 +1793,7 @@ fun EstimateCalculatorScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = CAmber,
+                                    focusedBorderColor = KwUdhari,
                                     unfocusedBorderColor = FlatDarkBorder,
                                     focusedTextColor = FlatTextPrimary,
                                     unfocusedTextColor = FlatTextPrimary
@@ -1813,13 +1807,18 @@ fun EstimateCalculatorScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(tr("Added to Udhari", "उधारी में जुड़ेगा"), style = MaterialTheme.typography.bodySmall, color = FlatTextSecondary)
-                                Text(CurrencyUtils.formatInr(udhariGenerated), style = MaterialTheme.typography.bodyMedium, color = CRedUdhari, fontWeight = FontWeight.Bold)
+                                Text(CurrencyUtils.formatInr(udhariGenerated), style = MaterialTheme.typography.bodyMedium, color = KwUdhari, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 },
                 confirmButton = {
-                    Button(
+                    KwPrimaryButton(
+                        text = tr("Confirm sale", "बिक्री पक्की करें"),
+                        leadingIcon = Icons.Default.Check,
+                        isLoading = isSavingSale,
+                        strongHaptic = true,
+                        enabled = (useWalkInCustomer || selectedCustomer != null) && activeTotalPrice > BigDecimal.ZERO,
                         onClick = {
                             if (creditBlockedForCustomer) {
                                 if (currentUser?.role == Role.STAFF) {
@@ -1834,20 +1833,11 @@ fun EstimateCalculatorScreen(
                             } else {
                                 executeSaleConversion()
                             }
-                        },
-                        enabled = (useWalkInCustomer || selectedCustomer != null) && activeTotalPrice > BigDecimal.ZERO,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = com.example.ui.theme.KwPrimary,
-                            contentColor = com.example.ui.theme.KwOnPrimary
-                        )
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("Confirm sale", "बिक्री पक्की करें"), fontWeight = FontWeight.Bold)
-                    }
+                        }
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = { showConvertToSaleDialog = false }) {
+                    TextButton(onClick = { if (!isSavingSale) showConvertToSaleDialog = false }) {
                         Text(tr("Cancel", "रद्द करें"), color = FlatTextSecondary)
                     }
                 }
@@ -1901,7 +1891,7 @@ fun EstimateCalculatorScreen(
                             if (adminPinError) {
                                 Text(
                                     text = adminPinErrorMessage ?: invalidAdminPinMsg,
-                                    color = CRedUdhari,
+                                    color = KwUdhari,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -2194,7 +2184,99 @@ private fun EstimateItemRowCard(
                 }
             }
 
-            // 2-Column Steppers for BAGS (बोरी) & LOOSE KG (खुला)
+            // Guidelines v2.1 §11 — Steppers: 44dp buttons, dimmed disabled minus with 1dp BorderStrong in light mode,
+            // tappable center number for direct numeric input (integer for bags, decimal for loose kg), light haptic feedback.
+            val haptic = LocalHapticFeedback.current
+            var showBagInputDialog by remember { mutableStateOf(false) }
+            var bagInputDraft by remember { mutableStateOf("") }
+            var showLooseInputDialog by remember { mutableStateOf(false) }
+            var looseInputDraft by remember { mutableStateOf("") }
+            val minusBorder = if (!KwThemeState.isDark) BorderStroke(1.dp, KwBorderStrong) else BorderStroke(1.dp, KwBorder)
+
+            if (showBagInputDialog) {
+                AlertDialog(
+                    onDismissRequest = { showBagInputDialog = false },
+                    containerColor = FlatDarkCard,
+                    title = {
+                        Text(
+                            text = tr("Enter bags", "बोरी की संख्या दर्ज करें"),
+                            color = KwText,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        OutlinedTextField(
+                            value = bagInputDraft,
+                            onValueChange = { next -> bagInputDraft = next.filter { it.isDigit() }.take(4) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                            placeholder = { Text("0") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        KwPrimaryButton(
+                            text = tr("Set", "सेट करें"),
+                            onClick = {
+                                val parsed = bagInputDraft.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                                onUpdate(item.copy(bags = parsed))
+                                showBagInputDialog = false
+                            }
+                        )
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showBagInputDialog = false }) {
+                            Text(tr("Cancel", "रद्द करें"), color = KwTextSecondary)
+                        }
+                    }
+                )
+            }
+
+            if (showLooseInputDialog) {
+                AlertDialog(
+                    onDismissRequest = { showLooseInputDialog = false },
+                    containerColor = FlatDarkCard,
+                    title = {
+                        Text(
+                            text = tr("Enter loose kg", "खुला किलो दर्ज करें"),
+                            color = KwText,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        OutlinedTextField(
+                            value = looseInputDraft,
+                            onValueChange = { next ->
+                                if (next.isEmpty() || next.matches(Regex("^\\d{0,4}(\\.\\d{0,3})?$"))) {
+                                    looseInputDraft = next
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                            placeholder = { Text("0.5") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        KwPrimaryButton(
+                            text = tr("Set", "सेट करें"),
+                            onClick = {
+                                val parsed = looseInputDraft.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
+                                onUpdate(item.copy(looseKg = parsed.stripTrailingZeros().toPlainString()))
+                                showLooseInputDialog = false
+                            }
+                        )
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showLooseInputDialog = false }) {
+                            Text(tr("Cancel", "रद्द करें"), color = KwTextSecondary)
+                        }
+                    }
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2202,18 +2284,20 @@ private fun EstimateItemRowCard(
             ) {
                 if (!isLooseOnly) {
                     // BAGS (बोरी) Stepper
+                    val canDecBags = item.bags > 0
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp))
                             .background(FlatDarkBg)
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                            .border(1.dp, KwBorder, RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp))
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = tr("BAGS (बोरी)", "बोरी (BAGS)"),
                             fontSize = 11.sp,
-                            color = FlatTextSecondary,
+                            color = KwTextSecondary,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -2223,41 +2307,69 @@ private fun EstimateItemRowCard(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Surface(
-                                onClick = { if (item.bags > 0) onUpdate(item.copy(bags = item.bags - 1)) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = EstimateStepperMinusBg,
+                                onClick = {
+                                    if (canDecBags) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdate(item.copy(bags = item.bags - 1))
+                                    }
+                                },
+                                enabled = canDecBags,
+                                shape = RoundedCornerShape(12.dp),
+                                color = KwRaised,
+                                border = minusBorder,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(KwTokens.STEPPER_BTN_DP.dp)
+                                    .alpha(if (canDecBags) 1f else KwTokens.DISABLED_ALPHA)
                                     .testTag("bags_minus_$index")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Remove,
                                         contentDescription = tr("Decrease bags", "बोरी घटाएं"),
-                                        tint = FlatTextPrimary,
+                                        tint = KwText,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-                            Text(
-                                text = item.bags.toString(),
-                                fontSize = 22.sp,
-                                color = FlatTextPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Surface(
-                                onClick = { onUpdate(item.copy(bags = item.bags + 1)) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = EstimateBrandGreen,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        bagInputDraft = if (item.bags == 0) "" else item.bags.toString()
+                                        showBagInputDialog = true
+                                    }
+                                    .testTag("bags_input_$index")
+                            ) {
+                                Text(
+                                    text = item.bags.toString(),
+                                    style = TextStyle(
+                                        fontSize = 22.sp,
+                                        color = KwText,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = TabularNumsFeature
+                                    ),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdate(item.copy(bags = item.bags + 1))
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = KwPrimary,
+                                modifier = Modifier
+                                    .size(KwTokens.STEPPER_BTN_DP.dp)
                                     .testTag("bags_plus_$index")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = tr("Increase bags", "बोरी बढ़ाएं"),
-                                        tint = Color.White,
+                                        tint = KwOnPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -2267,18 +2379,20 @@ private fun EstimateItemRowCard(
                 }
 
                 // LOOSE KG (खुला) Stepper
+                val canDecLoose = looseVal > BigDecimal.ZERO
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp))
                         .background(FlatDarkBg)
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .border(1.dp, KwBorder, RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp))
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = tr("LOOSE KG (खुला)", "खुला किलो (LOOSE KG)"),
                         fontSize = 11.sp,
-                        color = FlatTextSecondary,
+                        color = KwTextSecondary,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -2289,52 +2403,72 @@ private fun EstimateItemRowCard(
                     ) {
                         Surface(
                             onClick = {
-                                val nextKg = (looseVal.subtract(BigDecimal.ONE)).max(BigDecimal.ZERO)
-                                onUpdate(item.copy(looseKg = nextKg.stripTrailingZeros().toPlainString()))
+                                if (canDecLoose) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val nextKg = (looseVal.subtract(BigDecimal.ONE)).max(BigDecimal.ZERO)
+                                    onUpdate(item.copy(looseKg = nextKg.stripTrailingZeros().toPlainString()))
+                                }
                             },
-                            shape = RoundedCornerShape(10.dp),
-                            color = EstimateStepperMinusBg,
+                            enabled = canDecLoose,
+                            shape = RoundedCornerShape(12.dp),
+                            color = KwRaised,
+                            border = minusBorder,
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(KwTokens.STEPPER_BTN_DP.dp)
+                                .alpha(if (canDecLoose) 1f else KwTokens.DISABLED_ALPHA)
                                 .testTag("loose_minus_$index")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Remove,
                                     contentDescription = tr("Decrease loose kg", "खुला किलो घटाएं"),
-                                    tint = FlatTextPrimary,
+                                    tint = KwText,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
 
-                        Text(
-                            text = item.looseKg.ifBlank { "0" },
-                            fontSize = 22.sp,
-                            color = FlatTextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
+                                .defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    looseInputDraft = if (looseVal.compareTo(BigDecimal.ZERO) == 0) "" else item.looseKg
+                                    showLooseInputDialog = true
+                                }
                                 .testTag("loose_input_$index")
-                        )
+                        ) {
+                            Text(
+                                text = item.looseKg.ifBlank { "0" },
+                                style = TextStyle(
+                                    fontSize = 22.sp,
+                                    color = KwText,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = TabularNumsFeature
+                                ),
+                                textAlign = TextAlign.Center
+                            )
+                        }
 
                         Surface(
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 val nextKg = looseVal.add(BigDecimal.ONE)
                                 onUpdate(item.copy(looseKg = nextKg.stripTrailingZeros().toPlainString()))
                             },
-                            shape = RoundedCornerShape(10.dp),
-                            color = EstimateBrandGreen,
+                            shape = RoundedCornerShape(12.dp),
+                            color = KwPrimary,
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(KwTokens.STEPPER_BTN_DP.dp)
                                 .testTag("loose_plus_$index")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = tr("Increase loose kg", "खुला किलो बढ़ाएं"),
-                                    tint = Color.White,
+                                    tint = KwOnPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -2343,7 +2477,7 @@ private fun EstimateItemRowCard(
                 }
             }
 
-            // Quick kg chips row: ½ | 1 | 2 | 5
+            // Quick kg chips row: ½ | 1 | 2 | 5 (Guidelines v2.1 §8 & §11)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -2352,7 +2486,7 @@ private fun EstimateItemRowCard(
                 Text(
                     text = tr("Quick kg", "त्वरित किलो"),
                     fontSize = 12.sp,
-                    color = FlatTextSecondary,
+                    color = KwTextSecondary,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -2365,22 +2499,15 @@ private fun EstimateItemRowCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     quickKgOptions.forEach { (label, kgVal) ->
                         val isSelectedQuick = item.looseKg == kgVal
-                        Surface(
+                        KwFilterChip(
+                            label = label,
+                            selected = isSelectedQuick,
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 val nextLoose = if (item.looseKg == kgVal) "0" else kgVal
                                 onUpdate(item.copy(looseKg = nextLoose))
-                            },
-                            shape = RoundedCornerShape(50),
-                            color = if (isSelectedQuick) EstimateBrandGreen else FlatDarkInput
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelectedQuick) Color.White else FlatTextPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
+                            }
+                        )
                     }
                 }
             }
@@ -2429,7 +2556,7 @@ private fun BudgetSplitRowCard(
         border = BorderStroke(
             1.dp,
             when {
-                rowResult.exceedsStock -> CRedUdhari.copy(alpha = 0.6f)
+                rowResult.exceedsStock -> KwUdhari.copy(alpha = 0.6f)
                 rowResult.isLocked -> CAmber.copy(alpha = 0.6f)
                 else -> FlatDarkBorder
             }

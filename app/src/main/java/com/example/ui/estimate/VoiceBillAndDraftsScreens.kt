@@ -53,11 +53,13 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -103,12 +105,22 @@ import androidx.core.content.ContextCompat
 import com.example.model.Customer
 import com.example.model.EstimateDraft
 import com.example.model.Product
+import com.example.ui.components.KwPrimaryButton
+import com.example.ui.components.KwSecondaryButton
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.FlatDarkBg
 import com.example.ui.theme.FlatDarkBorder
 import com.example.ui.theme.FlatDarkCard
 import com.example.ui.theme.FlatTextMuted
 import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
+import com.example.ui.theme.KwBorder
+import com.example.ui.theme.KwBorderStrong
+import com.example.ui.theme.KwOnPrimary
+import com.example.ui.theme.KwPrimary
+import com.example.ui.theme.KwRaised
+import com.example.ui.theme.KwText
+import com.example.ui.theme.KwTextSecondary
 import com.example.util.CurrencyUtils
 import com.example.util.tr
 import java.math.BigDecimal
@@ -118,10 +130,17 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val VoiceGreen: Color get() = kw(0xFF0E6F43)
-private val VoiceGreenSoft: Color get() = kw(0xFFDDF3E8)
-private val VoiceGreenRingMid: Color get() = kw(0xFFC5EBD8)
-private val VoiceGreenRingOuter: Color get() = kw(0xFFEAF7F0)
+private enum class VoiceMicPhase {
+    IDLE,
+    LISTENING,
+    PROCESSING,
+    RETRY
+}
+
+private val VoiceGreen: Color get() = KwPrimary
+private val VoiceGreenSoft: Color get() = KwPrimary.copy(alpha = 0.14f)
+private val VoiceGreenRingMid: Color get() = KwPrimary.copy(alpha = 0.24f)
+private val VoiceGreenRingOuter: Color get() = KwPrimary.copy(alpha = 0.12f)
 private val VoiceRed: Color get() = kw(0xFFB91C1C)
 private val VoiceRedSoft: Color get() = kw(0xFFFCE4E4)
 private val VoiceAmber: Color get() = kw(0xFF8A4B08)
@@ -130,7 +149,7 @@ private val VoiceAmberSoft: Color get() = kw(0xFFFCEBD2)
 private val VoiceAmberCardBg: Color get() = kw(0xFFFFFBF2)
 private val VoiceBlueSoft: Color get() = kw(0xFFE8EEF7)
 private val VoiceBlueText: Color get() = kw(0xFF1E3A8A)
-private val VoiceChipIdleBg: Color get() = kw(0xFFF1F1F7)
+private val VoiceChipIdleBg: Color get() = KwRaised
 data class VoiceParsedItemCandidate(
     val id: String,
     val rawPhrase: String,
@@ -186,7 +205,7 @@ fun VoiceBillFlowScreen(
         mutableStateOf("")
     }
     var isEditingTranscript by remember { mutableStateOf(false) }
-    var isListening by remember { mutableStateOf(false) }
+    var micPhase by remember { mutableStateOf(VoiceMicPhase.IDLE) }
 
     var matchedCustomer by remember { mutableStateOf<Customer?>(null) }
     var showCustomerPickerDialog by remember { mutableStateOf(false) }
@@ -201,17 +220,20 @@ fun VoiceBillFlowScreen(
     }
 
     fun startSpeechRecognition() {
-        val recognizer = speechRecognizer ?: return
+        val recognizer = speechRecognizer ?: run {
+            micPhase = VoiceMicPhase.RETRY
+            return
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         }
         try {
-            isListening = true
+            micPhase = VoiceMicPhase.LISTENING
             recognizer.startListening(intent)
         } catch (_: Exception) {
-            isListening = false
+            micPhase = VoiceMicPhase.RETRY
         }
     }
 
@@ -220,30 +242,34 @@ fun VoiceBillFlowScreen(
     ) { granted ->
         if (granted) {
             startSpeechRecognition()
+        } else {
+            micPhase = VoiceMicPhase.IDLE
         }
     }
 
     DisposableEffect(speechRecognizer) {
         val listener = object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                isListening = true
+                micPhase = VoiceMicPhase.LISTENING
             }
             override fun onBeginningOfSpeech() {
-                isListening = true
+                micPhase = VoiceMicPhase.LISTENING
             }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
-                isListening = false
+                micPhase = VoiceMicPhase.PROCESSING
             }
             override fun onError(error: Int) {
-                isListening = false
+                micPhase = VoiceMicPhase.RETRY
             }
             override fun onResults(results: Bundle?) {
-                isListening = false
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if (!matches.isNullOrEmpty() && matches[0].isNotBlank()) {
                     transcript = matches[0]
+                    micPhase = VoiceMicPhase.IDLE
+                } else {
+                    micPhase = VoiceMicPhase.RETRY
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
@@ -278,7 +304,7 @@ fun VoiceBillFlowScreen(
         try {
             speechRecognizer?.stopListening()
         } catch (_: Exception) {}
-        isListening = false
+        micPhase = VoiceMicPhase.IDLE
         val (cust, items) = parseVoiceTranscript(transcript, products, customers)
         matchedCustomer = cust
         parsedItems = items
@@ -291,10 +317,11 @@ fun VoiceBillFlowScreen(
 
     if (step == 1) {
         // ============================================================
-        // PAGE 7: Voice bill (Listening)
+        // PAGE 7: Voice bill (Guidelines v2.1 §15: Idle / Listening / Processing / Retry)
         // ============================================================
+        val reducedMotion = rememberReducedMotion()
         val infiniteTransition = rememberInfiniteTransition(label = "voice_pulse")
-        val outerPulse by infiniteTransition.animateFloat(
+        val animatedPulse by infiniteTransition.animateFloat(
             initialValue = 0.96f,
             targetValue = 1.06f,
             animationSpec = infiniteRepeatable(
@@ -303,45 +330,68 @@ fun VoiceBillFlowScreen(
             ),
             label = "outer_pulse"
         )
+        val outerPulse = if (micPhase == VoiceMicPhase.LISTENING && !reducedMotion) animatedPulse else 1f
 
         Scaffold(
             containerColor = FlatDarkBg,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Surface(
-                    color = FlatDarkBg,
+                    color = FlatDarkCard,
+                    border = BorderStroke(1.dp, KwBorder),
+                    shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = { parseTranscriptAndMoveToReview() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("voice_tap_to_stop_btn"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VoiceRed,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Stop,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
+                        // Guidelines v2.1 §15: Live transcript strip sits directly above controls
+                        if (transcript.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = KwRaised,
+                                border = BorderStroke(1.dp, KwBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "“$transcript”",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = KwText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
+                        // Guidelines v2.1 §1 #3 & §15: Never use ruby for voice stop/retry controls
+                        if (micPhase == VoiceMicPhase.LISTENING) {
+                            KwSecondaryButton(
                                 text = tr("Tap to stop", "रोकने के लिए टैप करें"),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
+                                leadingIcon = Icons.Default.Stop,
+                                onClick = { parseTranscriptAndMoveToReview() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("voice_tap_to_stop_btn")
+                            )
+                        } else {
+                            KwPrimaryButton(
+                                text = if (transcript.isNotBlank()) {
+                                    tr("Check items", "सामान जांचें")
+                                } else {
+                                    tr("Tap to stop", "रोकने के लिए टैप करें")
+                                },
+                                leadingIcon = if (transcript.isNotBlank()) Icons.Default.Check else Icons.Default.Stop,
+                                onClick = { parseTranscriptAndMoveToReview() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("voice_tap_to_stop_btn")
                             )
                         }
 
@@ -352,8 +402,8 @@ fun VoiceBillFlowScreen(
                             Text(
                                 text = tr("Cancel", "रद्द करें"),
                                 fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FlatTextSecondary
+                                fontWeight = FontWeight.SemiBold,
+                                color = KwTextSecondary
                             )
                         }
                     }
@@ -424,14 +474,25 @@ fun VoiceBillFlowScreen(
 
                 Spacer(modifier = Modifier.height(28.dp))
 
-                // Concentric Pulsing Green Mic Circle
+                // Guidelines v2.1 §15: Mic Circle with Idle / Listening (pulsing or static ring if reduced motion) / Processing (spinner) / Retry (neutral)
+                val isListeningPhase = micPhase == VoiceMicPhase.LISTENING
+                val isProcessingPhase = micPhase == VoiceMicPhase.PROCESSING
+                val isRetryPhase = micPhase == VoiceMicPhase.RETRY
+
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(164.dp)
                         .scale(outerPulse)
                         .clip(CircleShape)
-                        .background(VoiceGreenRingOuter)
+                        .background(if (isListeningPhase) VoiceGreenRingOuter else Color.Transparent)
+                        .then(
+                            if (isListeningPhase && reducedMotion) {
+                                Modifier.border(2.dp, KwPrimary, CircleShape)
+                            } else {
+                                Modifier
+                            }
+                        )
                         .clickable {
                             val hasPerm = ContextCompat.checkSelfPermission(
                                 context,
@@ -449,51 +510,130 @@ fun VoiceBillFlowScreen(
                         modifier = Modifier
                             .size(124.dp)
                             .clip(CircleShape)
-                            .background(VoiceGreenRingMid)
+                            .background(if (isListeningPhase) VoiceGreenRingMid else KwRaised)
+                            .then(
+                                if (!isListeningPhase) Modifier.border(1.dp, KwBorderStrong, CircleShape) else Modifier
+                            )
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(86.dp)
                                 .clip(CircleShape)
-                                .background(VoiceGreen)
+                                .background(if (isListeningPhase || isProcessingPhase) KwPrimary else KwRaised)
+                                .then(
+                                    if (!isListeningPhase && !isProcessingPhase) {
+                                        Modifier.border(1.dp, KwBorderStrong, CircleShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = "Microphone",
-                                tint = Color.White,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            when (micPhase) {
+                                VoiceMicPhase.PROCESSING -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(32.dp),
+                                        color = KwOnPrimary,
+                                        strokeWidth = 3.dp
+                                    )
+                                }
+                                VoiceMicPhase.RETRY -> {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = tr("Tap to retry", "दोबारा कोशिश करें"),
+                                        tint = KwText,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                                VoiceMicPhase.LISTENING -> {
+                                    Icon(
+                                        imageVector = Icons.Default.Mic,
+                                        contentDescription = "Microphone",
+                                        tint = KwOnPrimary,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                }
+                                VoiceMicPhase.IDLE -> {
+                                    Icon(
+                                        imageVector = Icons.Default.Mic,
+                                        contentDescription = "Microphone",
+                                        tint = KwText,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Text(
-                    text = tr("Listening...", "सुन रहे हैं..."),
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = VoiceGreen
-                )
+                when (micPhase) {
+                    VoiceMicPhase.LISTENING -> {
+                        Text(
+                            text = tr("Listening...", "सुन रहे हैं..."),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = KwPrimary
+                        )
+                    }
+                    VoiceMicPhase.PROCESSING -> {
+                        Text(
+                            text = tr("Processing speech...", "आवाज़ समझ रहे हैं..."),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KwText
+                        )
+                    }
+                    VoiceMicPhase.RETRY -> {
+                        // Guidelines v2.1 §15: Neutral text + icon, never ruby
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                tint = KwTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = tr("Couldn't hear. Tap to retry.", "सुनाई नहीं दिया। दोबारा टैप करें।"),
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KwTextSecondary
+                            )
+                        }
+                    }
+                    VoiceMicPhase.IDLE -> {
+                        Text(
+                            text = tr("Tap microphone to speak", "बोलने के लिए माइक टैप करें"),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KwTextSecondary
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Equalizer soundwave bars
-                val barHeights = listOf(12.dp, 22.dp, 16.dp, 28.dp, 20.dp, 24.dp, 14.dp)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    barHeights.forEach { h ->
-                        Box(
-                            modifier = Modifier
-                                .width(4.dp)
-                                .height(h)
-                                .clip(RoundedCornerShape(50))
-                                .background(VoiceGreen)
-                        )
+                // Equalizer soundwave bars (only visible while actively listening)
+                if (isListeningPhase) {
+                    val barHeights = listOf(12.dp, 22.dp, 16.dp, 28.dp, 20.dp, 24.dp, 14.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        barHeights.forEach { h ->
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .height(h)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(KwPrimary)
+                            )
+                        }
                     }
                 }
 

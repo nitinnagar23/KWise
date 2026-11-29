@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.ReceiptLong
@@ -82,7 +83,22 @@ import com.example.model.GroupedSaleBill
 import com.example.model.PaymentEntry
 import com.example.model.SaleEntry
 import com.example.model.groupSalesIntoBills
+import com.example.ui.components.KwFilterChip
+import com.example.ui.components.KwPrimaryButton
+import com.example.ui.components.KwSecondaryButton
+import com.example.ui.components.KwSegmentedControl
+import com.example.ui.components.KwSwitchRow
 import com.example.ui.components.QrCodeView
+import com.example.ui.theme.KwBorder
+import com.example.ui.theme.KwClear
+import com.example.ui.theme.KwPrimary
+import com.example.ui.theme.KwText
+import com.example.ui.theme.KwTextSecondary
+import com.example.ui.theme.KwTokens
+import com.example.ui.theme.KwUdhari
+import com.example.ui.theme.KwUdhariPillBg
+import com.example.ui.theme.KwUdhariPillBorder
+import com.example.ui.theme.TabularNumsFeature
 import com.example.util.CurrencyUtils
 import com.example.util.tr
 import java.io.File
@@ -96,13 +112,13 @@ import java.util.Locale
 import androidx.compose.foundation.layout.PaddingValues
 
 private val KhataPageBg: Color get() = com.example.ui.theme.KwBg
-private val KhataCardBorder: Color get() = kw(0xFFE2E8F0)
-private val KhataNavyText: Color get() = kw(0xFF0F172A)
-private val KhataSubtleText: Color get() = kw(0xFF64748B)
-private val KhataBrandGreen: Color get() = kw(0xFF0E6F43)
+private val KhataCardBorder: Color get() = KwBorder
+private val KhataNavyText: Color get() = KwText
+private val KhataSubtleText: Color get() = KwTextSecondary
+private val KhataBrandGreen: Color get() = KwPrimary
 private val KhataSoftGreen: Color get() = kw(0xFFDDF5E7)
 private val KhataCrimsonRed: Color get() = kw(0xFFB91C1C)
-private val KhataAvatarBg: Color get() = kw(0xFFE2E8F0)
+private val KhataAvatarBg: Color get() = com.example.ui.theme.KwRaised
 data class CustomerLedgerRow(
     val id: String,
     val dateMillis: Long,
@@ -978,71 +994,21 @@ fun CustomerStatementScreen(
                     border = BorderStroke(1.dp, KhataCardBorder)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tr("Last 4 entries", "अंतिम 4 एंट्री"),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KhataNavyText
-                                )
-                                Text(
-                                    text = tr("Off shows only the total", "बंद करने पर केवल कुल बकाया दिखेगा"),
-                                    fontSize = 12.5.sp,
-                                    color = KhataSubtleText
-                                )
-                            }
-                            Switch(
-                                checked = showLast4Entries,
-                                onCheckedChange = { showLast4Entries = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = KhataBrandGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = kw(0xFFD1D5DB)
-                                )
-                            )
-                        }
+                        KwSwitchRow(
+                            title = tr("Last 4 entries", "अंतिम 4 एंट्री"),
+                            subtitle = tr("Off shows only the total", "बंद करने पर केवल कुल बकाया दिखेगा"),
+                            checked = showLast4Entries,
+                            onCheckedChange = { showLast4Entries = it }
+                        )
 
-                        HorizontalDivider(color = kw(0xFFF1F5F9))
+                        HorizontalDivider(color = KwBorder, thickness = 1.dp)
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tr("UPI QR code", "UPI QR कोड"),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KhataNavyText
-                                )
-                                Text(
-                                    text = tr("Pay-now QR for the outstanding", "बकाया भुगतान के लिए तुरंत QR"),
-                                    fontSize = 12.5.sp,
-                                    color = KhataSubtleText
-                                )
-                            }
-                            Switch(
-                                checked = showUpiQrCode,
-                                onCheckedChange = { showUpiQrCode = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = KhataBrandGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = kw(0xFFD1D5DB)
-                                )
-                            )
-                        }
+                        KwSwitchRow(
+                            title = tr("UPI QR code", "UPI QR कोड"),
+                            subtitle = tr("Pay-now QR for the outstanding", "बकाया भुगतान के लिए तुरंत QR"),
+                            checked = showUpiQrCode,
+                            onCheckedChange = { showUpiQrCode = it }
+                        )
                     }
                 }
             }
@@ -1550,8 +1516,11 @@ fun CollectUdhariScreen(
                 }
             }
 
-            // AMOUNT RECEIVED
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // AMOUNT RECEIVED (Guidelines v2.1 §7: live remaining balance helper, quick-fill chips Full ₹X / +₹500 / +₹1,000, terracotta overpayment note)
+            val overpaymentAmount = remember(parsedAmount, outstanding) {
+                if (parsedAmount > outstanding) parsedAmount.subtract(outstanding) else BigDecimal.ZERO
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = tr("AMOUNT RECEIVED", "प्राप्त राशि"),
                     fontSize = 11.5.sp,
@@ -1563,9 +1532,12 @@ fun CollectUdhariScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(64.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
                     color = KwSurface,
-                    border = BorderStroke(2.dp, KhataBrandGreen)
+                    border = BorderStroke(
+                        width = 1.5.dp,
+                        color = if (overpaymentAmount > BigDecimal.ZERO) KwUdhari else KwPrimary
+                    )
                 ) {
                     Row(
                         modifier = Modifier
@@ -1577,7 +1549,7 @@ fun CollectUdhariScreen(
                             text = "₹ ",
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
-                            color = KhataBrandGreen
+                            color = KwText
                         )
                         BasicTextField(
                             value = amountInput,
@@ -1591,7 +1563,8 @@ fun CollectUdhariScreen(
                             textStyle = TextStyle(
                                 fontSize = 28.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = KhataBrandGreen
+                                color = KwText,
+                                fontFeatureSettings = TabularNumsFeature
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1599,44 +1572,91 @@ fun CollectUdhariScreen(
                         )
                     }
                 }
+
+                // Live helper line: Remaining balance: ₹X (or terracotta warning if amount > balance)
+                if (overpaymentAmount > BigDecimal.ZERO) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = KwUdhariPillBg,
+                        border = BorderStroke(1.dp, KwUdhariPillBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = KwUdhari,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = tr(
+                                    "${CurrencyUtils.formatInr(overpaymentAmount)} more than balance — will be recorded as advance",
+                                    "बकाया से ${CurrencyUtils.formatInr(overpaymentAmount)} अधिक — एडवांस के रूप में दर्ज होगा"
+                                ),
+                                style = TextStyle(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = TabularNumsFeature
+                                ),
+                                color = KwUdhari
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = if (balanceAfter.compareTo(BigDecimal.ZERO) == 0 && parsedAmount > BigDecimal.ZERO) {
+                            "${tr("Remaining balance", "शेष बकाया")}: ₹0 · ${tr("Account clear", "हिसाब चुकता")}"
+                        } else {
+                            "${tr("Remaining balance", "शेष बकाया")}: ${CurrencyUtils.formatInr(balanceAfter)}"
+                        },
+                        style = TextStyle(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = TabularNumsFeature
+                        ),
+                        color = if (balanceAfter.compareTo(BigDecimal.ZERO) == 0 && parsedAmount > BigDecimal.ZERO) KwClear else KwTextSecondary
+                    )
+                }
             }
 
-            // Quick Amount Chips
+            // Quick-fill chips (§7: Full ₹X, +₹500, +₹1,000)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val quickPresets = buildList {
-                    if (outstanding > BigDecimal.ZERO) {
-                        add("Full ${CurrencyUtils.formatInr(outstanding)}" to outstanding)
-                    }
-                    if (halfAmount > BigDecimal.ZERO) {
-                        add("Half ${CurrencyUtils.formatInr(halfAmount)}" to halfAmount)
-                    }
-                    add("₹1,000" to BigDecimal("1000"))
-                    add("₹2,000" to BigDecimal("2000"))
+                if (outstanding > BigDecimal.ZERO) {
+                    val isFull = parsedAmount.compareTo(outstanding) == 0
+                    KwFilterChip(
+                        label = "${tr("Full", "पूरा")} ${CurrencyUtils.formatInr(outstanding)}",
+                        selected = isFull,
+                        onClick = { amountInput = outstanding.stripTrailingZeros().toPlainString() }
+                    )
                 }
-                quickPresets.forEach { (chipLabel, chipVal) ->
-                    val isSelected = parsedAmount.compareTo(chipVal) == 0
-                    Surface(
-                        onClick = { amountInput = chipVal.stripTrailingZeros().toPlainString() },
-                        shape = RoundedCornerShape(50),
-                        color = if (isSelected) KhataBrandGreen else kw(0xFFEEF2F6)
-                    ) {
-                        Text(
-                            text = chipLabel,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) Color.White else KhataNavyText,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                KwFilterChip(
+                    label = "+₹500",
+                    selected = false,
+                    onClick = {
+                        val next = parsedAmount.add(BigDecimal("500"))
+                        amountInput = next.stripTrailingZeros().toPlainString()
                     }
-                }
+                )
+                KwFilterChip(
+                    label = "+₹1,000",
+                    selected = false,
+                    onClick = {
+                        val next = parsedAmount.add(BigDecimal("1000"))
+                        amountInput = next.stripTrailingZeros().toPlainString()
+                    }
+                )
             }
 
-            // PAYMENT MODE
+            // PAYMENT MODE (Guidelines v2.1 §8: Segmented Control — Raised + Selected, never solid green)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = tr("PAYMENT MODE", "भुगतान माध्यम"),
@@ -1645,42 +1665,17 @@ fun CollectUdhariScreen(
                     color = KhataSubtleText,
                     letterSpacing = 0.6.sp
                 )
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = kw(0xFFEEF2F6),
-                    border = BorderStroke(1.dp, KhataCardBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp)
-                    ) {
-                        listOf("Cash", "UPI", "Bank").forEach { mode ->
-                            val selected = selectedMode == mode
-                            Surface(
-                                onClick = { selectedMode = mode },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp),
-                                shape = RoundedCornerShape(11.dp),
-                                color = if (selected) KhataBrandGreen else Color.Transparent
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = mode,
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color.White else KhataNavyText,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                val paymentModes = listOf("Cash", "UPI", "Bank")
+                val modeLabels = listOf(
+                    tr("Cash", "नकद"),
+                    "UPI",
+                    tr("Bank", "बैंक")
+                )
+                KwSegmentedControl(
+                    options = modeLabels,
+                    selectedIndex = paymentModes.indexOf(selectedMode).coerceAtLeast(0),
+                    onSelect = { idx -> selectedMode = paymentModes[idx] }
+                )
             }
 
             // DATE & TIME
@@ -1881,50 +1876,32 @@ fun CollectUdhariScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (balanceAfter > BigDecimal.ZERO) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = tr("Set a promise date for the rest", "बाकी उधारी के लिए वायदा तारीख तय करें"),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KhataNavyText
-                                    )
-                                    Text(
-                                        text = tr("Reminder goes out the day before", "एक दिन पहले रिमाइंडर भेजा जाता है"),
-                                        fontSize = 12.5.sp,
-                                        color = KhataSubtleText
-                                    )
-                                }
-                                Switch(
-                                    checked = setPromiseForRest,
-                                    onCheckedChange = { setPromiseForRest = it },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = KhataBrandGreen,
-                                        uncheckedThumbColor = Color.White,
-                                        uncheckedTrackColor = kw(0xFFD1D5DB)
-                                    )
-                                )
-                            }
+                            KwSwitchRow(
+                                title = tr("Set a promise date for the rest", "बाकी उधारी के लिए वायदा तारीख तय करें"),
+                                subtitle = tr("Reminder goes out the day before", "एक दिन पहले रिमाइंडर भेजा जाता है"),
+                                checked = setPromiseForRest,
+                                onCheckedChange = { setPromiseForRest = it }
+                            )
 
                             if (setPromiseForRest) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     listOf(
                                         0 to tr("In 3 days", "3 दिन में"),
                                         1 to tr("In 1 week", "1 सप्ताह में"),
                                         2 to tr("Pick date", "तारीख चुनें")
                                     ).forEach { (idx, label) ->
                                         val selected = selectedPromiseQuickChip == idx
-                                        Surface(
+                                        KwFilterChip(
+                                            label = label,
+                                            selected = selected,
                                             onClick = {
                                                 selectedPromiseQuickChip = idx
                                                 when (idx) {
@@ -1950,99 +1927,52 @@ fun CollectUdhariScreen(
                                                         ).show()
                                                     }
                                                 }
-                                            },
-                                            shape = RoundedCornerShape(50),
-                                            color = if (selected) KhataBrandGreen else kw(0xFFEEF2F6)
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (selected) Color.White else KhataNavyText,
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                            )
-                                        }
+                                            }
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        HorizontalDivider(color = kw(0xFFF1F5F9))
+                        HorizontalDivider(color = KwBorder, thickness = 1.dp)
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tr("Send receipt on WhatsApp", "व्हाट्सएप पर रसीद भेजें"),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = KhataNavyText
-                            )
-                            Text(
-                                text = if (customer.phone.isNotBlank()) "To ${customer.phone}" else tr("Share payment receipt", "भुगतान रसीद शेयर करें"),
-                                fontSize = 12.5.sp,
-                                color = KhataSubtleText
-                            )
-                        }
-                        Switch(
-                            checked = sendWhatsappReceipt,
-                            onCheckedChange = { sendWhatsappReceipt = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = KhataBrandGreen,
-                                uncheckedThumbColor = Color.White,
-                                uncheckedTrackColor = kw(0xFFD1D5DB)
-                            )
-                        )
-                    }
+                    KwSwitchRow(
+                        title = tr("Send receipt on WhatsApp", "व्हाट्सएप पर रसीद भेजें"),
+                        subtitle = if (customer.phone.isNotBlank()) "To ${customer.phone}" else tr("Share payment receipt", "भुगतान रसीद शेयर करें"),
+                        checked = sendWhatsappReceipt,
+                        onCheckedChange = { sendWhatsappReceipt = it }
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
         }
 
-        // Bottom Sticky Bar
+        // Bottom Sticky Bar (shadowless surface + 1dp border)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = KwSurface,
-            border = BorderStroke(1.dp, KhataCardBorder)
+            border = BorderStroke(1.dp, KwBorder),
+            shadowElevation = 0.dp
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
+                KwSecondaryButton(
+                    text = tr("Cancel", "रद्द करें"),
                     onClick = onCancel,
-                    shape = RoundedCornerShape(14.dp),
-                    color = KwSurface,
-                    border = BorderStroke(1.dp, kw(0xFFCBD5E1)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = tr("Cancel", "रद्द करें"),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KhataNavyText,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                    modifier = Modifier.weight(1f)
+                )
 
-                Button(
+                KwPrimaryButton(
+                    text = "${tr("Collect", "वसूलें")} ${CurrencyUtils.formatInr(parsedAmount)}",
+                    enabled = parsedAmount > BigDecimal.ZERO,
+                    strongHaptic = true,
                     onClick = {
                         if (parsedAmount > BigDecimal.ZERO) {
                             val promiseMillis = if (balanceAfter > BigDecimal.ZERO && setPromiseForRest) {
@@ -2058,27 +1988,10 @@ fun CollectUdhariScreen(
                             )
                         }
                     },
-                    enabled = parsedAmount > BigDecimal.ZERO,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KhataBrandGreen,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1.4f)
-                        .height(50.dp)
-                        .testTag("collect_udhari_submit_btn"),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        text = "${tr("Collect", "वसूलें")} ${CurrencyUtils.formatInr(parsedAmount)}",
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                        .testTag("collect_udhari_submit_btn")
+                )
             }
         }
     }

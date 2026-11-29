@@ -242,7 +242,7 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(FlatDarkBg),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // -------------------------------------------------------------
@@ -319,7 +319,7 @@ fun HomeScreen(
                 ) {
                     Surface(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .clickable { showGlobalSearch = true }
                             .testTag("home_search_btn"),
@@ -341,6 +341,7 @@ fun HomeScreen(
                         syncState = syncState,
                         pendingSyncCount = pendingSyncCount,
                         isLightTheme = isLightTheme,
+                        lastSyncTimeMillis = settings?.lastSyncTime ?: 0L,
                         onClick = {
                             PashuAaharApp.instance.firestoreSyncEngine.triggerSync()
                             val msg = if (isHindi) "क्लाउड के साथ सिंक हो रहा है…" else "Syncing with Cloud…"

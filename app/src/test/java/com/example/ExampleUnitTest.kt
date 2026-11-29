@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.HighContrastDarkColorScheme
 import com.example.ui.theme.KwSurface
 import com.example.ui.theme.KwThemeState
+import com.example.ui.theme.forBilingualText
 import com.example.ui.theme.kw
 import org.junit.After
 import org.junit.Assert.*
@@ -570,6 +571,61 @@ class ExampleUnitTest {
         )
         val grouped = com.example.model.groupSalesIntoBills(listOf(s1, s2))
         assertEquals("Sales with colliding billNumber from different sellers/timestamps must not merge into one bill", 2, grouped.size)
+    }
+
+    @Test
+    fun khataWiseComponentGuidelinesV21HelpersAndTokens() {
+        // Surface tokens (§19) in Light & Dark modes
+        KwThemeState.isDark = false
+        assertEquals(Color(0xFFFFFFFF), com.example.ui.theme.KwSelected)
+        assertEquals(Color(0xFFD6CFC1), com.example.ui.theme.KwBorderStrong)
+        assertEquals(com.example.ui.theme.KwTextMuted, com.example.ui.components.kwAmountColorForState(com.example.ui.components.KwMoneyState.CLEAR))
+        assertEquals(com.example.ui.theme.KwText, com.example.ui.components.kwAmountColorForState(com.example.ui.components.KwMoneyState.HAS_UDHARI))
+        assertEquals(com.example.ui.theme.KwOverdue, com.example.ui.components.kwAmountColorForState(com.example.ui.components.KwMoneyState.OVERDUE))
+
+        KwThemeState.isDark = true
+        assertEquals(Color(0xFF28332E), com.example.ui.theme.KwSelected)
+        assertEquals(Color(0xFF33413A), com.example.ui.theme.KwBorderStrong)
+        assertEquals(com.example.ui.theme.KwTextMuted, com.example.ui.components.kwAmountColorForState(com.example.ui.components.KwMoneyState.CLEAR))
+        assertEquals(com.example.ui.theme.KwText, com.example.ui.components.kwAmountColorForState(com.example.ui.components.KwMoneyState.HAS_UDHARI))
+        assertEquals(com.example.ui.theme.KwOverdue, com.example.ui.components.kwAmountColorForState(com.example.ui.components.KwMoneyState.OVERDUE))
+
+        // Layout & radius constants (§2 & §19)
+        assertEquals(20, com.example.ui.theme.KwTokens.SCREEN_PADDING_DP)
+        assertEquals(14, com.example.ui.theme.KwTokens.RADIUS_CONTROL_DP)
+        assertEquals(18, com.example.ui.theme.KwTokens.RADIUS_CARD_DP)
+        assertEquals(24, com.example.ui.theme.KwTokens.RADIUS_SHEET_DP)
+        assertEquals(48, com.example.ui.theme.KwTokens.BUTTON_HEIGHT_DP)
+        assertEquals(52, com.example.ui.theme.KwTokens.INPUT_HEIGHT_DP)
+        assertEquals(44, com.example.ui.theme.KwTokens.STEPPER_BTN_DP)
+        assertEquals(72, com.example.ui.theme.KwTokens.LIST_ROW_MIN_HEIGHT_DP)
+
+        // Customer Line 2 puts S/o FatherName first, then village (§10)
+        assertEquals(
+            "S/o Tikam Nagar · Gohra",
+            com.example.ui.components.formatCustomerSubLine("Tikam Nagar", "Gohra", "9876543210")
+        )
+        assertEquals(
+            "S/o Tikam Nagar · Gohra",
+            com.example.ui.components.formatCustomerSubLine("S/o Tikam Nagar", "Gohra")
+        )
+        assertEquals(
+            "Gohra · 9876543210",
+            com.example.ui.components.formatCustomerSubLine("", "Gohra", "9876543210")
+        )
+
+        // Hindi & English typography equality (§3): Devanagari gets 1.05x size & 1.5x line-height
+        assertTrue(com.example.ui.theme.containsDevanagari("बोरी"))
+        assertFalse(com.example.ui.theme.containsDevanagari("Bags"))
+        val baseStyle = androidx.compose.ui.text.TextStyle(
+            fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp)
+        )
+        val hindiStyle = baseStyle.forBilingualText("बोरी")
+        assertEquals(14f * 1.05f, hindiStyle.fontSize.value, 0.01f)
+        assertEquals(14f * 1.05f * 1.5f, hindiStyle.lineHeight.value, 0.05f)
+        val englishStyle = baseStyle.forBilingualText("Bags")
+        assertEquals(14f, englishStyle.fontSize.value, 0.01f)
     }
 }
 

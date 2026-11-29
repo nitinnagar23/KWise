@@ -20,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -457,16 +458,22 @@ fun LedgerScreen(
                     }
                 }
             }
-            // Pinned bottom action bar above nav bar (Guidelines §10: don't float buttons over list content)
+            // Pinned bottom action bar above nav bar (Guidelines v2.1 §4 & §10)
             if (activeTab == 0 || activeTab == 1 || (activeTab == 2 && canAccessCollections)) {
                 HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(FlatDarkBg)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
                 ) {
-                    Button(
+                    com.example.ui.components.KwPrimaryButton(
+                        text = when (activeTab) {
+                            0 -> tr("Add customer", "ग्राहक जोड़ें")
+                            1 -> tr("New bill", "नया बिल")
+                            else -> tr("Record repayment", "वसूली दर्ज करें")
+                        },
+                        leadingIcon = Icons.Default.Add,
                         onClick = {
                             when (activeTab) {
                                 0 -> showAddCustomerDialog = true
@@ -476,37 +483,8 @@ fun LedgerScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("ledger_fab"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KwPrimary,
-                            contentColor = KwOnPrimary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = when (activeTab) {
-                                0 -> "Add Customer"
-                                1 -> "New Bill"
-                                else -> "Record Repayment"
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = when (activeTab) {
-                                0 -> tr("Add customer", "ग्राहक जोड़ें")
-                                1 -> tr("New bill", "नया बिल")
-                                else -> tr("Record repayment", "वसूली दर्ज करें")
-                            },
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.5.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                            .testTag("ledger_fab")
+                    )
                 }
             }
         }
@@ -580,14 +558,26 @@ fun CustomersTab(
     val dueAccountsCount = remember(customers) {
         customers.count { it.totalUdhari > BigDecimal.ZERO }
     }
+    val todayStartHero = remember { com.example.util.ShopAnalytics.getStartOfTodayMillis(System.currentTimeMillis()) }
+    val overdueAccountsCount = remember(customers, criticalThreshold, todayStartHero) {
+        customers.count { c ->
+            if (c.totalUdhari <= BigDecimal.ZERO) false
+            else {
+                val promiseOverdue = c.promiseDate?.let { p ->
+                    com.example.util.ShopAnalytics.getStartOfTodayMillis(p) < todayStartHero
+                } == true
+                promiseOverdue || getCustomerStatusChip(c) == CustomerStatusChip.OVER_LIMIT || c.totalUdhari >= criticalThreshold
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Total market udhari Hero Card (Guidelines §4 & §6: 2px wheat gold top hairline, normal hero text color)
+        // Total market udhari Hero Card (Guidelines v2.1 §5 & §10: fading 2px wheat gold line, primary text total, terracotta due pill + ruby overdue pill when > 0)
         if (canViewCustomerFull) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 6.dp)
+                    .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 6.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable { hideTotalUdhari = !hideTotalUdhari }
                     .testTag("toggle_total_udhari_button"),
@@ -596,12 +586,21 @@ fun CustomersTab(
                 border = BorderStroke(1.dp, FlatDarkBorder)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Thin 2px wheat gold accent line across top of Total market udhari hero card (§6 #2)
+                    // Thin 2px wheat gold line along the top, fading at both ends (§10)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(2.dp)
-                            .background(KwGoldLine)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        KwGoldLine,
+                                        KwGoldLine,
+                                        Color.Transparent
+                                    )
+                                )
+                            )
                     )
                     Row(
                         modifier = Modifier
@@ -633,35 +632,34 @@ fun CustomersTab(
                             )
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = KwUdhariPillBg,
-                            border = BorderStroke(1.dp, KwUdhariPillBorder)
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "$dueAccountsCount ${tr("accounts due", "खाते बाकी")}",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = KwUdhari,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            com.example.ui.components.KwStatusPill(
+                                state = com.example.ui.components.KwMoneyState.HAS_UDHARI,
+                                label = "$dueAccountsCount ${tr("accounts due", "खाते बाकी")}"
                             )
+                            if (overdueAccountsCount > 0) {
+                                com.example.ui.components.KwStatusPill(
+                                    state = com.example.ui.components.KwMoneyState.OVERDUE,
+                                    label = "$overdueAccountsCount ${tr("overdue", "बकाया")}"
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Search Input (Raised surface with Secondary text placeholder per Guidelines §7 Known Limits)
+        // Search Input (Guidelines v2.1 §7: 52px height, 14px radius, muted placeholder)
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
             placeholder = {
                 Text(
                     text = tr("Search name, village, phone...", "नाम, गाँव, फ़ोन खोजें..."),
-                    color = FlatTextSecondary,
+                    color = FlatTextMuted,
                     fontSize = 14.5.sp
                 )
             },
@@ -690,16 +688,17 @@ fun CustomersTab(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .defaultMinSize(minHeight = 52.dp)
+                .padding(horizontal = 20.dp, vertical = 6.dp)
                 .testTag("customer_search_input"),
-            shape = RoundedCornerShape(16.dp)
+            shape = RoundedCornerShape(14.dp)
         )
 
-        // Filter Chips ("All", "Udhari only", "Clear", "Import") + Pinned Sort Pill
+        // Filter Chips (Guidelines v2.1 §8: 40dp visual, 44dp tap area, 16% green tint active, Raised inactive)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
@@ -709,156 +708,75 @@ fun CustomersTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // "All" pill
-                val isAll = filterTab == CustomerFilterTab.ALL
-                val allPillBg by animateColorAsState(
-                    targetValue = if (isAll) KwPrimary else FlatDarkCard,
-                    animationSpec = tween(durationMillis = 150),
-                    label = "allPillBg"
+                com.example.ui.components.KwFilterChip(
+                    label = tr("All", "सभी"),
+                    selected = filterTab == CustomerFilterTab.ALL,
+                    onClick = { filterTab = CustomerFilterTab.ALL }
                 )
-                val allPillFg by animateColorAsState(
-                    targetValue = if (isAll) KwOnPrimary else FlatTextPrimary,
-                    animationSpec = tween(durationMillis = 150),
-                    label = "allPillFg"
-                )
-                Surface(
-                    onClick = { filterTab = CustomerFilterTab.ALL },
-                    shape = RoundedCornerShape(50),
-                    color = allPillBg,
-                    border = if (isAll) null else BorderStroke(1.dp, FlatDarkBorder),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    ) {
-                        Text(
-                            text = tr("All", "सभी"),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = allPillFg,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
 
-                // "Udhari only" pill (Terracotta semantic)
                 val isUdhariOnly = filterTab == CustomerFilterTab.UDHARI_ONLY
-                val udhariPillBg by animateColorAsState(
-                    targetValue = if (isUdhariOnly) KwUdhari else KwUdhariPillBg,
-                    animationSpec = tween(durationMillis = 150),
-                    label = "udhariPillBg"
-                )
-                val udhariPillFg by animateColorAsState(
-                    targetValue = if (isUdhariOnly) KwOnPrimary else KwUdhari,
-                    animationSpec = tween(durationMillis = 150),
-                    label = "udhariPillFg"
-                )
-                Surface(
+                com.example.ui.components.KwFilterChip(
+                    label = tr("Udhari only", "केवल उधारी"),
+                    selected = isUdhariOnly,
                     onClick = {
                         filterTab = if (isUdhariOnly) CustomerFilterTab.ALL else CustomerFilterTab.UDHARI_ONLY
                     },
-                    shape = RoundedCornerShape(50),
-                    color = udhariPillBg,
-                    border = if (isUdhariOnly) null else BorderStroke(1.dp, KwUdhariPillBorder),
-                    modifier = Modifier
-                        .height(36.dp)
-                        .testTag("filter_udhari_checkbox")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    ) {
-                        Text(
-                            text = tr("Udhari only", "केवल उधारी"),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = udhariPillFg,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                    modifier = Modifier.testTag("filter_udhari_checkbox")
+                )
 
-                // "Clear" pill (Jade semantic)
                 val isClearOnly = filterTab == CustomerFilterTab.CLEAR
-                val clearPillBg by animateColorAsState(
-                    targetValue = if (isClearOnly) KwClear else KwClearPillBg,
-                    animationSpec = tween(durationMillis = 150),
-                    label = "clearPillBg"
-                )
-                val clearPillFg by animateColorAsState(
-                    targetValue = if (isClearOnly) KwOnPrimary else KwClear,
-                    animationSpec = tween(durationMillis = 150),
-                    label = "clearPillFg"
-                )
-                Surface(
+                com.example.ui.components.KwFilterChip(
+                    label = tr("Clear", "क्लियर"),
+                    selected = isClearOnly,
                     onClick = {
                         filterTab = if (isClearOnly) CustomerFilterTab.ALL else CustomerFilterTab.CLEAR
-                    },
-                    shape = RoundedCornerShape(50),
-                    color = clearPillBg,
-                    border = if (isClearOnly) null else BorderStroke(1.dp, KwClearPillBorder),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    ) {
-                        Text(
-                            text = tr("Clear", "क्लियर"),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = clearPillFg,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
-                }
+                )
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // Pinned Sort pill button — uniform 36.dp height, never crushed or wrapped
-            Surface(
-                onClick = { sortByUdhariDesc = !sortByUdhariDesc },
-                shape = RoundedCornerShape(50),
-                color = FlatDarkInput,
-                border = BorderStroke(1.dp, FlatDarkBorder),
-                modifier = Modifier
-                    .height(36.dp)
-                    .testTag("customer_sort_btn")
+            // Pinned Sort pill button — 44dp tap area, 40dp visual pill
+            Box(
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    onClick = { sortByUdhariDesc = !sortByUdhariDesc },
+                    shape = RoundedCornerShape(50),
+                    color = KwRaised,
+                    border = BorderStroke(1.dp, FlatDarkBorder),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("customer_sort_btn")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.SwapVert,
-                        contentDescription = null,
-                        tint = FlatTextPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = tr("Sort", "क्रम"),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextPrimary,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SwapVert,
+                            contentDescription = null,
+                            tint = FlatTextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = tr("Sort", "क्रम"),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FlatTextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
 
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 6.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp, top = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (filteredCustomers.isEmpty()) {
@@ -952,30 +870,18 @@ fun CustomerCardItem(
         else -> tr("Has Udhari", "उधारी है")
     }
 
-    val statusColor = when {
-        isClearState -> KwClear
-        isOverdueState -> KwOverdue
-        else -> KwUdhari
+    val moneyState = when {
+        isClearState -> com.example.ui.components.KwMoneyState.CLEAR
+        isOverdueState -> com.example.ui.components.KwMoneyState.OVERDUE
+        else -> com.example.ui.components.KwMoneyState.HAS_UDHARI
     }
-    val badgeBg = when {
-        isClearState -> KwClearPillBg
-        isOverdueState -> KwOverduePillBg
-        else -> KwUdhariPillBg
-    }
-    val badgeBorder = when {
-        isClearState -> KwClearPillBorder
-        isOverdueState -> KwOverduePillBorder
-        else -> KwUdhariPillBorder
-    }
-    val statusIcon = when {
-        isClearState -> Icons.Default.CheckCircle
-        isOverdueState -> Icons.Default.Warning
-        else -> Icons.Default.Schedule
-    }
+    // Guidelines v2.1 §6: Amount Color Rule — Clear = Muted, Has Udhari = Primary text, Overdue = Ruby
+    val amountColor = com.example.ui.components.kwAmountColorForState(moneyState)
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 72.dp)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .testTag("customer_item_${customer.id}"),
@@ -989,10 +895,10 @@ fun CustomerCardItem(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 2-Letter Initials Avatar Circle (Guidelines §6 #2: Wheat gold initials on Raised)
+            // 44dp Avatar with initials in wheat gold on Raised (§10)
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(KwRaised)
                     .border(1.dp, FlatDarkBorder, CircleShape),
@@ -1008,43 +914,44 @@ fun CustomerCardItem(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Name & Village · Father's Name · Phone
+            // Line 1: Name. Line 2: "S/o FatherName · Village" (father's name first, up to 2 lines — §10)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = customer.name,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
                     color = FlatTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                val subText = buildString {
-                    if (customer.village.isNotBlank()) append(customer.village)
-                    if (customer.fatherName.isNotBlank()) {
-                        if (isNotEmpty()) append(" · ")
-                        append("S/o ${customer.fatherName}")
-                    }
-                    if (customer.phone.isNotBlank()) {
-                        if (isNotEmpty()) append(" · ")
-                        append(customer.phone)
-                    }
+                val subText = remember(customer.fatherName, customer.village, customer.phone) {
+                    com.example.ui.components.formatCustomerSubLine(
+                        fatherName = customer.fatherName,
+                        village = customer.village,
+                        phone = customer.phone
+                    )
                 }
                 if (subText.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subText,
-                        fontSize = 13.5.sp,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp
+                        ),
                         color = FlatTextSecondary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
-            // Right-side Amount colored with its Status Color (§4) + Status Pill (§5 recipe)
+            // Right column: Amount following §6 Amount Color Rule + Status Pill (§5)
             Column(horizontalAlignment = Alignment.End) {
                 if (canViewCustomerFull) {
                     Text(
@@ -1058,44 +965,18 @@ fun CustomerCardItem(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = statusColor
+                        color = amountColor
                     )
                     Spacer(modifier = Modifier.height(5.dp))
                 }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = badgeBg,
-                    border = BorderStroke(1.dp, badgeBorder)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = statusIcon,
-                            contentDescription = null,
-                            tint = statusColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (!canViewCustomerFull) {
-                                tr(statusChip.labelEn, statusChip.labelHi)
-                            } else {
-                                badgeText
-                            },
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = statusColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                com.example.ui.components.KwStatusPill(
+                    state = moneyState,
+                    label = if (!canViewCustomerFull) {
+                        tr(statusChip.labelEn, statusChip.labelHi)
+                    } else {
+                        badgeText
                     }
-                }
+                )
             }
         }
     }

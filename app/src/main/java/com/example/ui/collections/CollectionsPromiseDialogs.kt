@@ -24,8 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,12 +64,21 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.Customer
+import com.example.ui.components.KwFilterChip
+import com.example.ui.components.KwSegmentedControl
+import com.example.ui.components.KwSwitchRow
 import com.example.ui.theme.FlatDarkBg
 import com.example.ui.theme.FlatDarkBorder
 import com.example.ui.theme.FlatDarkCard
 import com.example.ui.theme.FlatTextMuted
 import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
+import com.example.ui.theme.KwClear
+import com.example.ui.theme.KwTextSecondary
+import com.example.ui.theme.KwUdhari
+import com.example.ui.theme.KwUdhariPillBg
+import com.example.ui.theme.KwUdhariPillBorder
+import com.example.ui.theme.TabularNumsFeature
 import com.example.util.CurrencyUtils
 import com.example.util.tr
 import java.math.BigDecimal
@@ -482,38 +494,14 @@ internal fun SetPromiseDateDialog(
                         color = FlatDarkCard,
                         border = BorderStroke(1.dp, FlatDarkBorder)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tr("WhatsApp reminder", "व्हाट्सएप रिमाइंडर"),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FlatTextPrimary
-                                )
-                                Text(
-                                    text = tr("Sent 1 day before the date", "तारीख़ से 1 दिन पहले भेजा जाएगा"),
-                                    fontSize = 12.5.sp,
-                                    color = FlatTextSecondary
-                                )
-                            }
-                            Switch(
-                                checked = whatsappReminder,
-                                onCheckedChange = { whatsappReminder = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = ColBrandGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = kw(0xFFD1D5DB)
-                                ),
-                                modifier = Modifier.testTag("promise_whatsapp_switch")
-                            )
-                        }
+                        KwSwitchRow(
+                            title = tr("WhatsApp reminder", "व्हाट्सएप रिमाइंडर"),
+                            subtitle = tr("Sent 1 day before the date", "तारीख़ से 1 दिन पहले भेजा जाएगा"),
+                            checked = whatsappReminder,
+                            onCheckedChange = { whatsappReminder = it },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("promise_whatsapp_switch")
+                        )
                     }
                 }
 
@@ -874,77 +862,96 @@ fun UnifiedRecordPaymentDialog(
                         )
 
                         val due = selectedCustomer?.totalUdhari ?: BigDecimal.ZERO
-                        if (due > BigDecimal.ZERO) {
-                            val halfDue = due.divide(BigDecimal("2"), 0, RoundingMode.HALF_UP)
-                            val presets = listOf(
-                                tr("Full", "पूरा") to due.setScale(0, RoundingMode.HALF_UP),
-                                tr("Half", "आधा") to halfDue,
-                                "₹500" to BigDecimal("500"),
-                                "₹1,000" to BigDecimal("1000")
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                presets.forEach { (label, value) ->
-                                    val isMatch = parsedAmount.compareTo(value) == 0
-                                    Surface(
-                                        onClick = { amountInput = value.toPlainString() },
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = if (isMatch) ColBrandGreen else FlatDarkBg,
-                                        border = BorderStroke(1.dp, if (isMatch) ColBrandGreen else FlatDarkBorder),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isMatch) Color.White else FlatTextPrimary,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                        val remainingAfter = due.subtract(parsedAmount).max(BigDecimal.ZERO)
+                        val overpaid = if (parsedAmount > due && due > BigDecimal.ZERO) {
+                            parsedAmount.subtract(due)
+                        } else {
+                            BigDecimal.ZERO
                         }
-                    }
 
-                    // Mode toggle: Cash | UPI
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("CASH" to tr("Cash", "नकद"), "UPI" to tr("UPI / Bank", "यूपीआई / बैंक")).forEach { (modeKey, modeLabel) ->
-                            val isSelected = payMode == modeKey
+                        // Guidelines v2.1 §7: Live remaining balance helper + terracotta warning on overpayment
+                        if (overpaid > BigDecimal.ZERO) {
                             Surface(
-                                onClick = { payMode = modeKey },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) ColBrandGreen else FlatDarkBg,
-                                border = BorderStroke(1.dp, if (isSelected) ColBrandGreen else FlatDarkBorder),
-                                modifier = Modifier.weight(1f)
+                                color = KwUdhariPillBg,
+                                border = BorderStroke(1.dp, KwUdhariPillBorder),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 9.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = KwUdhari,
+                                        modifier = Modifier.size(15.dp)
+                                    )
                                     Text(
-                                        text = modeLabel,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) Color.White else FlatTextPrimary,
-                                        maxLines = 1,
-                                        softWrap = false
+                                        text = tr(
+                                            "${CurrencyUtils.formatInr(overpaid)} more than balance — will be recorded as advance",
+                                            "बकाया से ${CurrencyUtils.formatInr(overpaid)} अधिक — एडवांस में जुड़ेगा"
+                                        ),
+                                        style = TextStyle(
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = TabularNumsFeature
+                                        ),
+                                        color = KwUdhari
                                     )
                                 }
                             }
+                        } else if (due > BigDecimal.ZERO) {
+                            Text(
+                                text = "${tr("Remaining balance", "शेष बकाया")}: ${CurrencyUtils.formatInr(remainingAfter)}",
+                                style = TextStyle(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = TabularNumsFeature
+                                ),
+                                color = if (remainingAfter.compareTo(BigDecimal.ZERO) == 0 && parsedAmount > BigDecimal.ZERO) KwClear else KwTextSecondary
+                            )
+                        }
+
+                        // Quick-fill chips (§7 & §8: Full ₹X, +₹500, +₹1,000)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (due > BigDecimal.ZERO) {
+                                val fullRounded = due.setScale(0, RoundingMode.HALF_UP)
+                                KwFilterChip(
+                                    label = "${tr("Full", "पूरा")} ${CurrencyUtils.formatInr(fullRounded)}",
+                                    selected = parsedAmount.compareTo(fullRounded) == 0,
+                                    onClick = { amountInput = fullRounded.toPlainString() }
+                                )
+                            }
+                            KwFilterChip(
+                                label = "+₹500",
+                                selected = false,
+                                onClick = {
+                                    amountInput = parsedAmount.add(BigDecimal("500")).stripTrailingZeros().toPlainString()
+                                }
+                            )
+                            KwFilterChip(
+                                label = "+₹1,000",
+                                selected = false,
+                                onClick = {
+                                    amountInput = parsedAmount.add(BigDecimal("1000")).stripTrailingZeros().toPlainString()
+                                }
+                            )
                         }
                     }
+
+                    // Mode toggle: Cash | UPI / Bank (Guidelines v2.1 §8: KwSegmentedControl, never solid green)
+                    KwSegmentedControl(
+                        options = listOf(tr("Cash", "नकद"), tr("UPI / Bank", "यूपीआई / बैंक")),
+                        selectedIndex = if (payMode == "CASH") 0 else 1,
+                        onSelect = { idx -> payMode = if (idx == 0) "CASH" else "UPI" }
+                    )
 
                     // Note
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

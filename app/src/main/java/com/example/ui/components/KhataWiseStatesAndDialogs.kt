@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Devices
@@ -255,13 +256,14 @@ fun OfflineAndSyncBanner(
         }
 
         SyncBannerKind.SYNC_FAILED -> {
+            // Guidelines v2.1 §1 #3: Ruby is strictly overdue money; errors/retries use terracotta.
             Surface(
                 modifier = modifier
                     .fillMaxWidth()
                     .testTag("banner_sync_failed"),
-                shape = RoundedCornerShape(16.dp),
-                color = kw(0xFFFEF2F2),
-                border = BorderStroke(1.dp, kw(0xFFFECACA))
+                shape = RoundedCornerShape(18.dp),
+                color = com.example.ui.theme.KwUdhariPillBg,
+                border = BorderStroke(1.dp, com.example.ui.theme.KwUdhariPillBorder)
             ) {
                 Row(
                     modifier = Modifier
@@ -278,7 +280,7 @@ fun OfflineAndSyncBanner(
                         Icon(
                             imageVector = Icons.Outlined.WarningAmber,
                             contentDescription = null,
-                            tint = kw(0xFF991B1B),
+                            tint = com.example.ui.theme.KwUdhari,
                             modifier = Modifier.size(22.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -286,7 +288,7 @@ fun OfflineAndSyncBanner(
                                 text = tr("Couldn't sync", "सिंक नहीं हो सका"),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = kw(0xFF7F1D1D)
+                                color = com.example.ui.theme.KwText
                             )
                             Text(
                                 text = tr(
@@ -294,7 +296,7 @@ fun OfflineAndSyncBanner(
                                     "अपना इंटरनेट जांचें और पुनः प्रयास करें।"
                                 ),
                                 fontSize = 13.sp,
-                                color = kw(0xFF991B1B)
+                                color = com.example.ui.theme.KwTextSecondary
                             )
                         }
                     }
@@ -304,14 +306,15 @@ fun OfflineAndSyncBanner(
                     Surface(
                         onClick = onRetrySync,
                         shape = RoundedCornerShape(50),
-                        color = StateCrimsonRed,
+                        color = com.example.ui.theme.KwRaised,
+                        border = BorderStroke(1.dp, com.example.ui.theme.KwBorderStrong),
                         modifier = Modifier.testTag("banner_sync_retry_btn")
                     ) {
                         Text(
                             text = tr("Retry", "पुनः प्रयास"),
                             fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            color = com.example.ui.theme.KwText,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
@@ -423,7 +426,11 @@ fun OfflineAndSyncBanner(
 }
 
 /**
- * Header Sync Status Dot Pill (Page 8 of PDF: Synced, Syncing..., N waiting to sync, Offline, Sync failed · tap to retry)
+ * Header Sync Indicator (Guidelines v2.1 §14 — Quiet when healthy):
+ * - Synced: small muted check with "Saved h:mm a". No bright green pill.
+ * - Pending/Syncing: 8dp terracotta dot with "Syncing N…".
+ * - Offline: muted cloud-off icon with "Offline · Saved locally".
+ * - Error: terracotta warning dot with "Retry sync" (never ruby).
  */
 @Composable
 fun HeaderSyncStatusDotPill(
@@ -431,101 +438,128 @@ fun HeaderSyncStatusDotPill(
     pendingSyncCount: Int = 0,
     isLightTheme: Boolean = true,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lastSyncTimeMillis: Long = 0L
 ) {
-    val (label, dotColor, bgColor, textColor) = when {
-        syncState is FirestoreSyncState.Syncing -> HeaderSyncQuad(
-            label = tr("Syncing…", "सिंक हो रहा…"),
-            dotColor = kw(0xFF2563EB),
-            bgColor = if (isLightTheme) kw(0xFFEFF6FF) else Color(0xFF1E3A8A),
-            textColor = if (isLightTheme) kw(0xFF1E40AF) else Color(0xFF93C5FD)
-        )
-        syncState is FirestoreSyncState.Error -> HeaderSyncQuad(
-            label = tr("Sync failed · tap to retry", "सिंक विफल · टैप करें"),
-            dotColor = kw(0xFFDC2626),
-            bgColor = if (isLightTheme) kw(0xFFFEF2F2) else Color(0xFF3B1219),
-            textColor = if (isLightTheme) kw(0xFF991B1B) else Color(0xFFFCA5A5)
-        )
-        pendingSyncCount > 0 -> HeaderSyncQuad(
-            label = tr("$pendingSyncCount waiting to sync", "$pendingSyncCount सिंक बाकी"),
-            dotColor = kw(0xFFD97706),
-            bgColor = if (isLightTheme) kw(0xFFFFFBEB) else Color(0xFF2E1C05),
-            textColor = if (isLightTheme) kw(0xFF92400E) else Color(0xFFFBBF24)
-        )
-        syncState is FirestoreSyncState.Unauthenticated -> HeaderSyncQuad(
-            label = tr("Offline", "ऑफ़लाइन"),
-            dotColor = kw(0xFF64748B),
-            bgColor = if (isLightTheme) kw(0xFFF1F5F9) else Color(0xFF1E293B),
-            textColor = if (isLightTheme) kw(0xFF334155) else Color(0xFF94A3B8)
-        )
-        else -> HeaderSyncQuad(
-            label = tr("Synced", "सिंक है"),
-            dotColor = StateBrandGreen,
-            bgColor = if (isLightTheme) StateSoftGreen else Color(0xFF064E3B),
-            textColor = if (isLightTheme) StateBrandGreen else Color(0xFF6EE7B7)
-        )
+    val savedTimeStr = remember(lastSyncTimeMillis) {
+        if (lastSyncTimeMillis > 0L) {
+            java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+                .format(java.util.Date(lastSyncTimeMillis))
+        } else {
+            null
+        }
+    }
+
+    val isSyncingOrPending = syncState is FirestoreSyncState.Syncing || pendingSyncCount > 0
+    val isError = syncState is FirestoreSyncState.Error
+    val isOffline = syncState is FirestoreSyncState.Unauthenticated
+
+    val label = when {
+        isSyncingOrPending -> if (pendingSyncCount > 0) {
+            tr("Syncing $pendingSyncCount…", "सिंक $pendingSyncCount…")
+        } else {
+            tr("Syncing…", "सिंक हो रहा…")
+        }
+        isError -> tr("Retry sync", "पुनः सिंक")
+        isOffline -> tr("Offline · Local", "ऑफ़लाइन · लोकल")
+        savedTimeStr != null -> tr("Saved $savedTimeStr", "सेव $savedTimeStr")
+        else -> tr("Saved", "सेव है")
+    }
+
+    val containerBg = when {
+        isSyncingOrPending || isError -> com.example.ui.theme.KwUdhariPillBg
+        else -> Color.Transparent
+    }
+    val containerBorder = when {
+        isSyncingOrPending || isError -> BorderStroke(1.dp, com.example.ui.theme.KwUdhariPillBorder)
+        else -> null
+    }
+    val fgColor = when {
+        isSyncingOrPending || isError -> com.example.ui.theme.KwUdhari
+        else -> com.example.ui.theme.KwTextMuted
     }
 
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
-        color = bgColor,
+        color = containerBg,
+        border = containerBorder,
         modifier = modifier.testTag("home_sync_status_pill")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(
+                horizontal = if (containerBorder != null) 10.dp else 6.dp,
+                vertical = 7.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
+            when {
+                isSyncingOrPending || isError -> {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(com.example.ui.theme.KwUdhari)
+                    )
+                }
+                isOffline -> {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = com.example.ui.theme.KwTextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = com.example.ui.theme.KwTextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
             Text(
                 text = label,
                 fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = textColor,
+                fontWeight = FontWeight.SemiBold,
+                color = fgColor,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
-private data class HeaderSyncQuad(
-    val label: String,
-    val dotColor: Color,
-    val bgColor: Color,
-    val textColor: Color
-)
-
 // ============================================================================
-// 2. LOADING STATES (Page 9 of PDF)
+// 2. LOADING STATES (Guidelines v2.1 §14: Pulsing blocks in KwRaised)
 // ============================================================================
 
 @Composable
 private fun rememberShimmerBrush(): Brush {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val translateAnim by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 900f,
+    val reducedMotion = rememberReducedMotion()
+    val baseRaised = com.example.ui.theme.KwRaised
+    val highlight = com.example.ui.theme.KwBorder
+    if (reducedMotion) {
+        return Brush.linearGradient(colors = listOf(baseRaised, baseRaised))
+    }
+    val transition = rememberInfiniteTransition(label = "skeleton_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "shimmer_translate"
+        label = "skeleton_alpha"
     )
     return Brush.linearGradient(
         colors = listOf(
-            kw(0xFFE2E8F0),
-            kw(0xFFF1F5F9),
-            kw(0xFFE2E8F0)
-        ),
-        start = Offset(translateAnim - 300f, 0f),
-        end = Offset(translateAnim, 0f)
+            baseRaised.copy(alpha = pulseAlpha),
+            highlight.copy(alpha = pulseAlpha * 0.85f)
+        )
     )
 }
 
