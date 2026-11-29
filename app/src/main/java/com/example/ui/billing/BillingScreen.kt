@@ -1,11 +1,16 @@
 package com.example.ui.billing
 
+import android.app.DatePickerDialog
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,16 +27,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -41,7 +49,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,8 +60,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -63,17 +71,18 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.repository.CattleFeedRepository
 import com.example.data.repository.SaleItemRequest
-import com.example.model.BillData
-import com.example.model.BillItem
 import com.example.model.Customer
 import com.example.model.Permission
 import com.example.model.Product
 import com.example.model.User
 import com.example.model.can
 import com.example.reminder.ReminderScheduler
+import com.example.ui.components.KwFilterChip
+import com.example.ui.components.KwMoneyState
 import com.example.ui.components.KwPrimaryButton
 import com.example.ui.components.KwSecondaryButton
 import com.example.ui.components.KwSegmentedControl
+import com.example.ui.components.KwStatusPill
 import com.example.ui.estimate.VoiceBillFlowScreen
 import com.example.ui.ledger.AddOrEditCustomerScreen
 import com.example.ui.rates.loadProductRateDisplayConfig
@@ -91,7 +100,7 @@ import com.example.ui.theme.KwUdhariPillBg
 import com.example.ui.theme.KwUdhariPillBorder
 import com.example.ui.theme.TabularNumsFeature
 import com.example.ui.theme.forBilingualText
-import com.example.util.BillGenerator
+import com.example.ui.theme.pickerThemedContext
 import com.example.util.CurrencyUtils
 import com.example.util.ShopAnalytics
 import com.example.util.tr
@@ -99,13 +108,13 @@ import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class NewSaleBillStep {
-    EDIT,
-    REVIEW,
-    SAVED
+private enum class NewSaleBillScreenMode {
+    COMPOSE_BILL,
+    BILL_PREVIEW
 }
 
 private data class EditLineTarget(
@@ -115,13 +124,12 @@ private data class EditLineTarget(
 )
 
 /**
- * KhataWise New Sale Bill (Guidelines v1.0):
- * 1. New sale bill (Step 1)
- * 2. Select customer sheet (Sheet 2) + existing Add/Edit Customer screen
- * 3. Add items sheet (Sheet 3)
- * 4. Edit item line sheet (Sheet 4)
- * 5. Review & pay (Step 5)
- * 6. Saved & share with 5-second Undo + UPI QR (Step 6)
+ * KhataWise New Sale Bill (Guidelines v2.0):
+ * - Screen 1: One-screen New Sale Bill (Customer -> Bill items -> Extra charges -> Payment -> Private notes)
+ *   with sticky header and sticky shadowless footer (BILL AMOUNT | UDHARI DUE + Save & Share Bill).
+ * - Sheets 1a, 1b, 1c: Select customer, Add items, Edit item line.
+ * - Screen 2: Unified Finished Bill Preview (BillPreviewScreen) with green saved banner, Share on WhatsApp,
+ *   Picture, Edit, New bill, and ⋯ menu (Return items, Delete bill).
  */
 @Composable
 fun BillingScreen(
@@ -157,7 +165,7 @@ fun BillingScreen(
     val lastSavedCustomerId by billingViewModel.lastSavedCustomerId.collectAsState()
     val cartLines = billingViewModel.cartLines
 
-    var currentStep by remember { mutableStateOf(NewSaleBillStep.EDIT) }
+    var screenMode by remember { mutableStateOf(NewSaleBillScreenMode.COMPOSE_BILL) }
     var showSelectCustomerSheet by remember { mutableStateOf(false) }
     var showAddItemsSheet by remember { mutableStateOf(false) }
     var editLineTarget by remember { mutableStateOf<EditLineTarget?>(null) }
@@ -166,6 +174,29 @@ fun BillingScreen(
     var showAddCustomerScreen by remember { mutableStateOf(false) }
     var showVoiceScreen by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    var lastSavedPreviewLines by remember { mutableStateOf<List<PreviewLineModel>>(emptyList()) }
+
+    // Extra charges card stays open once any value is entered (Guidelines v2.0 §3)
+    var showExtraCharges by remember {
+        mutableStateOf(shippingStr.isNotBlank() || billDiscountStr.isNotBlank())
+    }
+    LaunchedEffect(shippingStr, billDiscountStr) {
+        if (shippingStr.isNotBlank() || billDiscountStr.isNotBlank()) {
+            showExtraCharges = true
+        }
+    }
+
+    var showNotesSection by remember {
+        mutableStateOf(privateNotes.isNotBlank() || !notePhotoUri.isNullOrBlank())
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            billingViewModel.setNotePhotoUri(uri.toString())
+        }
+    }
 
     val canOverrideRate = can(currentUser?.role, Permission.OVERRIDE_BILL_RATE)
     val canViewFullCustomer = can(currentUser?.role, Permission.VIEW_CUSTOMER_FULL)
@@ -200,7 +231,6 @@ fun BillingScreen(
             .toSet()
     }
 
-    // Keep selectedCustomer synced with latest Room snapshot
     val liveSelectedCustomer = remember(selectedCustomer, customers) {
         val id = selectedCustomer?.id ?: return@remember null
         customers.firstOrNull { it.id == id } ?: selectedCustomer
@@ -224,8 +254,8 @@ fun BillingScreen(
     val shippingVal = (shippingStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     val billDiscountVal = (billDiscountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     val rawReceivedInput = when {
-        isWalkInCash -> itemsSubtotal.add(shippingVal) // exact billAmount handled inside computeBillSummary
-        paymentType == BillPaymentType.UNPAID && currentStep == NewSaleBillStep.REVIEW -> BigDecimal.ZERO
+        isWalkInCash -> itemsSubtotal.add(shippingVal)
+        paymentType == BillPaymentType.UNPAID -> BigDecimal.ZERO
         else -> (paidAmountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     }
 
@@ -242,28 +272,21 @@ fun BillingScreen(
         autoBlockAtLimit = liveSelectedCustomer?.getAutoBlockAtLimit() == true
     )
 
-    // Step 1 footer uses itemsSubtotal directly (before Step 5 extra charges)
-    val step1PaidInput = if (isWalkInCash) {
-        itemsSubtotal
-    } else {
-        (paidAmountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO).min(itemsSubtotal)
+    // Evaluate Credit Guard using v2.0 §3 rules (quiet by default, hidden when clear with no limit or ₹0 balance due!)
+    val creditGuard = remember(liveSelectedCustomer, isWalkInCash, isSelectedCustomerOverdue, billSummary.balanceDue, billSummary.newUdhariTotal) {
+        evaluateCreditGuard(
+            customer = liveSelectedCustomer,
+            isWalkInCash = isWalkInCash,
+            isOverdue = isSelectedCustomerOverdue,
+            balanceDue = billSummary.balanceDue,
+            newUdhariTotal = billSummary.newUdhariTotal
+        )
     }
-    val step1Due = if (isWalkInCash) BigDecimal.ZERO else itemsSubtotal.subtract(step1PaidInput).max(BigDecimal.ZERO)
 
     val effectiveBillNumber = customBillNumber ?: (settings?.nextBillNumber?.toString() ?: "1001")
     val effectiveBillDateMillis = customBillDateMillis ?: remember { System.currentTimeMillis() }
 
-    val canContinueToReview = canProceedToSaveBill(
-        validLineCount = validLineCount,
-        isWalkInCash = isWalkInCash,
-        selectedCustomer = liveSelectedCustomer,
-        hasZeroPriceLine = hasZeroPriceLine,
-        isHardBlockedByLimit = false,
-        receivedExceedsBill = false,
-        isSaving = isSaving
-    )
-
-    val canFinalSave = canProceedToSaveBill(
+    val canSaveBill = canProceedToSaveBill(
         validLineCount = validLineCount,
         isWalkInCash = isWalkInCash,
         selectedCustomer = liveSelectedCustomer,
@@ -273,7 +296,15 @@ fun BillingScreen(
         isSaving = isSaving
     )
 
-    fun handleBackFromStep1() {
+    val msgSelectCustomer = tr("Please select a customer", "कृपया ग्राहक चुनें")
+    val msgUnableToSaveBill = tr("Unable to save bill", "बिल सेव नहीं हो सका")
+    val msgReceivedExceeds = tr("Received cannot be more than the bill amount.", "प्राप्त राशि बिल से अधिक नहीं हो सकती।")
+    val msgUndoLabel = tr("Undo", "वापस लें")
+    val msgBillUndone = tr("Bill undone. Stock & udhari restored.", "बिल रद्द किया गया। स्टॉक और उधारी वापस हो गए।")
+    val msgBillDeleted = tr("Bill deleted & stock restored", "बिल हटाया गया और स्टॉक वापस किया गया")
+    val isHindiUi = tr("en", "hi") == "hi"
+
+    fun handleBackFromCompose() {
         if (cartLines.isNotEmpty()) {
             showDiscardSheet = true
         } else {
@@ -281,45 +312,15 @@ fun BillingScreen(
         }
     }
 
-    fun buildPreviewBillData(): BillData {
-        val cust = liveSelectedCustomer
-        return BillData(
-            billNumber = effectiveBillNumber,
-            date = effectiveBillDateMillis,
-            customerName = if (isWalkInCash) "Walk-in Cash" else cust?.name ?: "Customer",
-            customerPhone = if (isWalkInCash) "" else cust?.phone.orEmpty(),
-            customerVillage = if (isWalkInCash) "Counter Cash" else cust?.village.orEmpty(),
-            items = detailedLines.map { (_, prod, breakdown) ->
-                BillItem(
-                    feedName = prod.feedName,
-                    bags = if (breakdown.unitOption.unitType == BillUnitType.BAG) {
-                        breakdown.quantity.setScale(0, RoundingMode.HALF_UP).toInt()
-                    } else 0,
-                    looseKg = if (breakdown.unitOption.unitType == BillUnitType.BAG) BigDecimal.ZERO else breakdown.totalKg,
-                    totalKg = breakdown.totalKg,
-                    pricePerKg = if (breakdown.totalKg > BigDecimal.ZERO) {
-                        breakdown.lineTotal.divide(breakdown.totalKg, 2, RoundingMode.HALF_UP)
-                    } else BigDecimal.ZERO,
-                    itemTotal = breakdown.lineTotal
-                )
-            },
-            subtotal = billSummary.billAmount,
-            paidAmount = billSummary.effectiveReceived,
-            udhariAmount = billSummary.balanceDue,
-            previousUdhari = if (isWalkInCash) BigDecimal.ZERO else cust?.totalUdhari ?: BigDecimal.ZERO,
-            newTotalUdhari = billSummary.newUdhariTotal,
-            staffName = currentUser?.name ?: "Admin"
-        )
-    }
+    fun executeSaveBill() {
+        if (!canSaveBill) return
+        if (billSummary.receivedExceedsBill) {
+            scope.launch {
+                snackbarHostState.showSnackbar(msgReceivedExceeds, duration = SnackbarDuration.Short)
+            }
+            return
+        }
 
-    val msgSelectCustomer = tr("Please select a customer", "कृपया ग्राहक चुनें")
-    val msgUnableToSaveBill = tr("Unable to save bill", "बिल सेव नहीं हो सका")
-    val msgUndoLabel = tr("Undo", "वापस लें")
-    val msgBillUndone = tr("Bill undone. Stock & udhari restored.", "बिल रद्द किया गया। स्टॉक और उधारी वापस हो गए।")
-    val isHindiUi = tr("en", "hi") == "hi"
-
-    fun executeFinalSaveBill() {
-        if (!canFinalSave) return
         val saleItems = detailedLines.mapNotNull { (_, prod, breakdown) ->
             if (breakdown.quantity <= BigDecimal.ZERO || breakdown.effectiveUnitPrice <= BigDecimal.ZERO) {
                 return@mapNotNull null
@@ -394,6 +395,8 @@ fun BillingScreen(
                     else -> "CASH"
                 }
 
+                val activeDueDate = if (!isWalkInCash && billSummary.balanceDue > BigDecimal.ZERO) promiseDateMillis else null
+
                 val (createdSales, billData) = repository.recordMultiItemSale(
                     customerId = targetCustomer.id,
                     items = saleItems,
@@ -405,14 +408,65 @@ fun BillingScreen(
                     customBillNumber = customBillNumber,
                     shippingCharge = billSummary.shippingRupees,
                     billDiscountAmount = billSummary.billDiscountRupees,
+                    billDiscountPercent = billSummary.billDiscountPercentApplied,
                     gstTaxAmount = billSummary.gstTaxRupees,
+                    dueDateMillis = activeDueDate,
+                    isWalkInCash = isWalkInCash,
                     allowZeroStock = allowZeroStockAny
                 )
 
-                if (!isWalkInCash && billSummary.balanceDue > BigDecimal.ZERO && promiseDateMillis != null && canViewFullCustomer) {
+                // Save v2.0 bill metadata so Finished Bill Preview is 100% consistent when reopened from All Bills!
+                val storedLineMetas = detailedLines.mapIndexedNotNull { idx, (_, prod, breakdown) ->
+                    val sale = createdSales.getOrNull(idx) ?: return@mapIndexedNotNull null
+                    StoredBillLineMeta(
+                        saleId = sale.id,
+                        productId = prod.id,
+                        unitType = breakdown.unitOption.unitType.name,
+                        quantity = breakdown.quantity,
+                        unitPrice = breakdown.effectiveUnitPrice,
+                        lineDiscount = breakdown.discountRupees,
+                        lineTotal = breakdown.lineTotal
+                    )
+                }
+                BillExtraMetaStore.save(
+                    context = context,
+                    meta = StoredBillExtraMeta(
+                        billNumber = billData.billNumber,
+                        customerId = targetCustomer.id,
+                        billDateMillis = billData.date,
+                        itemsSubtotal = billSummary.itemsSubtotal,
+                        shippingRupees = billSummary.shippingRupees,
+                        billDiscountRupees = billSummary.billDiscountRupees,
+                        billDiscountPercent = billSummary.billDiscountPercentApplied,
+                        gstTaxRupees = billSummary.gstTaxRupees,
+                        paymentMethod = modeTag,
+                        dueDateMillis = activeDueDate,
+                        privateNotes = privateNotes.trim(),
+                        notePhotoUri = notePhotoUri,
+                        isWalkInCash = isWalkInCash,
+                        lines = storedLineMetas
+                    )
+                )
+
+                lastSavedPreviewLines = detailedLines.mapIndexed { idx, (_, prod, breakdown) ->
+                    PreviewLineModel(
+                        saleId = createdSales.getOrNull(idx)?.id ?: prod.id,
+                        displayName = cleanDisplayProductName(prod.feedName),
+                        rateLineText = formatUniformRateLine(
+                            unitType = breakdown.unitOption.unitType,
+                            quantity = breakdown.quantity,
+                            unitPrice = breakdown.effectiveUnitPrice
+                        ),
+                        lineDiscountRupees = breakdown.discountRupees,
+                        adjustmentRupees = BigDecimal.ZERO,
+                        lineTotalRupees = breakdown.lineTotal
+                    )
+                }
+
+                if (!isWalkInCash && billSummary.balanceDue > BigDecimal.ZERO && activeDueDate != null && canViewFullCustomer) {
                     val updatedCust = targetCustomer.copy(
                         totalUdhari = billData.newTotalUdhari,
-                        promiseDate = promiseDateMillis
+                        promiseDate = activeDueDate
                     )
                     repository.saveCustomer(updatedCust, currentUser)
                     ReminderScheduler.schedulePromiseReminder(
@@ -420,37 +474,14 @@ fun BillingScreen(
                         customerId = updatedCust.id,
                         customerName = updatedCust.name,
                         udhariAmount = CurrencyUtils.formatInr(billData.newTotalUdhari),
-                        promiseDateMillis = promiseDateMillis!!
+                        promiseDateMillis = activeDueDate
                     )
                 }
 
                 val savedIds = createdSales.map { it.id }
                 billingViewModel.setGeneratedBill(billData, savedIds, targetCustomer.id)
-                currentStep = NewSaleBillStep.SAVED
+                screenMode = NewSaleBillScreenMode.BILL_PREVIEW
                 isSaving = false
-
-                // 5-second Undo snackbar per Guidelines v1.0 §2 & §10
-                val savedMsg = if (isHindiUi) {
-                    "बिल #${billData.billNumber} सेव हुआ"
-                } else {
-                    "Bill #${billData.billNumber} saved"
-                }
-                val result = snackbarHostState.showSnackbar(
-                    message = savedMsg,
-                    actionLabel = msgUndoLabel,
-                    duration = SnackbarDuration.Long
-                )
-                if (result == SnackbarResult.ActionPerformed) {
-                    val undone = repository.undoRecentSaleBill(savedIds, targetCustomer.id)
-                    if (undone) {
-                        billingViewModel.setGeneratedBill(null)
-                        currentStep = NewSaleBillStep.REVIEW
-                        snackbarHostState.showSnackbar(
-                            message = msgBillUndone,
-                            duration = SnackbarDuration.Short
-                        )
-                    }
-                }
             } catch (e: Exception) {
                 isSaving = false
                 Toast.makeText(context, e.message ?: msgUnableToSaveBill, Toast.LENGTH_LONG).show()
@@ -458,7 +489,7 @@ fun BillingScreen(
         }
     }
 
-    // Full-screen Add New Customer (existing screen unchanged per Guidelines v1.0 §2)
+    // Full-screen Add New Customer (existing screen unchanged per Guidelines v2.0 §2)
     if (showAddCustomerScreen) {
         AddOrEditCustomerScreen(
             existingCustomer = null,
@@ -481,7 +512,7 @@ fun BillingScreen(
         return
     }
 
-    // Full-screen Voice Bill Flow (Guidelines v1.0 §3 & Component Guidelines §15)
+    // Full-screen Voice Bill Flow
     if (showVoiceScreen) {
         VoiceBillFlowScreen(
             products = activeProducts,
@@ -523,87 +554,71 @@ fun BillingScreen(
         return
     }
 
-    // Step 6: Saved confirmation screen
-    if (currentStep == NewSaleBillStep.SAVED && generatedBill != null) {
-        NewSaleBillSavedScreen(
-            bill = generatedBill!!,
+    // =========================================================================
+    // SCREEN 2: UNIFIED FINISHED BILL PREVIEW (Guidelines v2.0 §6)
+    // =========================================================================
+    if (screenMode == NewSaleBillScreenMode.BILL_PREVIEW && generatedBill != null) {
+        val savedBill = generatedBill!!
+        BillPreviewScreen(
+            bill = savedBill,
+            previewLines = lastSavedPreviewLines,
+            customer = liveSelectedCustomer,
+            isCustomerOverdue = isSelectedCustomerOverdue,
             shopName = shopName,
             shopUpiId = shopUpiId,
-            paymentType = paymentType,
+            showSavedBanner = true,
+            privateNotes = privateNotes.trim(),
             snackbarHostState = snackbarHostState,
-            onNewBill = {
-                billingViewModel.resetBillForNewEntry()
-                currentStep = NewSaleBillStep.EDIT
-            },
-            onDone = {
+            onBack = {
                 billingViewModel.resetBillForNewEntry()
                 onBack()
+            },
+            onEdit = {
+                // Reopen this bill for editing by reverting the just-saved entries cleanly;
+                // Extra charges stays open automatically if any shipping/discount was entered!
+                scope.launch {
+                    val custId = lastSavedCustomerId
+                    if (lastSavedSaleIds.isNotEmpty() && !custId.isNullOrBlank()) {
+                        repository.undoRecentSaleBill(lastSavedSaleIds, custId)
+                        BillExtraMetaStore.remove(context, savedBill.billNumber, custId, lastSavedSaleIds)
+                    }
+                    billingViewModel.setGeneratedBill(null)
+                    if (shippingStr.isNotBlank() || billDiscountStr.isNotBlank()) {
+                        showExtraCharges = true
+                    }
+                    screenMode = NewSaleBillScreenMode.COMPOSE_BILL
+                }
+            },
+            onNewBill = {
+                billingViewModel.resetBillForNewEntry()
+                showExtraCharges = false
+                showNotesSection = false
+                screenMode = NewSaleBillScreenMode.COMPOSE_BILL
+            },
+            onDeleteBill = {
+                scope.launch {
+                    val custId = lastSavedCustomerId
+                    if (lastSavedSaleIds.isNotEmpty() && !custId.isNullOrBlank()) {
+                        repository.undoRecentSaleBill(lastSavedSaleIds, custId)
+                        BillExtraMetaStore.remove(context, savedBill.billNumber, custId, lastSavedSaleIds)
+                    }
+                    billingViewModel.resetBillForNewEntry()
+                    Toast.makeText(context, msgBillDeleted, Toast.LENGTH_SHORT).show()
+                    onBack()
+                }
             }
         )
         return
     }
 
-    // Step 5: Review & Pay screen
-    if (currentStep == NewSaleBillStep.REVIEW) {
-        NewSaleBillReviewScreen(
-            billNumberLabel = effectiveBillNumber,
-            billDateMillis = effectiveBillDateMillis,
-            isWalkInCash = isWalkInCash,
-            selectedCustomer = liveSelectedCustomer,
-            isCustomerOverdue = isSelectedCustomerOverdue,
-            detailedLines = detailedLines,
-            shippingStr = shippingStr,
-            billDiscountMode = billDiscountMode,
-            billDiscountStr = billDiscountStr,
-            gstEnabled = gstEnabled,
-            paymentType = paymentType,
-            paidAmountStr = paidAmountStr,
-            promiseDateMillis = promiseDateMillis,
-            privateNotes = privateNotes,
-            notePhotoUri = notePhotoUri,
-            summary = billSummary,
-            shopUpiId = shopUpiId,
-            isSaving = isSaving,
-            canSave = canFinalSave,
-            snackbarHostState = snackbarHostState,
-            onBackToEdit = { currentStep = NewSaleBillStep.EDIT },
-            onSharePreview = {
-                BillGenerator.shareTextBill(
-                    context = context,
-                    bill = buildPreviewBillData(),
-                    shopName = shopName
-                )
-            },
-            onShippingChange = { billingViewModel.setShippingStr(it) },
-            onBillDiscountModeChange = { billingViewModel.setBillDiscountMode(it) },
-            onBillDiscountChange = { billingViewModel.setBillDiscountStr(it) },
-            onPaymentTypeChange = { nextType ->
-                billingViewModel.setPaymentType(nextType, billSummary.billAmount)
-            },
-            onPaidAmountChange = { billingViewModel.setCustomPaidAmount(it) },
-            onPromiseDateChange = { billingViewModel.setPromiseDate(it) },
-            onPrivateNotesChange = { billingViewModel.setPrivateNotes(it) },
-            onNotePhotoUriChange = { billingViewModel.setNotePhotoUri(it) },
-            onConfirmSaveAndShare = { executeFinalSaveBill() }
-        )
-        return
-    }
-
     // =========================================================================
-    // STEP 1: NEW SALE BILL (Guidelines v1.0 §3)
+    // SCREEN 1: ONE-SCREEN NEW SALE BILL (Guidelines v2.0 §3)
+    // Scroll order: Customer -> Bill items -> Extra charges -> Payment -> Private notes
     // =========================================================================
-    BackHandler { handleBackFromStep1() }
+    BackHandler { handleBackFromCompose() }
 
     val headerDateFmt = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
-    val step1CreditGuard = remember(liveSelectedCustomer, isSelectedCustomerOverdue, step1Due, isWalkInCash) {
-        if (isWalkInCash || liveSelectedCustomer == null) null
-        else formatCreditGuardMessage(
-            customer = liveSelectedCustomer,
-            isOverdue = isSelectedCustomerOverdue,
-            newUdhariTotal = liveSelectedCustomer.totalUdhari.add(step1Due),
-            isReviewStep = false
-        )
-    }
+    val promiseShortFmt = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
 
     Scaffold(
         containerColor = KwBg,
@@ -619,7 +634,7 @@ fun BillingScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
-                    onClick = { handleBackFromStep1() },
+                    onClick = { handleBackFromCompose() },
                     shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
                     color = KwRaised,
                     border = BorderStroke(1.dp, KwBorder),
@@ -667,7 +682,7 @@ fun BillingScreen(
                     )
                 }
 
-                // 48dp Raised voice mic button (opens VoiceBillFlowScreen)
+                // 48dp Raised voice mic button
                 Surface(
                     onClick = { showVoiceScreen = true },
                     shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
@@ -690,7 +705,7 @@ fun BillingScreen(
             }
         },
         bottomBar = {
-            // Sticky shadowless footer: TOTAL | PAID (editable) | DUE · UDHARI (normal text — NEVER ruby) + Save & Share Bill
+            // Fixed shadowless footer (§3): Left BILL AMOUNT (24sp bold), Right UDHARI DUE (normal ink, NEVER ruby!) + Save & Share Bill
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -706,22 +721,21 @@ fun BillingScreen(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
                     ) {
-                        // TOTAL
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = tr("TOTAL", "कुल"),
-                                fontSize = 10.5.sp,
+                                text = tr("BILL AMOUNT", "बिल राशि"),
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.6.sp,
                                 color = KwTextSecondary
                             )
                             Text(
-                                text = CurrencyUtils.formatInr(itemsSubtotal),
+                                text = CurrencyUtils.formatInr(billSummary.billAmount, false),
                                 style = TextStyle(
-                                    fontSize = 17.sp,
+                                    fontSize = 24.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFeatureSettings = TabularNumsFeature
                                 ),
@@ -732,97 +746,25 @@ fun BillingScreen(
                             )
                         }
 
-                        // PAID (editable)
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.weight(1.2f)
-                        ) {
-                            Text(
-                                text = tr("PAID", "जमा"),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp,
-                                color = KwTextSecondary
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            val displayedPaid = if (isWalkInCash) {
-                                itemsSubtotal.setScale(0, RoundingMode.HALF_UP).toPlainString()
-                            } else {
-                                paidAmountStr
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(KwRaised)
-                                    .border(1.dp, KwBorder, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "₹",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = KwTextSecondary
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                    if (displayedPaid.isEmpty()) {
-                                        Text(
-                                            text = "0",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = KwTextMuted
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = displayedPaid,
-                                        onValueChange = { raw ->
-                                            if (!isWalkInCash && (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d*$")))) {
-                                                billingViewModel.setCustomPaidAmount(raw)
-                                            }
-                                        },
-                                        enabled = !isWalkInCash,
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        textStyle = TextStyle(
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = KwText,
-                                            fontFeatureSettings = TabularNumsFeature
-                                        ),
-                                        cursorBrush = SolidColor(KwPrimary),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("paid_amount_input")
-                                    )
-                                }
-                            }
-                        }
-
-                        // DUE · UDHARI (normal text — NEVER ruby!)
                         Column(
                             horizontalAlignment = Alignment.End,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = tr("DUE · UDHARI", "बाक़ी · उधारी"),
-                                fontSize = 10.5.sp,
+                                text = tr("UDHARI DUE", "बाक़ी उधारी"),
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp,
-                                color = KwTextSecondary,
-                                maxLines = 1,
-                                softWrap = false
+                                letterSpacing = 0.6.sp,
+                                color = KwTextSecondary
                             )
                             Text(
-                                text = CurrencyUtils.formatInr(step1Due),
+                                text = CurrencyUtils.formatInr(billSummary.balanceDue, false),
                                 style = TextStyle(
-                                    fontSize = 17.sp,
+                                    fontSize = 24.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFeatureSettings = TabularNumsFeature
                                 ),
-                                color = if (step1Due > BigDecimal.ZERO) KwText else KwTextMuted,
+                                color = if (billSummary.balanceDue > BigDecimal.ZERO) KwText else KwTextMuted,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -832,26 +774,10 @@ fun BillingScreen(
 
                     KwPrimaryButton(
                         text = tr("Save & Share Bill", "बिल सेव और शेयर करें"),
-                        enabled = canContinueToReview,
-                        onClick = {
-                            // Carry over Paid from Step 1 to Step 5
-                            if (isWalkInCash) {
-                                billingViewModel.setPaymentType(BillPaymentType.CASH, billSummary.billAmount)
-                            } else {
-                                val entered = paidAmountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                                if (entered > BigDecimal.ZERO) {
-                                    if (paymentType == BillPaymentType.UNPAID) {
-                                        billingViewModel.setPaymentType(BillPaymentType.CASH, billSummary.billAmount)
-                                    }
-                                    billingViewModel.setCustomPaidAmount(
-                                        entered.setScale(0, RoundingMode.HALF_UP).toPlainString()
-                                    )
-                                } else {
-                                    billingViewModel.setPaymentType(BillPaymentType.UNPAID, billSummary.billAmount)
-                                }
-                            }
-                            currentStep = NewSaleBillStep.REVIEW
-                        },
+                        enabled = canSaveBill,
+                        isLoading = isSaving,
+                        strongHaptic = true,
+                        onClick = { executeSaveBill() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("submit_sale_button")
@@ -868,9 +794,9 @@ fun BillingScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // =================================================================
-            // 1. CUSTOMER CARD (Guidelines v1.0 §3)
+            // 1. CUSTOMER CARD (§3)
             // =================================================================
-            item(key = "step1_customer_card") {
+            item(key = "v2_customer_card") {
                 Surface(
                     shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
                     color = KwCard,
@@ -908,19 +834,15 @@ fun BillingScreen(
                             )
                         }
 
-                        // Neutral segmented control: Walk-in Cash | Customer
                         KwSegmentedControl(
                             options = listOf(tr("Walk-in Cash", "नकद ग्राहक"), tr("Customer", "ग्राहक")),
                             selectedIndex = if (isWalkInCash) 0 else 1,
-                            onSelect = { idx ->
-                                billingViewModel.toggleWalkInCash(idx == 0)
-                            },
+                            onSelect = { idx -> billingViewModel.toggleWalkInCash(idx == 0) },
                             optionTestTags = listOf("segment_walk_in_cash", "segment_customer")
                         )
 
                         if (!isWalkInCash) {
                             if (liveSelectedCustomer == null) {
-                                // Tappable 52dp search trigger + quiet hint
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Surface(
                                         onClick = { showSelectCustomerSheet = true },
@@ -962,7 +884,6 @@ fun BillingScreen(
                                     )
                                 }
                             } else {
-                                // Selected customer rendered like a Ledger row
                                 Surface(
                                     shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
                                     color = KwRaised.copy(alpha = 0.45f),
@@ -977,27 +898,6 @@ fun BillingScreen(
                                         trailingActionLabel = tr("Change", "बदलें")
                                     )
                                 }
-
-                                if (!step1CreditGuard.isNullOrBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = KwUdhariPillBg,
-                                        border = BorderStroke(1.dp, KwUdhariPillBorder),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = step1CreditGuard,
-                                            style = TextStyle(
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                lineHeight = 18.sp,
-                                                fontFeatureSettings = TabularNumsFeature
-                                            ).forBilingualText(step1CreditGuard),
-                                            color = KwUdhari,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -1005,9 +905,9 @@ fun BillingScreen(
             }
 
             // =================================================================
-            // 2. BILL ITEMS CARD (Guidelines v1.0 §3)
+            // 2. BILL ITEMS CARD (§3)
             // =================================================================
-            item(key = "step1_bill_items_card") {
+            item(key = "v2_bill_items_card") {
                 Surface(
                     shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
                     color = KwCard,
@@ -1052,12 +952,11 @@ fun BillingScreen(
                                 border = BorderStroke(1.dp, KwBorder),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = tr(
@@ -1082,14 +981,23 @@ fun BillingScreen(
                                             .divide(prod.safeKgPerBag, 0, RoundingMode.DOWN)
                                             .toInt()
                                             .coerceAtLeast(0)
-                                        "$bagsLeft ${tr("bags", "कट्टे")}"
+                                        formatCountPlural(bagsLeft, "bag", "bags")
+                                    }
+
+                                    val unitPriceMeta = when (breakdown.unitOption.unitType) {
+                                        BillUnitType.ONE_KG -> "${CurrencyUtils.formatInr(breakdown.effectiveUnitPrice, false)} per kg"
+                                        else -> CurrencyUtils.formatInr(breakdown.effectiveUnitPrice, false)
+                                    }
+                                    val fullRateSub = if (breakdown.discountRupees > BigDecimal.ZERO) {
+                                        "$unitPriceMeta · −${CurrencyUtils.formatInr(breakdown.discountRupees, false)}"
+                                    } else {
+                                        unitPriceMeta
                                     }
 
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        // Top row: wrapping item name + tabular line total
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1103,26 +1011,20 @@ fun BillingScreen(
                                                 modifier = Modifier.weight(1f),
                                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
+                                                // Guidelines §8 #2: name wraps, never truncated, never duplicates pack size
                                                 Text(
-                                                    text = prod.feedName,
+                                                    text = cleanDisplayProductName(prod.feedName),
                                                     style = TextStyle(
                                                         fontSize = 15.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
                                                         lineHeight = 22.sp
                                                     ).forBilingualText(prod.feedName),
-                                                    color = KwText,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    color = KwText
                                                 )
-                                                val rateMeta = if (breakdown.discountRupees > BigDecimal.ZERO) {
-                                                    "${CurrencyUtils.formatInr(breakdown.effectiveUnitPrice)} · −${CurrencyUtils.formatInr(breakdown.discountRupees)}"
-                                                } else {
-                                                    CurrencyUtils.formatInr(breakdown.effectiveUnitPrice)
-                                                }
                                                 Text(
-                                                    text = rateMeta,
+                                                    text = fullRateSub,
                                                     style = TextStyle(
-                                                        fontSize = 12.5.sp,
+                                                        fontSize = 13.sp,
                                                         fontFeatureSettings = TabularNumsFeature
                                                     ),
                                                     color = KwTextSecondary
@@ -1130,7 +1032,7 @@ fun BillingScreen(
                                             }
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Text(
-                                                text = CurrencyUtils.formatInr(breakdown.lineTotal),
+                                                text = CurrencyUtils.formatInr(breakdown.lineTotal, false),
                                                 style = TextStyle(
                                                     fontSize = 16.sp,
                                                     fontWeight = FontWeight.Bold,
@@ -1142,7 +1044,6 @@ fun BillingScreen(
                                             )
                                         }
 
-                                        // Bottom row: unit chip (Bag · 50 kg ▾) + 44dp stepper
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1194,7 +1095,6 @@ fun BillingScreen(
                                             )
                                         }
 
-                                        // Guidelines §10: Quiet terracotta note if quantity exceeds stock
                                         if (exceedsStock) {
                                             Text(
                                                 text = tr("Only $stockRemainingLabel in stock", "स्टॉक में केवल $stockRemainingLabel बचा है"),
@@ -1204,7 +1104,6 @@ fun BillingScreen(
                                             )
                                         }
 
-                                        // Guidelines §10: Quiet terracotta note if Today's Rate changed after adding
                                         if (rateChanged) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1257,12 +1156,560 @@ fun BillingScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(12.dp)) }
+            // =================================================================
+            // 3. EXTRA CHARGES CARD (Inline on Screen 1, collapsible — §3)
+            // =================================================================
+            item(key = "v2_extra_charges_card") {
+                Surface(
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                    color = KwCard,
+                    border = BorderStroke(1.dp, KwBorder),
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showExtraCharges = !showExtraCharges },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Extra charges", "अतिरिक्त शुल्क"),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwText
+                                )
+                                Text(
+                                    text = if (showExtraCharges) {
+                                        tr("Shipping, bill discount", "भाड़ा, बिल छूट")
+                                    } else {
+                                        tr("Shipping, discount", "भाड़ा, छूट")
+                                    },
+                                    fontSize = 12.5.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Text(
+                                text = if (showExtraCharges) tr("Hide", "छुपाएं") else tr("+ Add", "+ जोड़ें"),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KwPrimary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showExtraCharges) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                HorizontalDivider(thickness = 1.dp, color = KwBorder)
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = tr("Shipping / delivery", "भाड़ा / ढुलाई"),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KwText
+                                    )
+                                    KwBillFocusInputBox(
+                                        value = shippingStr,
+                                        onValueChange = { raw ->
+                                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d*$"))) {
+                                                billingViewModel.setShippingStr(raw)
+                                            }
+                                        },
+                                        placeholder = "0",
+                                        prefixText = "₹",
+                                        keyboardType = KeyboardType.Number,
+                                        isTabular = true,
+                                        modifier = Modifier.testTag("bill_shipping_input")
+                                    )
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = tr("Bill discount", "बिल छूट"),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KwText
+                                    )
+                                    KwSegmentedControl(
+                                        options = listOf("₹", "%"),
+                                        selectedIndex = if (billDiscountMode == ItemDiscountMode.RUPEE) 0 else 1,
+                                        onSelect = { idx ->
+                                            billingViewModel.setBillDiscountMode(
+                                                if (idx == 0) ItemDiscountMode.RUPEE else ItemDiscountMode.PERCENT
+                                            )
+                                        }
+                                    )
+                                    KwBillFocusInputBox(
+                                        value = billDiscountStr,
+                                        onValueChange = { raw ->
+                                            if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d*$"))) {
+                                                billingViewModel.setBillDiscountStr(raw)
+                                            }
+                                        },
+                                        placeholder = "0",
+                                        prefixText = if (billDiscountMode == ItemDiscountMode.RUPEE) "₹" else "%",
+                                        keyboardType = KeyboardType.Number,
+                                        isTabular = true,
+                                        modifier = Modifier.testTag("bill_discount_input")
+                                    )
+                                }
+
+                                // Raised Breakdown card (§3)
+                                Surface(
+                                    shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                    color = KwRaised,
+                                    border = BorderStroke(1.dp, KwBorder),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        InlineBreakdownRow(
+                                            tr("Items", "सामान"),
+                                            CurrencyUtils.formatInr(billSummary.itemsSubtotal, false)
+                                        )
+                                        if (billSummary.shippingRupees > BigDecimal.ZERO) {
+                                            InlineBreakdownRow(
+                                                tr("+ Shipping", "+ भाड़ा"),
+                                                CurrencyUtils.formatInr(billSummary.shippingRupees, false)
+                                            )
+                                        }
+                                        if (billSummary.billDiscountRupees > BigDecimal.ZERO) {
+                                            val pctSuffix = billSummary.billDiscountPercentApplied?.let {
+                                                " (${it.stripTrailingZeros().toPlainString()}%)"
+                                            } ?: ""
+                                            InlineBreakdownRow(
+                                                tr("− Discount$pctSuffix", "− छूट$pctSuffix"),
+                                                "−${CurrencyUtils.formatInr(billSummary.billDiscountRupees, false)}"
+                                            )
+                                        }
+                                        if (gstEnabled) {
+                                            InlineBreakdownRow(
+                                                tr("+ GST (5%)", "+ GST (5%)"),
+                                                CurrencyUtils.formatInr(billSummary.gstTaxRupees, false)
+                                            )
+                                        }
+                                        HorizontalDivider(thickness = 1.dp, color = KwBorder)
+                                        InlineBreakdownRow(
+                                            tr("Bill amount", "कुल बिल राशि"),
+                                            CurrencyUtils.formatInr(billSummary.billAmount, false),
+                                            bold = true
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // 4. PAYMENT CARD (Inline on Screen 1 — §3)
+            // =================================================================
+            item(key = "v2_payment_card") {
+                Surface(
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                    color = KwCard,
+                    border = BorderStroke(1.dp, KwBorder),
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = tr("PAYMENT", "भुगतान"),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp,
+                            color = KwTextSecondary
+                        )
+
+                        val payOptions = if (isWalkInCash) {
+                            listOf(tr("Cash", "नकद"), tr("Online", "ऑनलाइन"))
+                        } else {
+                            listOf(tr("Unpaid", "उधार"), tr("Cash", "नकद"), tr("Online", "ऑनलाइन"))
+                        }
+                        val selectedPayIdx = if (isWalkInCash) {
+                            if (paymentType == BillPaymentType.ONLINE) 1 else 0
+                        } else {
+                            when (paymentType) {
+                                BillPaymentType.UNPAID -> 0
+                                BillPaymentType.CASH -> 1
+                                BillPaymentType.ONLINE -> 2
+                            }
+                        }
+
+                        KwSegmentedControl(
+                            options = payOptions,
+                            selectedIndex = selectedPayIdx,
+                            onSelect = { idx ->
+                                val nextType = if (isWalkInCash) {
+                                    if (idx == 1) BillPaymentType.ONLINE else BillPaymentType.CASH
+                                } else {
+                                    when (idx) {
+                                        0 -> BillPaymentType.UNPAID
+                                        1 -> BillPaymentType.CASH
+                                        else -> BillPaymentType.ONLINE
+                                    }
+                                }
+                                billingViewModel.setPaymentType(nextType, billSummary.billAmount)
+                            }
+                        )
+
+                        if (paymentType == BillPaymentType.UNPAID && !isWalkInCash) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = tr("Due date · optional", "भुगतान तारीख़ · वैकल्पिक"),
+                                    fontSize = 13.sp,
+                                    color = KwTextSecondary
+                                )
+                                val nowCal = Calendar.getInstance()
+                                val in7Days = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 7) }.timeInMillis
+                                val in15Days = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 15) }.timeInMillis
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    KwFilterChip(
+                                        label = tr("In 7 days", "7 दिन में"),
+                                        selected = promiseDateMillis != null && kotlin.math.abs(promiseDateMillis!! - in7Days) < 86_400_000L,
+                                        onClick = { billingViewModel.setPromiseDate(in7Days) }
+                                    )
+                                    KwFilterChip(
+                                        label = tr("In 15 days", "15 दिन में"),
+                                        selected = promiseDateMillis != null && kotlin.math.abs(promiseDateMillis!! - in15Days) < 86_400_000L,
+                                        onClick = { billingViewModel.setPromiseDate(in15Days) }
+                                    )
+                                    KwFilterChip(
+                                        label = if (promiseDateMillis != null) {
+                                            "Due ${promiseShortFmt.format(Date(promiseDateMillis!!))}"
+                                        } else {
+                                            tr("Pick date", "तारीख़ चुनें")
+                                        },
+                                        selected = promiseDateMillis != null,
+                                        onClick = {
+                                            val cal = Calendar.getInstance()
+                                            DatePickerDialog(
+                                                pickerThemedContext(context),
+                                                { _, y, m, d ->
+                                                    val chosen = Calendar.getInstance().apply {
+                                                        set(y, m, d, 9, 0, 0)
+                                                    }
+                                                    billingViewModel.setPromiseDate(chosen.timeInMillis)
+                                                },
+                                                cal.get(Calendar.YEAR),
+                                                cal.get(Calendar.MONTH),
+                                                cal.get(Calendar.DAY_OF_MONTH)
+                                            ).show()
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            // Cash or Online: Received field + Full / Half quick-fill chips
+                            val fullBillStr = billSummary.billAmount.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                            val halfBill = billSummary.billAmount.divide(BigDecimal("2"), 0, RoundingMode.HALF_UP)
+                            val halfBillStr = halfBill.toPlainString()
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = tr("Received", "प्राप्त राशि"),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwText
+                                )
+                                KwBillFocusInputBox(
+                                    value = if (isWalkInCash) fullBillStr else paidAmountStr,
+                                    onValueChange = { raw ->
+                                        if (!isWalkInCash && (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d*$")))) {
+                                            billingViewModel.setCustomPaidAmount(raw)
+                                        }
+                                    },
+                                    placeholder = "0",
+                                    prefixText = "₹",
+                                    keyboardType = KeyboardType.Number,
+                                    enabled = !isWalkInCash,
+                                    isTabular = true,
+                                    modifier = Modifier.testTag("paid_amount_input")
+                                )
+
+                                if (!isWalkInCash && billSummary.billAmount > BigDecimal.ZERO) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        KwFilterChip(
+                                            label = tr(
+                                                "Full ${CurrencyUtils.formatInr(billSummary.billAmount, false)}",
+                                                "पूरा ${CurrencyUtils.formatInr(billSummary.billAmount, false)}"
+                                            ),
+                                            selected = paidAmountStr == fullBillStr,
+                                            onClick = { billingViewModel.setCustomPaidAmount(fullBillStr) }
+                                        )
+                                        KwFilterChip(
+                                            label = tr(
+                                                "Half ${CurrencyUtils.formatInr(halfBill, false)}",
+                                                "आधा ${CurrencyUtils.formatInr(halfBill, false)}"
+                                            ),
+                                            selected = paidAmountStr == halfBillStr,
+                                            onClick = { billingViewModel.setCustomPaidAmount(halfBillStr) }
+                                        )
+                                    }
+                                }
+
+                                if (billSummary.receivedExceedsBill) {
+                                    Text(
+                                        text = tr("More than the bill amount.", "प्राप्त राशि बिल से अधिक है।"),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = KwUdhari
+                                    )
+                                }
+
+                                if (paymentType == BillPaymentType.ONLINE && shopUpiId.isNotBlank()) {
+                                    Text(
+                                        text = tr(
+                                            "UPI QR code for $shopUpiId will appear after saving.",
+                                            "सेव करने के बाद $shopUpiId का UPI QR कोड दिखेगा।"
+                                        ),
+                                        fontSize = 12.5.sp,
+                                        color = KwTextSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        // Balance due + Credit guard (hidden when Balance due == ₹0!)
+                        if (!isWalkInCash && billSummary.balanceDue > BigDecimal.ZERO) {
+                            HorizontalDivider(thickness = 1.dp, color = KwBorder)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = tr("Balance due", "बाक़ी राशि"),
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KwTextSecondary
+                                    )
+                                    KwStatusPill(
+                                        state = KwMoneyState.HAS_UDHARI,
+                                        label = tr("Goes to udhari", "उधारी में जुड़ेगा")
+                                    )
+                                }
+                                Text(
+                                    text = CurrencyUtils.formatInr(billSummary.balanceDue, false),
+                                    style = TextStyle(
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = TabularNumsFeature
+                                    ),
+                                    color = KwText // Never ruby!
+                                )
+                            }
+
+                            // Credit Guard line (§3: quiet info by default, terracotta warning only when needed, NEVER ruby)
+                            if (creditGuard != null && creditGuard.level != CreditGuardLevel.NONE) {
+                                when (creditGuard.level) {
+                                    CreditGuardLevel.QUIET_INFO -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Info,
+                                                contentDescription = null,
+                                                tint = KwTextSecondary,
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .size(16.dp)
+                                            )
+                                            Text(
+                                                text = creditGuard.message,
+                                                style = TextStyle(
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 19.sp,
+                                                    fontFeatureSettings = TabularNumsFeature
+                                                ).forBilingualText(creditGuard.message),
+                                                color = KwTextSecondary
+                                            )
+                                        }
+                                    }
+
+                                    CreditGuardLevel.WARNING, CreditGuardLevel.HARD_BLOCK -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = KwUdhariPillBg,
+                                            border = BorderStroke(1.dp, KwUdhariPillBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.Top,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Warning,
+                                                        contentDescription = null,
+                                                        tint = KwUdhari,
+                                                        modifier = Modifier
+                                                            .padding(top = 2.dp)
+                                                            .size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = creditGuard.message,
+                                                        style = TextStyle(
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            lineHeight = 19.sp,
+                                                            fontFeatureSettings = TabularNumsFeature
+                                                        ).forBilingualText(creditGuard.message),
+                                                        color = KwUdhari
+                                                    )
+                                                }
+                                                if (creditGuard.level == CreditGuardLevel.HARD_BLOCK && billSummary.amountNeededToStayUnderLimit > BigDecimal.ZERO) {
+                                                    KwSecondaryButton(
+                                                        text = tr(
+                                                            "Pay ${CurrencyUtils.formatInr(billSummary.amountNeededToStayUnderLimit, false)} now",
+                                                            "अभी ${CurrencyUtils.formatInr(billSummary.amountNeededToStayUnderLimit, false)} जमा करें"
+                                                        ),
+                                                        onClick = {
+                                                            billingViewModel.setPaymentType(BillPaymentType.CASH, billSummary.billAmount)
+                                                            billingViewModel.setCustomPaidAmount(
+                                                                billSummary.amountNeededToStayUnderLimit
+                                                                    .setScale(0, RoundingMode.HALF_UP)
+                                                                    .toPlainString()
+                                                            )
+                                                        },
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    CreditGuardLevel.NONE -> Unit
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // 5. PRIVATE NOTES ROW (Dashed, never printed or shared — §3)
+            // =================================================================
+            item(key = "v2_private_notes_row") {
+                if (!showNotesSection) {
+                    KwBillDashedRowButton(
+                        text = tr("Add notes or photos · private", "नोट या फ़ोटो जोड़ें · निजी"),
+                        icon = Icons.AutoMirrored.Filled.NoteAdd,
+                        onClick = { showNotesSection = true }
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                        color = KwCard,
+                        border = BorderStroke(1.dp, KwBorder),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = tr("Private notes & photo", "निजी नोट और फ़ोटो"),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwText
+                                )
+                                Text(
+                                    text = tr("Not printed or shared", "बिल पर नहीं दिखेगा"),
+                                    fontSize = 12.sp,
+                                    color = KwTextMuted
+                                )
+                            }
+                            KwBillFocusInputBox(
+                                value = privateNotes,
+                                onValueChange = { billingViewModel.setPrivateNotes(it) },
+                                placeholder = tr("Write a private note for this bill…", "इस बिल के लिए निजी नोट लिखें…"),
+                                singleLine = false
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                KwSecondaryButton(
+                                    text = if (notePhotoUri.isNullOrBlank()) {
+                                        tr("Attach photo", "फ़ोटो जोड़ें")
+                                    } else {
+                                        tr("Change photo", "फ़ोटो बदलें")
+                                    },
+                                    leadingIcon = Icons.Default.AttachFile,
+                                    onClick = { photoPickerLauncher.launch("image/*") }
+                                )
+                                if (!notePhotoUri.isNullOrBlank()) {
+                                    TextButton(onClick = { billingViewModel.setNotePhotoUri(null) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = null,
+                                            tint = KwTextSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = tr("Remove photo", "हटाएं"),
+                                            color = KwTextSecondary,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(14.dp)) }
         }
     }
 
     // =========================================================================
-    // SHEETS & DIALOGS
+    // SHEETS 1a, 1b, 1c & DIALOGS (Unchanged from v1 per §4)
     // =========================================================================
 
     if (showSelectCustomerSheet) {
@@ -1376,6 +1823,31 @@ fun BillingScreen(
                 showEditHeaderDialog = false
             },
             onDismiss = { showEditHeaderDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun InlineBreakdownRow(label: String, value: String, bold: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = if (bold) 14.5.sp else 13.5.sp,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+            color = if (bold) KwText else KwTextSecondary
+        )
+        Text(
+            text = value,
+            style = TextStyle(
+                fontSize = if (bold) 15.5.sp else 13.5.sp,
+                fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
+                fontFeatureSettings = TabularNumsFeature
+            ),
+            color = KwText
         )
     }
 }

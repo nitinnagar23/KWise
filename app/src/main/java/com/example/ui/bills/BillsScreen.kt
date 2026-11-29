@@ -144,6 +144,14 @@ fun UnifiedBillInspectorOverlay(
     val auditLogs by repository.allBillAuditLogs.collectAsState(initial = emptyList())
     val settings by repository.settingsFlow.collectAsState(initial = null)
 
+    val payments by repository.allPayments.collectAsState(initial = emptyList())
+    val overdueCustomerIds = remember(customers, sales, payments) {
+        com.example.util.ShopAnalytics.computeCustomerInsights(customers, sales, payments)
+            .filter { it.isOverdue }
+            .map { it.customer.id }
+            .toSet()
+    }
+
     val customerMap = remember(customers) { customers.associateBy { it.id } }
     val productMap = remember(products) { products.associateBy { it.id } }
 
@@ -154,15 +162,17 @@ fun UnifiedBillInspectorOverlay(
 
     var saleToEdit by remember { mutableStateOf<SaleEntry?>(null) }
     var saleToReturn by remember { mutableStateOf<SaleEntry?>(null) }
-    var saleToCancel by remember { mutableStateOf<SaleEntry?>(null) }
-    var billDataToShare by remember { mutableStateOf<BillData?>(null) }
+
+    val toastCancelMsg = tr("Bill deleted & stock restored", "बिल हटाया गया और स्टॉक वापस किया गया")
 
     when {
         saleToReturn != null -> {
             val targetSale = saleToReturn!!
             val siblingItems = remember(targetSale, sales) {
                 sales.filter {
-                    !it.isDeleted && it.customerId == targetSale.customerId && abs(it.date - targetSale.date) <= 2500L
+                    !it.isDeleted && it.customerId == targetSale.customerId &&
+                        ((targetSale.billNumber.isNotBlank() && it.billNumber == targetSale.billNumber) ||
+                            abs(it.date - targetSale.date) <= 2500L)
                 }.sortedBy { it.id }.ifEmpty { listOf(targetSale) }
             }
             val consolidatedNoMap = remember(sales) { buildConsolidatedBillNoMap(sales) }
@@ -188,7 +198,9 @@ fun UnifiedBillInspectorOverlay(
             val targetSale = saleToEdit!!
             val siblingItems = remember(targetSale, sales) {
                 sales.filter {
-                    !it.isDeleted && it.customerId == targetSale.customerId && abs(it.date - targetSale.date) <= 2500L
+                    !it.isDeleted && it.customerId == targetSale.customerId &&
+                        ((targetSale.billNumber.isNotBlank() && it.billNumber == targetSale.billNumber) ||
+                            abs(it.date - targetSale.date) <= 2500L)
                 }.sortedBy { it.id }.ifEmpty { listOf(targetSale) }
             }
             val consolidatedNoMap = remember(sales) { buildConsolidatedBillNoMap(sales) }
@@ -207,61 +219,155 @@ fun UnifiedBillInspectorOverlay(
             )
         }
 
-        billDataToShare != null -> {
-            BillShareScreen(
-                billData = billDataToShare!!,
+        else -> {
+            // Unified Screen 2: Finished Bill Preview (Guidelines v2.0 §6)
+            val siblingItems = remember(currentSale, sales) {
+                val matches = sales.filter {
+                    !it.isDeleted && it.customerId == currentSale.customerId &&
+                        ((currentSale.billNumber.isNotBlank() && it.billNumber == currentSale.billNumber && abs(it.date - currentSale.date) <= 60_000L) ||
+                            abs(it.date - currentSale.date) <= 2500L)
+                }.sortedBy { it.id }
+                if (matches.isEmpty()) listOf(currentSale) else matches
+            }
+            val consolidatedNoMap = remember(sales) { buildConsolidatedBillNoMap(sales) }
+            val shortBillNo = consolidatedNoMap[currentSale.id]
+                ?: currentSale.billNumber.takeIf { it.isNotBlank() }
+                ?: currentSale.id.takeLast(4).uppercase()
+
+            val extraMeta = remember(shortBillNo, currentSale.customerId, currentSale.id) {
+                com.example.ui.billing.BillExtraMetaStore.load(
+                    context = context,
+                    billNumber = shortBillNo,
+                    customerId = currentSale.customerId,
+                    anySaleId = currentSale.id
+                )
+            }
+            val customer = customerMap[currentSale.customerId]
+            val isWalkIn = extraMeta?.isWalkInCash == true ||
+                customer?.name.equals("Walk-in", ignoreCase = true) ||
+                customer?.name.equals("Walk-in Cash Customer", ignoreCase = true)
+
+            val shipping = extraMeta?.shippingRupees ?: BigDecimal.ZERO
+            val billDiscount = extraMeta?.billDiscountRupees ?: BigDecimal.ZERO
+            val billDiscountPct = extraMeta?.billDiscountPercent
+            val gstTax = extraMeta?.gstTaxRupees ?: BigDecimal.ZERO
+            val netBillAdj = shipping.add(gstTax).subtract(billDiscount)
+
+            val metaLineBySaleId = remember(extraMeta) {
+                extraMeta?.lines?.associateBy { it.saleId }.orEmpty()
+            }
+            val previewLines = remember(siblingItems, productMap, metaLineBySaleId, netBillAdj) {
+                siblingItems.mapIndexed { idx, itemSale ->
+                    val prod = productMap[itemSale.productId]
+                    val adjOnLine = if (idx == siblingItems.lastIndex) netBillAdj else BigDecimal.ZERO
+                    com.example.ui.billing.reconcileSaleLineForPreview(
+                        sale = itemSale,
+                        product = prod,
+                        metaLine = metaLineBySaleId[itemSale.id],
+                        billLevelAdjustmentOnThisLine = adjOnLine
+                    )
+                }
+            }
+
+            val itemsSubtotal = extraMeta?.itemsSubtotal?.takeIf { it > BigDecimal.ZERO }
+                ?: previewLines.fold(BigDecimal.ZERO) { acc, l -> acc.add(l.lineTotalRupees) }
+            val billTotal = siblingItems.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalSalePrice) }
+                .setScale(0, RoundingMode.HALF_UP)
+            val billPaid = siblingItems.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.paidAmount) }
+                .setScale(0, RoundingMode.HALF_UP)
+            val billUdhari = billTotal.subtract(billPaid).max(BigDecimal.ZERO)
+
+            val billAuditLogs = remember(auditLogs, siblingItems) {
+                val ids = siblingItems.map { it.id }.toSet()
+                auditLogs.filter { it.saleId in ids }.sortedBy { it.timestamp }
+            }
+
+            val billData = remember(
+                siblingItems, previewLines, customer, productMap, shortBillNo,
+                itemsSubtotal, shipping, billDiscount, billDiscountPct, gstTax,
+                billTotal, billPaid, billUdhari, extraMeta, currentUser, isWalkIn
+            ) {
+                val billItems = siblingItems.mapIndexed { idx, itemSale ->
+                    val p = productMap[itemSale.productId]
+                    val previewLine = previewLines.getOrNull(idx)
+                    val bagsCount = if (p != null && p.kgPerBag.compareTo(BigDecimal.ZERO) > 0 && !p.isLooseOnly &&
+                        itemSale.quantityKg.remainder(p.kgPerBag).compareTo(BigDecimal.ZERO) == 0
+                    ) {
+                        itemSale.quantityKg.divide(p.kgPerBag, 0, RoundingMode.DOWN).toInt()
+                    } else 0
+                    val bagWeight = if (p != null) p.kgPerBag.multiply(BigDecimal(bagsCount)) else BigDecimal.ZERO
+                    val looseKg = (itemSale.quantityKg - bagWeight).max(BigDecimal.ZERO)
+                    val metaLine = metaLineBySaleId[itemSale.id]
+                    BillItem(
+                        feedName = com.example.ui.billing.cleanDisplayProductName(p?.feedName),
+                        bags = bagsCount,
+                        looseKg = looseKg,
+                        totalKg = itemSale.quantityKg,
+                        pricePerKg = itemSale.pricePerKgAtSale,
+                        itemTotal = previewLine?.lineTotalRupees ?: itemSale.totalSalePrice,
+                        unitPrice = metaLine?.unitPrice,
+                        lineDiscount = metaLine?.lineDiscount ?: BigDecimal.ZERO
+                    )
+                }
+                BillData(
+                    billNumber = shortBillNo,
+                    date = currentSale.date,
+                    customerName = if (isWalkIn) "Walk-in Cash" else (customer?.name ?: "Customer"),
+                    customerPhone = if (isWalkIn) "" else (customer?.phone ?: ""),
+                    customerVillage = if (isWalkIn) "" else (customer?.village ?: ""),
+                    items = billItems,
+                    subtotal = billTotal,
+                    paidAmount = billPaid,
+                    udhariAmount = billUdhari,
+                    previousUdhari = if (isWalkIn) BigDecimal.ZERO else (customer?.totalUdhari ?: BigDecimal.ZERO),
+                    newTotalUdhari = if (isWalkIn) BigDecimal.ZERO else (customer?.totalUdhari ?: BigDecimal.ZERO),
+                    staffName = currentUser?.name ?: "Owner",
+                    itemsSubtotal = itemsSubtotal,
+                    shippingCharge = shipping,
+                    billDiscountAmount = billDiscount,
+                    billDiscountPercent = billDiscountPct,
+                    gstTaxAmount = gstTax,
+                    paymentMode = extraMeta?.paymentMethod ?: currentSale.paymentMode,
+                    dueDateMillis = extraMeta?.dueDateMillis ?: customer?.promiseDate,
+                    customerFatherName = if (isWalkIn) "" else (customer?.fatherName ?: ""),
+                    isWalkInCash = isWalkIn
+                )
+            }
+
+            com.example.ui.billing.BillPreviewScreen(
+                bill = billData,
+                previewLines = previewLines,
+                customer = customer,
+                isCustomerOverdue = customer?.id?.let { overdueCustomerIds.contains(it) } == true,
                 shopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise",
                 shopUpiId = settings?.shopUpiId.orEmpty(),
-                onBack = { billDataToShare = null }
-            )
-        }
-
-        else -> {
-            BillDetailAndAuditScreen(
-                sale = currentSale,
-                allSales = sales,
-                customerMap = customerMap,
-                productMap = productMap,
-                auditLogs = auditLogs,
-                currentUser = currentUser,
+                showSavedBanner = false,
+                privateNotes = extraMeta?.privateNotes.orEmpty(),
+                auditLogs = billAuditLogs,
+                isCancelled = currentSale.billStatus == "CANCELLED",
                 onBack = onClose,
-                onShare = { billData -> billDataToShare = billData },
-                onEdit = { saleToEdit = it },
-                onReturn = { saleToReturn = it },
-                onCancel = { saleToCancel = it },
-                onOpenAllBills = onOpenAllBills
+                onEdit = { saleToEdit = currentSale },
+                onReturnItems = { saleToReturn = currentSale },
+                onDeleteBill = {
+                    val actor = currentUser ?: User(id = "admin", name = "Admin", role = Role.ADMINISTRATOR, pinHash = "")
+                    scope.launch {
+                        repository.cancelSaleBill(
+                            saleId = currentSale.id,
+                            reason = "Deleted by ${actor.name}",
+                            performedBy = actor
+                        )
+                        com.example.ui.billing.BillExtraMetaStore.remove(
+                            context = context,
+                            billNumber = shortBillNo,
+                            customerId = currentSale.customerId,
+                            saleIds = siblingItems.map { it.id }
+                        )
+                        Toast.makeText(context, toastCancelMsg, Toast.LENGTH_SHORT).show()
+                        onClose()
+                    }
+                }
             )
         }
-    }
-
-    saleToCancel?.let { sale ->
-        val consolidatedNoMap = remember(sales) { buildConsolidatedBillNoMap(sales) }
-        val shortBillNo = consolidatedNoMap[sale.id] ?: sale.id.takeLast(4).uppercase()
-        val toastCancelMsg = tr("Bill deleted & stock restored", "बिल हटाया गया और स्टॉक वापस किया गया")
-
-        com.example.ui.components.DeleteBillConfirmationDialog(
-            billNumber = shortBillNo,
-            requireAdminPin = true,
-            onReturnItemsInstead = {
-                val target = sale
-                saleToCancel = null
-                saleToReturn = target
-            },
-            onConfirmDeleteBill = { reason, _ ->
-                val actor = currentUser ?: User(id = "admin", name = "Admin", role = Role.ADMINISTRATOR, pinHash = "")
-                scope.launch {
-                    repository.cancelSaleBill(
-                        saleId = sale.id,
-                        reason = reason.ifBlank { "Deleted by ${actor.name}" },
-                        performedBy = actor
-                    )
-                    saleToCancel = null
-                    Toast.makeText(context, toastCancelMsg, Toast.LENGTH_SHORT).show()
-                    onClose()
-                }
-            },
-            onDismiss = { saleToCancel = null }
-        )
     }
 }
 
@@ -879,8 +985,8 @@ fun BillSummaryCard(
         isCancelled -> Triple("Cancelled", BillsRedSoft, BillsRed)
         isReturned -> Triple("Returned", BillsAmberSoft, BillsAmber)
         bill.paymentStatus == PaymentStatus.PAID -> Triple("Paid · Cash", BillsGreenSoft, BillsGreen)
-        bill.paymentStatus == PaymentStatus.PARTIAL -> Triple("Part udhari", BillsRedSoft, BillsRed)
-        else -> Triple("Udhari", BillsRedSoft, BillsRed)
+        bill.paymentStatus == PaymentStatus.PARTIAL -> Triple("Part udhari", com.example.ui.theme.KwUdhariPillBg, com.example.ui.theme.KwUdhari)
+        else -> Triple("Udhari", com.example.ui.theme.KwUdhariPillBg, com.example.ui.theme.KwUdhari)
     }
 
     Surface(
@@ -1640,12 +1746,7 @@ private fun formatSaleItemQuantity(quantityKg: BigDecimal, product: Product?): S
 }
 
 private fun formatProductDisplayName(product: Product?): String {
-    if (product == null) return "Cattle Feed (50 kg)"
-    return if (!product.isLooseOnly && product.kgPerBag > BigDecimal.ZERO) {
-        "${product.feedName} (${CurrencyUtils.formatWeight(product.kgPerBag)} kg)"
-    } else {
-        product.feedName
-    }
+    return com.example.ui.billing.cleanDisplayProductName(product?.feedName)
 }
 
 private fun formatItemQuantityAndRateLine(sale: SaleEntry, product: Product?): String {
@@ -1653,12 +1754,15 @@ private fun formatItemQuantityAndRateLine(sale: SaleEntry, product: Product?): S
         val bags = sale.quantityKg.divide(product.kgPerBag, 0, RoundingMode.DOWN).toInt()
         val remainder = sale.quantityKg.subtract(product.kgPerBag.multiply(BigDecimal(bags)))
         if (bags > 0 && remainder.compareTo(BigDecimal.ZERO) == 0) {
-            val bagRate = sale.pricePerKgAtSale.multiply(product.kgPerBag)
+            val bagRate = sale.totalSalePrice.divide(BigDecimal(bags), 0, RoundingMode.HALF_UP)
             val bagLabel = if (bags == 1) "1 bag" else "$bags bags"
-            return "$bagLabel × ${CurrencyUtils.formatInr(bagRate)}"
+            return "$bagLabel × ${CurrencyUtils.formatInr(bagRate, false)}"
         }
     }
-    return "${CurrencyUtils.formatWeight(sale.quantityKg)} kg × ${CurrencyUtils.formatInr(sale.pricePerKgAtSale, true)}/kg"
+    val ratePerKg = if (sale.quantityKg > BigDecimal.ZERO) {
+        sale.totalSalePrice.divide(sale.quantityKg, 0, RoundingMode.HALF_UP)
+    } else sale.pricePerKgAtSale
+    return "${CurrencyUtils.formatWeight(sale.quantityKg)} kg × ${CurrencyUtils.formatInr(ratePerKg, false)} per kg"
 }
 
 private fun startOfDayMillis(timeMillis: Long): Long {

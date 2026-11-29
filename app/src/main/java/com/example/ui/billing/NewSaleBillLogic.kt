@@ -2,6 +2,7 @@ package com.example.ui.billing
 
 import com.example.model.Customer
 import com.example.model.Product
+import com.example.model.SaleEntry
 import com.example.ui.components.KwMoneyState
 import com.example.ui.rates.RateCardDisplayConfig
 import com.example.util.CurrencyUtils
@@ -10,9 +11,9 @@ import java.math.RoundingMode
 import java.util.Locale
 
 /**
- * Pure calculation and filtering logic for KhataWise New Sale Bill Guidelines v1.0.
- * Decoupled from Compose UI so all billing formulas, credit guards, Today's Rates tiles,
- * village filters, and edge-case validations can be fast unit-tested.
+ * Pure calculation, credit-guard, filtering, and data-consistency formatting logic
+ * for KhataWise New Sale Bill Guidelines v2.0.
+ * Decoupled from Compose UI so all formulas and edge cases are fast unit-tested.
  */
 
 enum class BillUnitType {
@@ -31,6 +32,22 @@ enum class BillPaymentType {
     CASH,
     ONLINE
 }
+
+/**
+ * Guidelines v2.0 §3 — Credit Guard severity levels.
+ * Credit guard is NEVER ruby.
+ */
+enum class CreditGuardLevel {
+    NONE,
+    QUIET_INFO,  // Secondary text + info icon
+    WARNING,     // Terracotta + warning icon (Save stays enabled)
+    HARD_BLOCK   // Terracotta + warning icon (Save disabled + option to take more payment)
+}
+
+data class CreditGuardDisplay(
+    val level: CreditGuardLevel,
+    val message: String
+)
 
 data class BillUnitOption(
     val unitType: BillUnitType,
@@ -55,6 +72,7 @@ data class BillFinancialSummary(
     val itemsSubtotal: BigDecimal,
     val shippingRupees: BigDecimal,
     val billDiscountRupees: BigDecimal,
+    val billDiscountPercentApplied: BigDecimal?,
     val gstTaxRupees: BigDecimal,
     val billAmount: BigDecimal,
     val receivedInput: BigDecimal,
@@ -74,7 +92,20 @@ data class VillageChipCount(
 )
 
 /**
- * Guidelines §5 & §6: Build the selling unit tiles offered by Today's Rates for [product].
+ * Guidelines v2.0 §8 — Reconciled preview line item ensuring line total ALWAYS matches
+ * price × quantity − discount (and exposing any legacy difference as an explicit adjustment).
+ */
+data class PreviewLineModel(
+    val saleId: String,
+    val displayName: String,
+    val rateLineText: String,
+    val lineDiscountRupees: BigDecimal,
+    val adjustmentRupees: BigDecimal,
+    val lineTotalRupees: BigDecimal
+)
+
+/**
+ * Guidelines v2.0 §4c & §1: Build the selling unit tiles offered by Today's Rates for [product].
  * A rate the shop does not offer is omitted.
  */
 fun buildBillUnitOptions(
@@ -146,9 +177,6 @@ fun buildBillUnitOptions(
     return options
 }
 
-/**
- * Picks the default selling unit for a product when added from Add Items (prefer Bag for bagged goods, else 1 kg).
- */
 fun defaultBillUnitOption(
     product: Product,
     config: RateCardDisplayConfig = RateCardDisplayConfig(
@@ -164,8 +192,8 @@ fun defaultBillUnitOption(
 }
 
 /**
- * Guidelines §8: Line total = (Sale price × quantity) − item discount.
- * Percent discount is rounded to the nearest rupee on the line total.
+ * Guidelines v2.0 §5: Line total = (Sale price × quantity) − item discount.
+ * Whole rupees only; percent discount rounded to nearest rupee.
  */
 fun computeLineBreakdown(
     unitOption: BillUnitOption,
@@ -175,7 +203,9 @@ fun computeLineBreakdown(
     discountValue: BigDecimal = BigDecimal.ZERO
 ): LineCalculationBreakdown {
     val safeQty = quantity.max(BigDecimal.ZERO)
-    val effectivePrice = (overrideUnitPrice ?: unitOption.ratePerUnit).max(BigDecimal.ZERO)
+    val effectivePrice = (overrideUnitPrice ?: unitOption.ratePerUnit)
+        .max(BigDecimal.ZERO)
+        .setScale(0, RoundingMode.HALF_UP)
     val totalKg = unitOption.kgPerUnit.multiply(safeQty)
         .setScale(CurrencyUtils.WEIGHT_SCALE, RoundingMode.HALF_UP)
     val gross = effectivePrice.multiply(safeQty)
@@ -200,10 +230,11 @@ fun computeLineBreakdown(
 }
 
 /**
- * Guidelines §8:
- * Bill amount = Items subtotal + shipping − bill discount (+ tax, only if GST is on)
- * Balance due = Bill amount − received (never below 0)
- * New udhari total = Customer's current balance + balance due
+ * Guidelines v2.0 §5:
+ * Bill discount = entered ₹, or percent of (Items + Shipping) rounded to nearest rupee
+ * Bill amount = Items + Shipping − Bill discount (+ tax, only if GST is on)
+ * Balance due = Bill amount − Received (never below 0)
+ * New udhari total = Customer's current balance + Balance due
  */
 fun computeBillSummary(
     itemsSubtotal: BigDecimal,
@@ -222,6 +253,9 @@ fun computeBillSummary(
     val safeShipping = shippingRupees.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP)
     val baseBeforeDiscount = safeSubtotal.add(safeShipping)
     val safeDiscountInput = billDiscountValue.max(BigDecimal.ZERO)
+    val appliedPercent = if (billDiscountMode == ItemDiscountMode.PERCENT && safeDiscountInput > BigDecimal.ZERO) {
+        safeDiscountInput.min(BigDecimal("100")).stripTrailingZeros()
+    } else null
     val rawBillDiscount = when (billDiscountMode) {
         ItemDiscountMode.RUPEE -> safeDiscountInput.setScale(0, RoundingMode.HALF_UP)
         ItemDiscountMode.PERCENT -> baseBeforeDiscount.multiply(safeDiscountInput.min(BigDecimal("100")))
@@ -257,6 +291,7 @@ fun computeBillSummary(
         itemsSubtotal = safeSubtotal,
         shippingRupees = safeShipping,
         billDiscountRupees = clampedBillDiscount,
+        billDiscountPercentApplied = appliedPercent,
         gstTaxRupees = gstTax,
         billAmount = billAmount,
         receivedInput = safeReceivedInput,
@@ -271,7 +306,90 @@ fun computeBillSummary(
 }
 
 /**
- * Guidelines §4: Build `All · N` plus one chip per village with its count.
+ * Guidelines v2.0 §3 — Credit Guard Rule:
+ * - Balance due is ₹0 -> NONE (no line)
+ * - Over limit + Auto-block ON -> HARD_BLOCK ("This bill is over the ₹10,000 limit.")
+ * - Customer has overdue amount -> WARNING ("Yogesh Nagar has ₹3,078 overdue. New udhari total: ₹4,398.")
+ * - New total >= half of credit limit (or over limit with Auto-block OFF) -> WARNING
+ * - No overdue & new total < half of limit -> QUIET_INFO ("New udhari total ₹150 of the ₹10,000 limit.")
+ * - Clear customer with no credit limit -> NONE
+ */
+fun evaluateCreditGuard(
+    customer: Customer?,
+    isWalkInCash: Boolean,
+    isOverdue: Boolean,
+    balanceDue: BigDecimal,
+    newUdhariTotal: BigDecimal
+): CreditGuardDisplay? {
+    if (isWalkInCash || customer == null || balanceDue <= BigDecimal.ZERO) return null
+
+    val hasLimit = customer.creditLimit > BigDecimal.ZERO
+    val halfLimit = if (hasLimit) {
+        customer.creditLimit.divide(BigDecimal("2"), 2, RoundingMode.HALF_UP)
+    } else BigDecimal.ZERO
+
+    return when {
+        hasLimit && newUdhariTotal > customer.creditLimit && customer.getAutoBlockAtLimit() -> {
+            CreditGuardDisplay(
+                level = CreditGuardLevel.HARD_BLOCK,
+                message = "This bill is over the ${CurrencyUtils.formatInr(customer.creditLimit)} limit."
+            )
+        }
+        isOverdue -> {
+            CreditGuardDisplay(
+                level = CreditGuardLevel.WARNING,
+                message = "${customer.name} has ${CurrencyUtils.formatInr(customer.totalUdhari)} overdue. New udhari total: ${CurrencyUtils.formatInr(newUdhariTotal)}."
+            )
+        }
+        hasLimit && newUdhariTotal > customer.creditLimit -> {
+            CreditGuardDisplay(
+                level = CreditGuardLevel.WARNING,
+                message = "New udhari total ${CurrencyUtils.formatInr(newUdhariTotal)} is over the ${CurrencyUtils.formatInr(customer.creditLimit)} limit."
+            )
+        }
+        hasLimit && newUdhariTotal >= halfLimit -> {
+            CreditGuardDisplay(
+                level = CreditGuardLevel.WARNING,
+                message = "New udhari total ${CurrencyUtils.formatInr(newUdhariTotal)} of the ${CurrencyUtils.formatInr(customer.creditLimit)} limit."
+            )
+        }
+        hasLimit -> {
+            CreditGuardDisplay(
+                level = CreditGuardLevel.QUIET_INFO,
+                message = "New udhari total ${CurrencyUtils.formatInr(newUdhariTotal)} of the ${CurrencyUtils.formatInr(customer.creditLimit)} limit."
+            )
+        }
+        customer.totalUdhari > BigDecimal.ZERO -> {
+            CreditGuardDisplay(
+                level = CreditGuardLevel.QUIET_INFO,
+                message = "New udhari total: ${CurrencyUtils.formatInr(newUdhariTotal)}."
+            )
+        }
+        else -> null
+    }
+}
+
+/**
+ * Backward-compatible wrapper kept for existing callers/tests.
+ */
+fun formatCreditGuardMessage(
+    customer: Customer,
+    isOverdue: Boolean,
+    newUdhariTotal: BigDecimal,
+    isReviewStep: Boolean
+): String? {
+    val balanceDue = newUdhariTotal.subtract(customer.totalUdhari).max(BigDecimal.ZERO)
+    return evaluateCreditGuard(
+        customer = customer,
+        isWalkInCash = false,
+        isOverdue = isOverdue,
+        balanceDue = if (balanceDue > BigDecimal.ZERO) balanceDue else BigDecimal.ONE,
+        newUdhariTotal = newUdhariTotal
+    )?.message
+}
+
+/**
+ * Guidelines v2.0 §4a: Build `All · N` plus one chip per village with its count.
  */
 fun buildVillageChipCounts(customers: List<Customer>): List<VillageChipCount> {
     val active = customers.filter { !it.isDeleted }
@@ -293,7 +411,7 @@ fun buildVillageChipCounts(customers: List<Customer>): List<VillageChipCount> {
 }
 
 /**
- * Guidelines §4: Filter customers by selected village chip and search across all 4 fields:
+ * Guidelines v2.0 §4a: Filter customers by selected village chip and search across all 4 fields:
  * name, father's name, village, phone. Sorted A–Z by default.
  */
 fun filterBillCustomers(
@@ -323,7 +441,7 @@ fun filterBillCustomers(
 }
 
 /**
- * Determines customer money state for §3 & §4 (Only overdue is ruby!).
+ * Determines customer money state (Only overdue is ruby!).
  */
 fun resolveCustomerMoneyState(customer: Customer, isOverdue: Boolean): KwMoneyState = when {
     customer.totalUdhari <= BigDecimal.ZERO -> KwMoneyState.CLEAR
@@ -332,43 +450,145 @@ fun resolveCustomerMoneyState(customer: Customer, isOverdue: Boolean): KwMoneySt
 }
 
 /**
- * Guidelines §7: Format Credit Guard message patterns in terracotta.
+ * Guidelines v2.0 §8 #5 — Correct plurals ("1 item" vs "2 items", "1 customer" vs "2 customers").
  */
-fun formatCreditGuardMessage(
-    customer: Customer,
-    isOverdue: Boolean,
-    newUdhariTotal: BigDecimal,
-    isReviewStep: Boolean
-): String? {
-    val hasLimit = customer.creditLimit > BigDecimal.ZERO
-    val hasBalance = customer.totalUdhari > BigDecimal.ZERO
-    if (!hasBalance && !hasLimit) return null
+fun formatCountPlural(count: Int, singular: String, plural: String): String =
+    if (count == 1) "1 $singular" else "$count $plural"
 
-    return when {
-        hasLimit && newUdhariTotal > customer.creditLimit && customer.getAutoBlockAtLimit() -> {
-            "This bill is over the ${CurrencyUtils.formatInr(customer.creditLimit)} limit."
+/**
+ * Guidelines v2.0 §8 #2 — Item names are shown once; never append pack size to a name.
+ */
+fun cleanDisplayProductName(feedName: String?): String =
+    feedName?.trim()?.takeIf { it.isNotBlank() } ?: "Cattle Feed"
+
+/**
+ * Guidelines v2.0 §8 #3 & #4 — Uniform whole-rupee per-unit rate formatting everywhere:
+ * e.g. `5 kg × ₹28 per kg`, `1 bag × ₹1,390`, `2 bags × ₹1,390`, `2 × 5 kg × ₹210`.
+ */
+fun formatUniformRateLine(
+    unitType: BillUnitType,
+    quantity: BigDecimal,
+    unitPrice: BigDecimal
+): String {
+    val qtyClean = quantity.stripTrailingZeros().toPlainString()
+    val priceText = CurrencyUtils.formatInr(unitPrice, includeDecimals = false)
+    return when (unitType) {
+        BillUnitType.BAG -> {
+            val qtyInt = quantity.setScale(0, RoundingMode.HALF_UP).toInt()
+            val bagWord = if (qtyInt == 1) "1 bag" else "$qtyInt bags"
+            "$bagWord × $priceText"
         }
-        hasLimit -> {
-            "Credit guard: new udhari total ${CurrencyUtils.formatInr(newUdhariTotal)} of the ${CurrencyUtils.formatInr(customer.creditLimit)} limit."
+        BillUnitType.FIVE_KG -> {
+            val totalKg = quantity.multiply(BigDecimal("5")).stripTrailingZeros().toPlainString()
+            val perKg = unitPrice.divide(BigDecimal("5"), 0, RoundingMode.HALF_UP)
+            "$totalKg kg × ${CurrencyUtils.formatInr(perKg, false)} per kg"
         }
-        isOverdue && isReviewStep -> {
-            "${customer.name} has ${CurrencyUtils.formatInr(customer.totalUdhari)} overdue. New udhari total: ${CurrencyUtils.formatInr(newUdhariTotal)}."
+        BillUnitType.ONE_KG -> {
+            "$qtyClean kg × $priceText per kg"
         }
-        isOverdue -> {
-            "Credit guard: this bill's due will be added to the overdue amount."
-        }
-        hasBalance && isReviewStep -> {
-            "${customer.name} has ${CurrencyUtils.formatInr(customer.totalUdhari)} due. New udhari total: ${CurrencyUtils.formatInr(newUdhariTotal)}."
-        }
-        hasBalance -> {
-            "Credit guard: this bill's due will be added to the existing balance (${CurrencyUtils.formatInr(customer.totalUdhari)})."
-        }
-        else -> null
     }
 }
 
 /**
- * Guidelines §10: Detect if the shop's Today's Rate changed after this line was added.
+ * Guidelines v2.0 §8 #1 — Reconciles a persisted SaleEntry for Screen 2 (Bill Preview) so that
+ * `price × quantity − discount` ALWAYS equals the shown line total (or surfaces any legacy
+ * discrepancy as a visible `adjustmentRupees` row so numbers never silently mismatch).
+ */
+fun reconcileSaleLineForPreview(
+    sale: SaleEntry,
+    product: Product?,
+    metaLine: StoredBillLineMeta?,
+    billLevelAdjustmentOnThisLine: BigDecimal = BigDecimal.ZERO
+): PreviewLineModel {
+    val displayName = cleanDisplayProductName(product?.feedName)
+
+    if (metaLine != null && metaLine.quantity > BigDecimal.ZERO) {
+        val unitType = runCatching { BillUnitType.valueOf(metaLine.unitType) }.getOrDefault(BillUnitType.ONE_KG)
+        val rateText = formatUniformRateLine(unitType, metaLine.quantity, metaLine.unitPrice)
+        val gross = metaLine.unitPrice.multiply(metaLine.quantity).setScale(0, RoundingMode.HALF_UP)
+        val expected = gross.subtract(metaLine.lineDiscount).max(BigDecimal.ZERO)
+        val actual = metaLine.lineTotal.setScale(0, RoundingMode.HALF_UP)
+        val diff = actual.subtract(expected)
+        return PreviewLineModel(
+            saleId = sale.id,
+            displayName = displayName,
+            rateLineText = rateText,
+            lineDiscountRupees = metaLine.lineDiscount.setScale(0, RoundingMode.HALF_UP),
+            adjustmentRupees = diff,
+            lineTotalRupees = actual
+        )
+    }
+
+    // Legacy SaleEntry without BillExtraMetaStore snapshot: subtract any known bill-level adjustment
+    val rawLineTotal = sale.totalSalePrice.subtract(billLevelAdjustmentOnThisLine)
+        .max(BigDecimal.ZERO)
+        .setScale(0, RoundingMode.HALF_UP)
+
+    val isExactBags = product != null &&
+        !product.isLooseOnly &&
+        product.kgPerBag > BigDecimal.ZERO &&
+        sale.quantityKg >= product.kgPerBag &&
+        sale.quantityKg.remainder(product.kgPerBag).compareTo(BigDecimal.ZERO) == 0
+
+    return if (isExactBags && product != null) {
+        val bags = sale.quantityKg.divide(product.kgPerBag, 0, RoundingMode.DOWN)
+        val derivedBagPrice = if (bags > BigDecimal.ZERO) {
+            rawLineTotal.divide(bags, 0, RoundingMode.HALF_UP)
+        } else {
+            sale.pricePerKgAtSale.multiply(product.kgPerBag).setScale(0, RoundingMode.HALF_UP)
+        }
+        val expected = derivedBagPrice.multiply(bags).setScale(0, RoundingMode.HALF_UP)
+        val diff = rawLineTotal.subtract(expected)
+        PreviewLineModel(
+            saleId = sale.id,
+            displayName = displayName,
+            rateLineText = formatUniformRateLine(BillUnitType.BAG, bags, derivedBagPrice),
+            lineDiscountRupees = BigDecimal.ZERO,
+            adjustmentRupees = diff,
+            lineTotalRupees = rawLineTotal
+        )
+    } else {
+        val derivedKgPrice = if (sale.quantityKg > BigDecimal.ZERO) {
+            rawLineTotal.divide(sale.quantityKg, 0, RoundingMode.HALF_UP)
+        } else {
+            sale.pricePerKgAtSale.setScale(0, RoundingMode.HALF_UP)
+        }
+        val expected = derivedKgPrice.multiply(sale.quantityKg).setScale(0, RoundingMode.HALF_UP)
+        val diff = rawLineTotal.subtract(expected)
+        PreviewLineModel(
+            saleId = sale.id,
+            displayName = displayName,
+            rateLineText = formatUniformRateLine(BillUnitType.ONE_KG, sale.quantityKg, derivedKgPrice),
+            lineDiscountRupees = BigDecimal.ZERO,
+            adjustmentRupees = diff,
+            lineTotalRupees = rawLineTotal
+        )
+    }
+}
+
+fun formatPaymentMethodDisplay(paymentMode: String, paidAmount: BigDecimal): String {
+    if (paidAmount <= BigDecimal.ZERO) return "Unpaid"
+    return when (paymentMode.trim().uppercase(Locale.ROOT)) {
+        "UPI", "ONLINE", "BANK" -> "Online"
+        "UDHARI", "UNPAID" -> "Unpaid"
+        else -> "Cash"
+    }
+}
+
+fun formatBillSavedBanner(
+    customerName: String,
+    isWalkInCash: Boolean,
+    udhariDue: BigDecimal
+): String {
+    return if (isWalkInCash || udhariDue <= BigDecimal.ZERO) {
+        "Bill saved · Paid in full"
+    } else {
+        "Bill saved · ${CurrencyUtils.formatInr(udhariDue)} added to ${customerName.trim()}'s udhari"
+    }
+}
+
+/**
+ * Guidelines v2.0 §10: Detect if the shop's Today's Rate changed after this line was added.
  */
 fun hasLineRateChangedSinceAdded(
     line: BillCartLine,
@@ -384,7 +604,8 @@ fun hasLineRateChangedSinceAdded(
 }
 
 /**
- * Guidelines §10: Save button enablement rules.
+ * Guidelines v2.0 §10: Save button enablement rules.
+ * Note: per §10, if Received > Bill amount, terracotta note is shown and Save stays enabled until corrected.
  */
 fun canProceedToSaveBill(
     validLineCount: Int,
@@ -392,7 +613,7 @@ fun canProceedToSaveBill(
     selectedCustomer: Customer?,
     hasZeroPriceLine: Boolean,
     isHardBlockedByLimit: Boolean,
-    receivedExceedsBill: Boolean,
+    receivedExceedsBill: Boolean = false,
     isSaving: Boolean
 ): Boolean {
     if (isSaving) return false
@@ -400,6 +621,5 @@ fun canProceedToSaveBill(
     if (!isWalkInCash && selectedCustomer == null) return false
     if (hasZeroPriceLine) return false
     if (isHardBlockedByLimit) return false
-    if (receivedExceedsBill) return false
     return true
 }

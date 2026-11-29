@@ -533,7 +533,10 @@ class CattleFeedRepository(private val context: Context) {
         customBillNumber: String? = null,
         shippingCharge: BigDecimal = BigDecimal.ZERO,
         billDiscountAmount: BigDecimal = BigDecimal.ZERO,
+        billDiscountPercent: BigDecimal? = null,
         gstTaxAmount: BigDecimal = BigDecimal.ZERO,
+        dueDateMillis: Long? = null,
+        isWalkInCash: Boolean = false,
         allowZeroStock: Boolean = false
     ): Pair<List<SaleEntry>, BillData> = withContext(Dispatchers.IO) {
         if (items.isEmpty()) {
@@ -677,14 +680,22 @@ class CattleFeedRepository(private val context: Context) {
                 runningStockByProduct[product.id] = newStock
                 productDao.updateProductStock(product.id, newStock.toPlainString())
 
+                val displayUnitPrice = if (itemReq.bags > 0 && itemReq.looseKg <= BigDecimal.ZERO) {
+                    effectiveBagRate.setScale(0, RoundingMode.HALF_UP)
+                } else {
+                    effectiveLooseRate.setScale(0, RoundingMode.HALF_UP)
+                }
+
                 billItems.add(
                     BillItem(
-                        feedName = product.feedName,
+                        feedName = product.feedName.trim(),
                         bags = itemReq.bags,
                         looseKg = itemReq.looseKg,
                         totalKg = totalQuantityKg,
                         pricePerKg = effectivePricePerKg,
-                        itemTotal = itemSalePrice
+                        itemTotal = itemSalePrice,
+                        unitPrice = displayUnitPrice,
+                        lineDiscount = clampedLineDiscount.setScale(0, RoundingMode.HALF_UP)
                     )
                 )
             }
@@ -744,16 +755,25 @@ class CattleFeedRepository(private val context: Context) {
             val billData = BillData(
                 billNumber = billNumber,
                 date = now,
-                customerName = customer.name,
-                customerPhone = customer.phone,
-                customerVillage = customer.village,
+                customerName = if (isWalkInCash) "Walk-in Cash" else customer.name,
+                customerPhone = if (isWalkInCash) "" else customer.phone,
+                customerVillage = if (isWalkInCash) "" else customer.village,
                 items = billItems,
                 subtotal = adjustedBillTotal,
                 paidAmount = normalizedPaid,
                 udhariAmount = overallUdhari,
-                previousUdhari = customer.totalUdhari,
-                newTotalUdhari = newTotalUdhari,
-                staffName = user?.name ?: "Staff"
+                previousUdhari = if (isWalkInCash) BigDecimal.ZERO else customer.totalUdhari,
+                newTotalUdhari = if (isWalkInCash) BigDecimal.ZERO else newTotalUdhari,
+                staffName = user?.name ?: "Staff",
+                itemsSubtotal = calculatedSubtotal.setScale(0, RoundingMode.HALF_UP),
+                shippingCharge = shippingCharge.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP),
+                billDiscountAmount = billDiscountAmount.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP),
+                billDiscountPercent = billDiscountPercent,
+                gstTaxAmount = gstTaxAmount.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP),
+                paymentMode = normalizedPaymentMode,
+                dueDateMillis = dueDateMillis,
+                customerFatherName = if (isWalkInCash) "" else customer.fatherName,
+                isWalkInCash = isWalkInCash
             )
 
             Pair(finalSales, billData)

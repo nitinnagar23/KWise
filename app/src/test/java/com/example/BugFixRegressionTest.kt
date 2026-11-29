@@ -262,6 +262,163 @@ class BugFixRegressionTest {
         assertFalse(canProceedToSaveBill(1, false, cust, true, false, false, false))
         assertFalse(canProceedToSaveBill(1, false, cust, false, true, false, false))
         assertTrue(canProceedToSaveBill(1, false, cust, false, false, false, false))
+        // Guidelines v2.0 §10: Received > bill keeps Save enabled with terracotta warning until corrected
+        assertTrue(canProceedToSaveBill(1, false, cust, false, false, true, false))
+    }
+
+    @Test
+    fun newSaleBillV2_workedExampleShippingAndPercentDiscountMatchesGuidelinesSection5() {
+        // Section 5 worked example: Items ₹140, Shipping ₹20, Discount 6% of ₹160 = ₹9.60 -> ₹10, Bill amount ₹150
+        val summary = computeBillSummary(
+            itemsSubtotal = BigDecimal("140"),
+            shippingRupees = BigDecimal("20"),
+            billDiscountMode = ItemDiscountMode.PERCENT,
+            billDiscountValue = BigDecimal("6"),
+            gstEnabled = false,
+            receivedInput = BigDecimal.ZERO,
+            isWalkInCash = false,
+            customerCurrentUdhari = BigDecimal.ZERO,
+            customerCreditLimit = BigDecimal("10000"),
+            autoBlockAtLimit = false
+        )
+        assertEquals(0, BigDecimal("10").compareTo(summary.billDiscountRupees))
+        assertEquals(0, BigDecimal("6").compareTo(summary.billDiscountPercentApplied))
+        assertEquals(0, BigDecimal("150").compareTo(summary.billAmount))
+        assertEquals(0, BigDecimal("150").compareTo(summary.balanceDue))
+    }
+
+    @Test
+    fun newSaleBillV2_creditGuardIsQuietForClearUnderHalfLimitAndHiddenWhenClearNoLimitOrZeroDue() {
+        val clearWithLimit = Customer(id = "c1", name = "Ramu", totalUdhari = BigDecimal.ZERO, creditLimit = BigDecimal("10000"))
+        val quietGuard = com.example.ui.billing.evaluateCreditGuard(
+            customer = clearWithLimit,
+            isWalkInCash = false,
+            isOverdue = false,
+            balanceDue = BigDecimal("150"),
+            newUdhariTotal = BigDecimal("150")
+        )
+        assertNotNull(quietGuard)
+        assertEquals(com.example.ui.billing.CreditGuardLevel.QUIET_INFO, quietGuard!!.level)
+
+        // Zero balance due -> no credit guard
+        val zeroDueGuard = com.example.ui.billing.evaluateCreditGuard(
+            customer = clearWithLimit,
+            isWalkInCash = false,
+            isOverdue = false,
+            balanceDue = BigDecimal.ZERO,
+            newUdhariTotal = BigDecimal.ZERO
+        )
+        assertEquals(null, zeroDueGuard)
+
+        // Clear customer with NO limit -> no credit guard (fixes Bug #8!)
+        val clearNoLimit = Customer(id = "c2", name = "Rahul", totalUdhari = BigDecimal.ZERO, creditLimit = BigDecimal.ZERO)
+        val noLimitGuard = com.example.ui.billing.evaluateCreditGuard(
+            customer = clearNoLimit,
+            isWalkInCash = false,
+            isOverdue = false,
+            balanceDue = BigDecimal("150"),
+            newUdhariTotal = BigDecimal("150")
+        )
+        assertEquals(null, noLimitGuard)
+
+        // Overdue customer -> WARNING
+        val overdueCust = Customer(id = "c3", name = "Yogesh Nagar", totalUdhari = BigDecimal("3078"), creditLimit = BigDecimal("10000"))
+        val warnGuard = com.example.ui.billing.evaluateCreditGuard(
+            customer = overdueCust,
+            isWalkInCash = false,
+            isOverdue = true,
+            balanceDue = BigDecimal("1320"),
+            newUdhariTotal = BigDecimal("4398")
+        )
+        assertNotNull(warnGuard)
+        assertEquals(com.example.ui.billing.CreditGuardLevel.WARNING, warnGuard!!.level)
+        assertTrue(warnGuard.message.contains("Yogesh Nagar"))
+    }
+
+    @Test
+    fun newSaleBillV2_dataConsistencyFixesPluralsNamesRatesAndExactLineReconciliation() {
+        // Bug #7: plurals
+        assertEquals("1 item", com.example.ui.billing.formatCountPlural(1, "item", "items"))
+        assertEquals("2 items", com.example.ui.billing.formatCountPlural(2, "item", "items"))
+
+        // Bug #3: never duplicate (50 kg) onto product name
+        assertEquals(
+            "Binola Khal / Cottonseed (50kg)",
+            com.example.ui.billing.cleanDisplayProductName("Binola Khal / Cottonseed (50kg)")
+        )
+
+        // Bug #4: whole-rupee uniform rate format (no .00)
+        assertEquals(
+            "5 kg × ₹28 per kg",
+            com.example.ui.billing.formatUniformRateLine(BillUnitType.ONE_KG, BigDecimal("5"), BigDecimal("28"))
+        )
+        assertEquals(
+            "1 bag × ₹1,390",
+            com.example.ui.billing.formatUniformRateLine(BillUnitType.BAG, BigDecimal("1"), BigDecimal("1390"))
+        )
+
+        // Bug #2: Chana Chilka reconciliation never hides a ₹60 mismatch between ₹1,390 rate and ₹1,450 total
+        val chana = Product(id = "p_chana", feedName = "Chana Chilka", kgPerBag = BigDecimal("50"), sellingPricePerKg = BigDecimal("27.80"))
+        val saleWithShippingFoldedIn = com.example.model.SaleEntry(
+            id = "s1",
+            customerId = "c1",
+            productId = "p_chana",
+            quantityKg = BigDecimal("50"),
+            pricePerKgAtSale = BigDecimal("27.80"),
+            costPerKgAtSale = BigDecimal("24"),
+            totalSalePrice = BigDecimal("1450"),
+            paidAmount = BigDecimal.ZERO,
+            udhariAmount = BigDecimal("1450"),
+            paymentStatus = com.example.model.PaymentStatus.UNPAID,
+            soldByUserId = "u1"
+        )
+        val reconciled = com.example.ui.billing.reconcileSaleLineForPreview(
+            sale = saleWithShippingFoldedIn,
+            product = chana,
+            metaLine = null,
+            billLevelAdjustmentOnThisLine = BigDecimal("60")
+        )
+        assertEquals("1 bag × ₹1,390", reconciled.rateLineText)
+        assertEquals(0, BigDecimal("1390").compareTo(reconciled.lineTotalRupees))
+        assertEquals(0, BigDecimal.ZERO.compareTo(reconciled.adjustmentRupees))
+
+        // Shared WhatsApp text shows shipping, discount with %, whole rupees, payment method, and excludes private notes
+        val bill = BillData(
+            billNumber = "1005",
+            date = 1_700_000_000_000L,
+            customerName = "Ramu",
+            customerFatherName = "Kajal",
+            customerPhone = "9811001122",
+            customerVillage = "Gohra",
+            items = listOf(
+                BillItem(
+                    feedName = "Makka",
+                    bags = 0,
+                    looseKg = BigDecimal("5"),
+                    totalKg = BigDecimal("5"),
+                    pricePerKg = BigDecimal("28"),
+                    itemTotal = BigDecimal("140"),
+                    unitPrice = BigDecimal("28")
+                )
+            ),
+            itemsSubtotal = BigDecimal("140"),
+            shippingCharge = BigDecimal("20"),
+            billDiscountAmount = BigDecimal("10"),
+            billDiscountPercent = BigDecimal("6"),
+            subtotal = BigDecimal("150"),
+            paidAmount = BigDecimal.ZERO,
+            udhariAmount = BigDecimal("150"),
+            previousUdhari = BigDecimal.ZERO,
+            newTotalUdhari = BigDecimal("150"),
+            paymentMode = "UDHARI",
+            staffName = "Owner"
+        )
+        val wa = BillGenerator.generateWhatsAppText(bill, "KhataWise")
+        assertTrue(wa.contains("5 kg × ₹28 per kg"))
+        assertTrue(wa.contains("+ Shipping: ₹20"))
+        assertTrue(wa.contains("− Discount (6%): ₹10"))
+        assertTrue(wa.contains("Received · Unpaid"))
+        assertFalse(wa.contains("₹28.00"))
     }
 }
 

@@ -709,9 +709,9 @@ fun SelectCustomerSheet(
                 }
             }
 
-            // Count line
+            // Count line (proper pluralization per Guidelines v2.0 §8 #5)
             val countLabel = tr(
-                "${filteredCustomers.size} customers · A–Z",
+                "${formatCountPlural(filteredCustomers.size, "customer", "customers")} · A–Z",
                 "${filteredCustomers.size} ग्राहक · A–Z"
             )
             Text(
@@ -1157,7 +1157,7 @@ fun AddItemsSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     val countText = tr(
-                        "${cartLines.size} items in bill",
+                        "${formatCountPlural(cartLines.size, "item", "items")} in bill",
                         "बिल में ${cartLines.size} सामान"
                     )
                     Text(
@@ -1684,7 +1684,10 @@ fun DiscardBillConfirmSheet(
     KwDeleteConfirmSheet(
         title = tr("Discard this bill?", "क्या यह बिल रद्द करें?"),
         targetName = tr("Your unsaved items will be lost.", "आपके बिना सेव किए गए सामान हट जाएंगे।"),
-        detailLine = tr("$itemCount items currently in this bill", "इस बिल में अभी $itemCount सामान हैं"),
+        detailLine = tr(
+            "${formatCountPlural(itemCount, "item", "items")} currently in this bill",
+            "इस बिल में अभी $itemCount सामान हैं"
+        ),
         confirmLabel = tr("Discard", "हटाएं"),
         onDismiss = onKeepEditing,
         onConfirmDelete = onDiscard

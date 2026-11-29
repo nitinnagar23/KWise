@@ -8,7 +8,12 @@ data class BillItem(
     val looseKg: BigDecimal,
     val totalKg: BigDecimal,
     val pricePerKg: BigDecimal,
-    val itemTotal: BigDecimal
+    val itemTotal: BigDecimal,
+    val unitLabel: String = "",
+    val unitPrice: BigDecimal? = null,
+    val lineDiscount: BigDecimal = BigDecimal.ZERO,
+    val quantityDisplay: String = "",
+    val adjustmentAmount: BigDecimal = BigDecimal.ZERO
 )
 
 data class BillData(
@@ -23,5 +28,14 @@ data class BillData(
     val udhariAmount: BigDecimal,
     val previousUdhari: BigDecimal,
     val newTotalUdhari: BigDecimal,
-    val staffName: String
+    val staffName: String,
+    val itemsSubtotal: BigDecimal = subtotal,
+    val shippingCharge: BigDecimal = BigDecimal.ZERO,
+    val billDiscountAmount: BigDecimal = BigDecimal.ZERO,
+    val billDiscountPercent: BigDecimal? = null,
+    val gstTaxAmount: BigDecimal = BigDecimal.ZERO,
+    val paymentMode: String = "CASH",
+    val dueDateMillis: Long? = null,
+    val customerFatherName: String = "",
+    val isWalkInCash: Boolean = false
 )

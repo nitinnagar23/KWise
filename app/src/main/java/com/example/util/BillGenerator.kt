@@ -169,16 +169,48 @@ object BillGenerator {
         safeStartActivity(context, chooser, "No app found to share statement")
     }
 
+    private fun formatBillItemRateLine(item: com.example.model.BillItem): String {
+        val qtyStr = if (item.bags > 0 && item.looseKg.signum() == 0) {
+            val bagWord = if (item.bags == 1) "1 bag" else "${item.bags} bags"
+            val perBag = item.unitPrice ?: if (item.bags > 0) {
+                item.itemTotal.add(item.lineDiscount).divide(BigDecimal(item.bags), 0, java.math.RoundingMode.HALF_UP)
+            } else item.itemTotal
+            "$bagWord × ${CurrencyUtils.formatInr(perBag, false)}"
+        } else {
+            val kgStr = CurrencyUtils.formatWeight(item.totalKg)
+            val perKg = item.unitPrice ?: if (item.totalKg > BigDecimal.ZERO) {
+                item.itemTotal.add(item.lineDiscount).divide(item.totalKg, 0, java.math.RoundingMode.HALF_UP)
+            } else item.pricePerKg
+            "$kgStr kg × ${CurrencyUtils.formatInr(perKg, false)} per kg"
+        }
+        return qtyStr
+    }
+
+    private fun formatBillPaymentMethod(bill: BillData): String {
+        if (bill.paidAmount <= BigDecimal.ZERO) return "Unpaid"
+        return when (bill.paymentMode.trim().uppercase(Locale.ROOT)) {
+            "UPI", "ONLINE", "BANK" -> "Online"
+            "UDHARI", "UNPAID" -> "Unpaid"
+            else -> "Cash"
+        }
+    }
+
     fun generateWhatsAppText(bill: BillData, shopName: String = "KhataWise"): String {
         val dateStr = formatDateTime(bill.date)
         val displayShop = shopName.trim().ifBlank { "KhataWise" }.uppercase(Locale.getDefault())
         val sb = StringBuilder()
-        sb.appendLine("🌾 *$displayShop - CATTLE FEED & GRAIN STORE* 🌾")
+        sb.appendLine("🌾 *$displayShop* 🌾")
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
-        sb.appendLine("📄 *Bill No:* ${bill.billNumber}")
+        sb.appendLine("📄 *Bill:* #${bill.billNumber}")
         sb.appendLine("📅 *Date:* $dateStr")
         sb.appendLine("👤 *Customer:* ${bill.customerName}")
-        if (bill.customerVillage.isNotBlank()) {
+        if (bill.customerFatherName.isNotBlank()) {
+            val father = if (bill.customerFatherName.startsWith("S/o", ignoreCase = true)) {
+                bill.customerFatherName
+            } else "S/o ${bill.customerFatherName}"
+            val loc = listOf(father, bill.customerVillage).filter { it.isNotBlank() }.joinToString(" · ")
+            if (loc.isNotBlank()) sb.appendLine("📍 $loc")
+        } else if (bill.customerVillage.isNotBlank()) {
             sb.appendLine("📍 *Village:* ${bill.customerVillage}")
         }
         if (bill.customerPhone.isNotBlank()) {
@@ -187,24 +219,43 @@ object BillGenerator {
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
         sb.appendLine("*ITEMS:*")
         bill.items.forEachIndexed { index, item ->
-            val qtyDesc = if (item.bags > 0 && item.looseKg.signum() > 0) {
-                "${item.bags} bags + ${item.looseKg} kg (${item.totalKg} kg)"
-            } else if (item.bags > 0) {
-                "${item.bags} bags (${item.totalKg} kg)"
-            } else {
-                "${item.totalKg} kg"
+            sb.appendLine("${index + 1}. *${item.feedName.trim()}*")
+            sb.appendLine("   ${formatBillItemRateLine(item)} = *${CurrencyUtils.formatInr(item.itemTotal, false)}*")
+            if (item.lineDiscount.signum() > 0) {
+                sb.appendLine("   Item discount: −${CurrencyUtils.formatInr(item.lineDiscount, false)}")
             }
-            sb.appendLine("${index + 1}. *${item.feedName}*")
-            sb.appendLine("   $qtyDesc @ ${CurrencyUtils.formatInr(item.pricePerKg, true)}/kg = *${CurrencyUtils.formatInr(item.itemTotal)}*")
         }
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
-        sb.appendLine("💰 *Bill Total:* ${CurrencyUtils.formatInr(bill.subtotal)}")
-        sb.appendLine("💵 *Paid Now:* ${CurrencyUtils.formatInr(bill.paidAmount)}")
+        val hasBreakdown = bill.shippingCharge.signum() > 0 ||
+            bill.billDiscountAmount.signum() > 0 ||
+            bill.gstTaxAmount.signum() > 0
+        if (hasBreakdown) {
+            sb.appendLine("Items: ${CurrencyUtils.formatInr(bill.itemsSubtotal, false)}")
+            if (bill.shippingCharge.signum() > 0) {
+                sb.appendLine("+ Shipping: ${CurrencyUtils.formatInr(bill.shippingCharge, false)}")
+            }
+            if (bill.billDiscountAmount.signum() > 0) {
+                val pctTag = bill.billDiscountPercent?.let { " (${it.stripTrailingZeros().toPlainString()}%)" } ?: ""
+                sb.appendLine("− Discount$pctTag: ${CurrencyUtils.formatInr(bill.billDiscountAmount, false)}")
+            }
+            if (bill.gstTaxAmount.signum() > 0) {
+                sb.appendLine("+ GST: ${CurrencyUtils.formatInr(bill.gstTaxAmount, false)}")
+            }
+            sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
+        }
+        sb.appendLine("💰 *Bill amount:* *${CurrencyUtils.formatInr(bill.subtotal, false)}*")
+        val methodLabel = formatBillPaymentMethod(bill)
+        sb.appendLine("💵 *Received · $methodLabel:* ${CurrencyUtils.formatInr(bill.paidAmount, false)}")
         if (bill.udhariAmount.signum() > 0) {
-            sb.appendLine("⚠️ *New Udhari:* ${CurrencyUtils.formatInr(bill.udhariAmount)}")
+            val dueTag = bill.dueDateMillis?.let {
+                " (Due ${SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(it))})"
+            } ?: ""
+            sb.appendLine("📌 *Udhari due:* ${CurrencyUtils.formatInr(bill.udhariAmount, false)}$dueTag")
         }
-        sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
-        sb.appendLine("📊 *TOTAL OUTSTANDING UDHARI:* *${CurrencyUtils.formatInr(bill.newTotalUdhari)}*")
+        if (!bill.isWalkInCash) {
+            sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
+            sb.appendLine("📊 *New udhari total:* *${CurrencyUtils.formatInr(bill.newTotalUdhari, false)}*")
+        }
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
         sb.appendLine("Billed by: ${bill.staffName}")
         sb.appendLine("Thank you for your business! 🙏")
@@ -226,7 +277,9 @@ object BillGenerator {
     }
 
     /**
-     * Renders a high-resolution, crisp thermal/invoice receipt bitmap and shares it via FileProvider.
+     * Renders a high-resolution, crisp receipt bitmap matching Guidelines v2.0 §6, §8, §9
+     * (whole-rupee formatting, shipping & discount breakdown, payment method, terracotta udhari,
+     * and private notes excluded) and shares it via FileProvider.
      */
     fun sharePictureBill(context: Context, bill: BillData, shopName: String = "KhataWise") {
         val displayShop = shopName.trim().ifBlank { "KhataWise" }
@@ -247,16 +300,24 @@ object BillGenerator {
 
     private fun renderBillBitmap(bill: BillData, shopName: String = "KhataWise"): Bitmap {
         val width = 720
-        // Calculate dynamic height
-        val baseHeight = 620
-        val itemsHeight = bill.items.size * 70
+        val hasBreakdown = bill.shippingCharge.signum() > 0 ||
+            bill.billDiscountAmount.signum() > 0 ||
+            bill.gstTaxAmount.signum() > 0
+        val extraLines = (if (hasBreakdown) 1 else 0) +
+            (if (bill.shippingCharge.signum() > 0) 1 else 0) +
+            (if (bill.billDiscountAmount.signum() > 0) 1 else 0) +
+            (if (bill.gstTaxAmount.signum() > 0) 1 else 0) +
+            (if (bill.udhariAmount.signum() > 0) 1 else 0) +
+            (if (!bill.isWalkInCash) 2 else 0)
+        val baseHeight = 560 + (extraLines * 36)
+        val itemsHeight = bill.items.size * 76
         val height = baseHeight + itemsHeight
 
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Draw clean white background with soft shadow border
-        canvas.drawColor(Color.parseColor("#F4F6F8"))
+        // Warm Alabaster canvas + white card
+        canvas.drawColor(Color.parseColor("#F7F4EE"))
 
         val cardPaint = Paint().apply {
             color = Color.WHITE
@@ -265,191 +326,211 @@ object BillGenerator {
         val cardRect = RectF(24f, 24f, (width - 24).toFloat(), (height - 24).toFloat())
         canvas.drawRoundRect(cardRect, 20f, 20f, cardPaint)
 
-        // Header Banner (Deep Forest Green)
+        // Header Banner (Forest Jade)
         val headerPaint = Paint().apply {
-            color = Color.parseColor("#1B4332")
+            color = Color.parseColor("#0A5C44")
             isAntiAlias = true
         }
-        val headerRect = RectF(24f, 24f, (width - 24).toFloat(), 150f)
+        val headerRect = RectF(24f, 24f, (width - 24).toFloat(), 144f)
         canvas.drawRoundRect(headerRect, 20f, 20f, headerPaint)
-        // fill bottom corners of header
-        canvas.drawRect(24f, 130f, (width - 24).toFloat(), 150f, headerPaint)
+        canvas.drawRect(24f, 124f, (width - 24).toFloat(), 144f, headerPaint)
 
         val titlePaint = Paint().apply {
             color = Color.WHITE
-            textSize = 34f
+            textSize = 32f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
         }
         val headerShopTitle = shopName.trim().ifBlank { "KhataWise" }.uppercase(Locale.getDefault()).take(26)
-        canvas.drawText(headerShopTitle, (width / 2).toFloat(), 80f, titlePaint)
+        canvas.drawText(headerShopTitle, (width / 2).toFloat(), 84f, titlePaint)
 
         val subTitlePaint = Paint().apply {
-            color = Color.parseColor("#E9C46A")
-            textSize = 20f
+            color = Color.parseColor("#D9B675")
+            textSize = 19f
             typeface = Typeface.DEFAULT_BOLD
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("CATTLE FEED & GRAIN STORE", (width / 2).toFloat(), 115f, subTitlePaint)
+        canvas.drawText("SALE BILL RECEIPT", (width / 2).toFloat(), 116f, subTitlePaint)
 
-        // Bill Meta
         val textPaint = Paint().apply {
-            color = Color.parseColor("#2B2D42")
+            color = Color.parseColor("#141F1A")
             textSize = 22f
             isAntiAlias = true
         }
+        val secondaryPaint = Paint().apply {
+            color = Color.parseColor("#4D5B54")
+            textSize = 18f
+            isAntiAlias = true
+        }
         val boldPaint = Paint().apply {
-            color = Color.parseColor("#1B4332")
+            color = Color.parseColor("#141F1A")
             textSize = 22f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAntiAlias = true
         }
         val rightPaint = Paint().apply {
-            color = Color.parseColor("#2B2D42")
-            textSize = 22f
+            color = Color.parseColor("#4D5B54")
+            textSize = 20f
             isAntiAlias = true
             textAlign = Paint.Align.RIGHT
         }
         val rightBoldPaint = Paint().apply {
-            color = Color.parseColor("#1B4332")
+            color = Color.parseColor("#141F1A")
             textSize = 22f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.RIGHT
             isAntiAlias = true
         }
 
-        var y = 190f
-        canvas.drawText("Bill No: #${bill.billNumber}", 48f, y, boldPaint)
-        val dateStr = SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.getDefault()).format(Date(bill.date))
+        var y = 186f
+        canvas.drawText("Bill #${bill.billNumber}", 48f, y, boldPaint)
+        val dateStr = SimpleDateFormat("d MMM yyyy · h:mm a", Locale.getDefault()).format(Date(bill.date))
         canvas.drawText(dateStr, (width - 48).toFloat(), y, rightPaint)
 
         y += 36f
-        canvas.drawText("Customer: ${bill.customerName}", 48f, y, boldPaint)
-        if (bill.customerVillage.isNotBlank()) {
-            canvas.drawText("Village: ${bill.customerVillage}", (width - 48).toFloat(), y, rightPaint)
+        canvas.drawText(bill.customerName, 48f, y, boldPaint)
+        val subLoc = listOfNotNull(
+            bill.customerFatherName.takeIf { it.isNotBlank() }?.let {
+                if (it.startsWith("S/o", ignoreCase = true)) it else "S/o $it"
+            },
+            bill.customerVillage.takeIf { it.isNotBlank() }
+        ).joinToString(" · ")
+        if (subLoc.isNotBlank()) {
+            canvas.drawText(subLoc, (width - 48).toFloat(), y, rightPaint)
         }
 
-        y += 28f
-        // Divider line
+        y += 24f
         val linePaint = Paint().apply {
-            color = Color.parseColor("#E0E0E0")
+            color = Color.parseColor("#E3DDD1")
             strokeWidth = 2f
         }
         canvas.drawLine(48f, y, (width - 48).toFloat(), y, linePaint)
 
-        // Table Header
-        y += 34f
+        y += 30f
         val thPaint = Paint().apply {
-            color = Color.parseColor("#6C757D")
-            textSize = 18f
+            color = Color.parseColor("#4D5B54")
+            textSize = 16f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAntiAlias = true
         }
-        canvas.drawText("FEED ITEM", 48f, y, thPaint)
-        canvas.drawText("QTY / WEIGHT", 360f, y, thPaint)
+        canvas.drawText("ITEMS", 48f, y, thPaint)
         val thRight = Paint(thPaint).apply { textAlign = Paint.Align.RIGHT }
         canvas.drawText("AMOUNT", (width - 48).toFloat(), y, thRight)
 
-        y += 16f
+        y += 14f
         canvas.drawLine(48f, y, (width - 48).toFloat(), y, linePaint)
 
         // Items
         bill.items.forEach { item ->
             y += 36f
-            canvas.drawText(item.feedName, 48f, y, textPaint)
-
-            val qtyDesc = if (item.bags > 0 && item.looseKg.signum() > 0) {
-                "${item.bags} bags + ${item.looseKg} kg"
-            } else if (item.bags > 0) {
-                "${item.bags} bags (${item.totalKg} kg)"
-            } else {
-                "${item.totalKg} kg"
-            }
-            canvas.drawText(qtyDesc, 360f, y, textPaint)
-            canvas.drawText(CurrencyUtils.formatInr(item.itemTotal), (width - 48).toFloat(), y, rightBoldPaint)
+            canvas.drawText(item.feedName.trim().take(36), 48f, y, boldPaint)
+            canvas.drawText(CurrencyUtils.formatInr(item.itemTotal, false), (width - 48).toFloat(), y, rightBoldPaint)
 
             y += 24f
-            val rateText = "@ ${CurrencyUtils.formatInr(item.pricePerKg, true)} / kg"
-            val subRatePaint = Paint().apply {
-                color = Color.parseColor("#6C757D")
-                textSize = 17f
-                isAntiAlias = true
+            canvas.drawText(formatBillItemRateLine(item), 48f, y, secondaryPaint)
+            if (item.lineDiscount.signum() > 0) {
+                canvas.drawText("−${CurrencyUtils.formatInr(item.lineDiscount, false)} off", (width - 48).toFloat(), y, rightPaint)
             }
-            canvas.drawText(rateText, 48f, y, subRatePaint)
         }
 
-        y += 24f
+        y += 22f
         canvas.drawLine(48f, y, (width - 48).toFloat(), y, linePaint)
 
-        // Financial Summary
-        y += 40f
-        canvas.drawText("Total Bill Amount:", 48f, y, textPaint)
-        canvas.drawText(CurrencyUtils.formatInr(bill.subtotal), (width - 48).toFloat(), y, rightBoldPaint)
+        // Breakdown (only non-zero rows shown)
+        if (hasBreakdown) {
+            y += 32f
+            canvas.drawText("Items", 48f, y, secondaryPaint)
+            canvas.drawText(CurrencyUtils.formatInr(bill.itemsSubtotal, false), (width - 48).toFloat(), y, rightBoldPaint)
 
+            if (bill.shippingCharge.signum() > 0) {
+                y += 30f
+                canvas.drawText("+ Shipping", 48f, y, secondaryPaint)
+                canvas.drawText(CurrencyUtils.formatInr(bill.shippingCharge, false), (width - 48).toFloat(), y, rightBoldPaint)
+            }
+            if (bill.billDiscountAmount.signum() > 0) {
+                y += 30f
+                val pctTag = bill.billDiscountPercent?.let { " (${it.stripTrailingZeros().toPlainString()}%)" } ?: ""
+                canvas.drawText("− Discount$pctTag", 48f, y, secondaryPaint)
+                canvas.drawText("−${CurrencyUtils.formatInr(bill.billDiscountAmount, false)}", (width - 48).toFloat(), y, rightBoldPaint)
+            }
+            if (bill.gstTaxAmount.signum() > 0) {
+                y += 30f
+                canvas.drawText("+ GST", 48f, y, secondaryPaint)
+                canvas.drawText(CurrencyUtils.formatInr(bill.gstTaxAmount, false), (width - 48).toFloat(), y, rightBoldPaint)
+            }
+            y += 18f
+            canvas.drawLine(48f, y, (width - 48).toFloat(), y, linePaint)
+        }
+
+        // Bill Amount
+        y += 38f
+        val billAmtPaint = Paint(boldPaint).apply { textSize = 25f }
+        val billAmtRight = Paint(rightBoldPaint).apply { textSize = 25f }
+        canvas.drawText("Bill amount", 48f, y, billAmtPaint)
+        canvas.drawText(CurrencyUtils.formatInr(bill.subtotal, false), (width - 48).toFloat(), y, billAmtRight)
+
+        // Received · Method
         y += 34f
+        val methodLabel = formatBillPaymentMethod(bill)
         val greenPaint = Paint().apply {
-            color = Color.parseColor("#2D6A4F")
-            textSize = 22f
+            color = Color.parseColor("#126F51")
+            textSize = 21f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAntiAlias = true
         }
         val greenRightPaint = Paint(greenPaint).apply { textAlign = Paint.Align.RIGHT }
-        canvas.drawText("Paid Now (Cash/UPI):", 48f, y, greenPaint)
-        canvas.drawText(CurrencyUtils.formatInr(bill.paidAmount), (width - 48).toFloat(), y, greenRightPaint)
+        canvas.drawText("Received · $methodLabel", 48f, y, greenPaint)
+        canvas.drawText(CurrencyUtils.formatInr(bill.paidAmount, false), (width - 48).toFloat(), y, greenRightPaint)
 
+        // Udhari due (Terracotta label, Normal ink amount — never ruby!)
         if (bill.udhariAmount.signum() > 0) {
             y += 34f
-            val redPaint = Paint().apply {
-                color = Color.parseColor("#D90429")
-                textSize = 22f
+            val terracottaPaint = Paint().apply {
+                color = Color.parseColor("#B85014")
+                textSize = 21f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 isAntiAlias = true
             }
-            val redRightPaint = Paint(redPaint).apply { textAlign = Paint.Align.RIGHT }
-            canvas.drawText("Added to Udhari (Credit):", 48f, y, redPaint)
-            canvas.drawText(CurrencyUtils.formatInr(bill.udhariAmount), (width - 48).toFloat(), y, redRightPaint)
+            val dueSuffix = bill.dueDateMillis?.let {
+                " · Due ${SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(it))}"
+            } ?: ""
+            canvas.drawText("Udhari due$dueSuffix", 48f, y, terracottaPaint)
+            canvas.drawText(CurrencyUtils.formatInr(bill.udhariAmount, false), (width - 48).toFloat(), y, rightBoldPaint)
         }
 
-        // Total Outstanding Box
-        y += 40f
-        val udhariBoxPaint = Paint().apply {
-            color = Color.parseColor("#FFF3CD")
-            isAntiAlias = true
-        }
-        val udhariBoxStroke = Paint().apply {
-            color = Color.parseColor("#FFEBAA")
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-            isAntiAlias = true
-        }
-        val boxRect = RectF(48f, y, (width - 48).toFloat(), y + 64f)
-        canvas.drawRoundRect(boxRect, 12f, 12f, udhariBoxPaint)
-        canvas.drawRoundRect(boxRect, 12f, 12f, udhariBoxStroke)
+        // New Udhari Total Box (for customer bills)
+        if (!bill.isWalkInCash) {
+            y += 34f
+            val boxPaint = Paint().apply {
+                color = Color.parseColor("#F0EDE6")
+                isAntiAlias = true
+            }
+            val boxStroke = Paint().apply {
+                color = Color.parseColor("#E3DDD1")
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+                isAntiAlias = true
+            }
+            val boxRect = RectF(48f, y, (width - 48).toFloat(), y + 58f)
+            canvas.drawRoundRect(boxRect, 12f, 12f, boxPaint)
+            canvas.drawRoundRect(boxRect, 12f, 12f, boxStroke)
 
-        val alertTextPaint = Paint().apply {
-            color = Color.parseColor("#856404")
-            textSize = 22f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            isAntiAlias = true
+            canvas.drawText("New udhari total", 64f, y + 37f, boldPaint)
+            canvas.drawText(CurrencyUtils.formatInr(bill.newTotalUdhari, false), (width - 64).toFloat(), y + 37f, rightBoldPaint)
+            y += 66f
         }
-        val alertValPaint = Paint(alertTextPaint).apply {
-            textAlign = Paint.Align.RIGHT
-            color = Color.parseColor("#D90429")
-        }
-        canvas.drawText("Total Outstanding Udhari:", 64f, y + 40f, alertTextPaint)
-        canvas.drawText(CurrencyUtils.formatInr(bill.newTotalUdhari), (width - 64).toFloat(), y + 40f, alertValPaint)
 
         // Footer
-        y += 90f
+        y += 42f
         val footerPaint = Paint().apply {
-            color = Color.parseColor("#6C757D")
+            color = Color.parseColor("#66716B")
             textSize = 18f
             textAlign = Paint.Align.CENTER
             isAntiAlias = true
         }
-        canvas.drawText("Served by: ${bill.staffName}  •  Thank You!", (width / 2).toFloat(), y, footerPaint)
+        canvas.drawText("Served by ${bill.staffName}  •  Thank you!", (width / 2).toFloat(), y, footerPaint)
 
         return bitmap
     }
