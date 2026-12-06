@@ -65,7 +65,8 @@ data class LineCalculationBreakdown(
     val totalKg: BigDecimal,
     val grossAmount: BigDecimal,
     val discountRupees: BigDecimal,
-    val lineTotal: BigDecimal
+    val lineTotal: BigDecimal,
+    val exactLineAmountPaise: BigDecimal = lineTotal.setScale(2, RoundingMode.HALF_UP)
 )
 
 data class BillFinancialSummary(
@@ -74,6 +75,7 @@ data class BillFinancialSummary(
     val billDiscountRupees: BigDecimal,
     val billDiscountPercentApplied: BigDecimal?,
     val gstTaxRupees: BigDecimal,
+    val roundOffRupees: BigDecimal = BigDecimal.ZERO,
     val billAmount: BigDecimal,
     val receivedInput: BigDecimal,
     val effectiveReceived: BigDecimal,
@@ -145,7 +147,7 @@ fun buildBillUnitOptions(
                 shortUnitLabel = "× 5 kg",
                 kgPerUnit = BigDecimal("5"),
                 ratePerUnit = price5Kg,
-                isLooseDecimal = false
+                isLooseDecimal = true
             )
         )
     }
@@ -208,8 +210,8 @@ fun computeLineBreakdown(
         .setScale(0, RoundingMode.HALF_UP)
     val totalKg = unitOption.kgPerUnit.multiply(safeQty)
         .setScale(CurrencyUtils.WEIGHT_SCALE, RoundingMode.HALF_UP)
-    val gross = effectivePrice.multiply(safeQty)
-        .setScale(0, RoundingMode.HALF_UP)
+    val exactGrossPaise = effectivePrice.multiply(safeQty).setScale(2, RoundingMode.HALF_UP)
+    val gross = exactGrossPaise.setScale(0, RoundingMode.HALF_UP)
     val safeDiscountInput = discountValue.max(BigDecimal.ZERO)
     val rawDiscount = when (discountMode) {
         ItemDiscountMode.RUPEE -> safeDiscountInput.setScale(0, RoundingMode.HALF_UP)
@@ -218,6 +220,7 @@ fun computeLineBreakdown(
     }
     val clampedDiscount = rawDiscount.min(gross).max(BigDecimal.ZERO)
     val lineTotal = gross.subtract(clampedDiscount).max(BigDecimal.ZERO)
+    val exactLinePaise = exactGrossPaise.subtract(clampedDiscount).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
     return LineCalculationBreakdown(
         unitOption = unitOption,
         quantity = safeQty,
@@ -225,7 +228,8 @@ fun computeLineBreakdown(
         totalKg = totalKg,
         grossAmount = gross,
         discountRupees = clampedDiscount,
-        lineTotal = lineTotal
+        lineTotal = lineTotal,
+        exactLineAmountPaise = exactLinePaise
     )
 }
 
@@ -249,7 +253,8 @@ fun computeBillSummary(
     customerCreditLimit: BigDecimal = BigDecimal.ZERO,
     autoBlockAtLimit: Boolean = false
 ): BillFinancialSummary {
-    val safeSubtotal = itemsSubtotal.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP)
+    val exactSubtotalPaise = itemsSubtotal.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
+    val safeSubtotal = exactSubtotalPaise.setScale(0, RoundingMode.HALF_UP)
     val safeShipping = shippingRupees.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP)
     val baseBeforeDiscount = safeSubtotal.add(safeShipping)
     val safeDiscountInput = billDiscountValue.max(BigDecimal.ZERO)
@@ -270,6 +275,9 @@ fun computeBillSummary(
         BigDecimal.ZERO
     }
     val billAmount = taxable.add(gstTax).max(BigDecimal.ZERO)
+    val roundOff = safeSubtotal.setScale(2, RoundingMode.HALF_UP)
+        .subtract(exactSubtotalPaise)
+        .let { if (it.compareTo(BigDecimal.ZERO) == 0) BigDecimal.ZERO else it }
 
     val safeReceivedInput = receivedInput.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP)
     val receivedExceedsBill = !isWalkInCash && safeReceivedInput > billAmount
@@ -293,6 +301,7 @@ fun computeBillSummary(
         billDiscountRupees = clampedBillDiscount,
         billDiscountPercentApplied = appliedPercent,
         gstTaxRupees = gstTax,
+        roundOffRupees = roundOff,
         billAmount = billAmount,
         receivedInput = safeReceivedInput,
         effectiveReceived = effectiveReceived,

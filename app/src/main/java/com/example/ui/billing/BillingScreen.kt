@@ -136,7 +136,10 @@ fun BillingScreen(
     repository: CattleFeedRepository,
     currentUser: User?,
     onBack: () -> Unit,
-    billingViewModel: BillingViewModel = viewModel()
+    billingViewModel: BillingViewModel = viewModel(),
+    initialCartLines: List<BillCartLine>? = null,
+    onInitialCartConsumed: () -> Unit = {},
+    onBillSavedSuccess: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -164,6 +167,15 @@ fun BillingScreen(
     val lastSavedSaleIds by billingViewModel.lastSavedSaleIds.collectAsState()
     val lastSavedCustomerId by billingViewModel.lastSavedCustomerId.collectAsState()
     val cartLines = billingViewModel.cartLines
+
+    // Hydrate Bill items card when launched from Calculator -> Convert to Sale (§8)
+    LaunchedEffect(initialCartLines) {
+        if (!initialCartLines.isNullOrEmpty()) {
+            billingViewModel.resetBillForNewEntry()
+            billingViewModel.cartLines.addAll(initialCartLines)
+            onInitialCartConsumed()
+        }
+    }
 
     var screenMode by remember { mutableStateOf(NewSaleBillScreenMode.COMPOSE_BILL) }
     var showSelectCustomerSheet by remember { mutableStateOf(false) }
@@ -247,7 +259,11 @@ fun BillingScreen(
         rateConfigProvider = rateConfigProvider
     )
 
-    val itemsSubtotal = detailedLines.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.third.lineTotal) }
+    val itemsSubtotalExactPaise = detailedLines.fold(BigDecimal.ZERO) { acc, (line, _, breakdown) ->
+        val lineExact = line.exactAmountPaise ?: breakdown.exactLineAmountPaise
+        acc.add(lineExact)
+    }
+    val itemsSubtotal = itemsSubtotalExactPaise
     val validLineCount = detailedLines.count { it.third.quantity > BigDecimal.ZERO }
     val hasZeroPriceLine = detailedLines.any { it.third.quantity > BigDecimal.ZERO && it.third.effectiveUnitPrice <= BigDecimal.ZERO }
 
@@ -428,12 +444,15 @@ fun BillingScreen(
                         lineTotal = breakdown.lineTotal
                     )
                 }
+                val billDataWithRoundOff = billData.copy(
+                    roundOffAmount = billSummary.roundOffRupees
+                )
                 BillExtraMetaStore.save(
                     context = context,
                     meta = StoredBillExtraMeta(
-                        billNumber = billData.billNumber,
+                        billNumber = billDataWithRoundOff.billNumber,
                         customerId = targetCustomer.id,
-                        billDateMillis = billData.date,
+                        billDateMillis = billDataWithRoundOff.date,
                         itemsSubtotal = billSummary.itemsSubtotal,
                         shippingRupees = billSummary.shippingRupees,
                         billDiscountRupees = billSummary.billDiscountRupees,
@@ -444,6 +463,7 @@ fun BillingScreen(
                         privateNotes = privateNotes.trim(),
                         notePhotoUri = notePhotoUri,
                         isWalkInCash = isWalkInCash,
+                        roundOffRupees = billSummary.roundOffRupees,
                         lines = storedLineMetas
                     )
                 )
@@ -479,7 +499,8 @@ fun BillingScreen(
                 }
 
                 val savedIds = createdSales.map { it.id }
-                billingViewModel.setGeneratedBill(billData, savedIds, targetCustomer.id)
+                billingViewModel.setGeneratedBill(billDataWithRoundOff, savedIds, targetCustomer.id)
+                onBillSavedSuccess()
                 screenMode = NewSaleBillScreenMode.BILL_PREVIEW
                 isSaving = false
             } catch (e: Exception) {
@@ -1298,6 +1319,13 @@ fun BillingScreen(
                                             InlineBreakdownRow(
                                                 tr("+ GST (5%)", "+ GST (5%)"),
                                                 CurrencyUtils.formatInr(billSummary.gstTaxRupees, false)
+                                            )
+                                        }
+                                        if (billSummary.roundOffRupees.compareTo(BigDecimal.ZERO) != 0) {
+                                            val sign = if (billSummary.roundOffRupees > BigDecimal.ZERO) "+ " else "− "
+                                            InlineBreakdownRow(
+                                                tr("Round off", "राउंड ऑफ"),
+                                                "$sign${CurrencyUtils.formatInr(billSummary.roundOffRupees.abs(), true)}"
                                             )
                                         }
                                         HorizontalDivider(thickness = 1.dp, color = KwBorder)

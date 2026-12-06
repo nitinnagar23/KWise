@@ -24,18 +24,25 @@ data class BillCartLine(
     val discountMode: ItemDiscountMode = ItemDiscountMode.RUPEE,
     val discountValueStr: String = "",
     val snapshotUnitRate: BigDecimal? = null,
-    val soldDespiteZeroStock: Boolean = false
+    val soldDespiteZeroStock: Boolean = false,
+    val exactAmountPaise: BigDecimal? = null
 )
 
 @Composable
 fun NewBillScreen(
     repository: CattleFeedRepository,
     currentUser: User?,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialCartLines: List<BillCartLine>? = null,
+    onInitialCartConsumed: () -> Unit = {},
+    onBillSavedSuccess: () -> Unit = {}
 ) {
     BillingScreen(
         repository = repository,
         currentUser = currentUser,
-        onBack = onBack
+        onBack = onBack,
+        initialCartLines = initialCartLines,
+        onInitialCartConsumed = onInitialCartConsumed,
+        onBillSavedSuccess = onBillSavedSuccess
     )
 }

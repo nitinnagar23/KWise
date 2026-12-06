@@ -257,18 +257,20 @@ class BillingViewModel : ViewModel() {
                 )
             }
             BillUnitType.FIVE_KG -> {
-                val intPacks = safeQty.setScale(0, RoundingMode.HALF_UP).toInt().coerceAtLeast(0)
+                val totalKg = safeQty.multiply(BigDecimal("5")).stripTrailingZeros().toPlainString()
                 line.copy(
-                    unitQtyStr = intPacks.toString(),
+                    unitQtyStr = qtyStr,
                     bagsCount = 0,
-                    looseKgStr = BigDecimal(intPacks * 5).toPlainString()
+                    looseKgStr = totalKg,
+                    exactAmountPaise = null
                 )
             }
             BillUnitType.ONE_KG -> {
                 line.copy(
                     unitQtyStr = qtyStr,
                     bagsCount = 0,
-                    looseKgStr = qtyStr
+                    looseKgStr = qtyStr,
+                    exactAmountPaise = null
                 )
             }
         }

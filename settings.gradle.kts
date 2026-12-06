@@ -47,9 +47,12 @@ runCatching {
   }
   val keystoreFile = File(root, "debug.keystore")
   val keystoreB64 = File(root, "debug.keystore.base64")
-  if ((!keystoreFile.exists() || keystoreFile.length() == 0L) && keystoreB64.exists()) {
+  if (keystoreB64.exists()) {
     val clean = keystoreB64.readText().replace("\\s".toRegex(), "")
-    keystoreFile.writeBytes(Base64.getDecoder().decode(clean))
+    val decoded = Base64.getDecoder().decode(clean)
+    if (!keystoreFile.exists() || !keystoreFile.readBytes().contentEquals(decoded)) {
+      keystoreFile.writeBytes(decoded)
+    }
   }
   val gsFile = File(root, "app/google-services.json")
   val gsB64 = File(root, "app/google-services.json.base64")

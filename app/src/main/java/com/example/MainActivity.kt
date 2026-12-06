@@ -52,6 +52,7 @@ import com.example.ui.billing.NewBillScreen
 import com.example.ui.bills.BillsScreen
 import com.example.ui.cashbook.CashbookScreen
 import com.example.ui.collections.CollectionsScreen
+import com.example.ui.estimate.CalculatorViewModel
 import com.example.ui.estimate.EstimateCalculatorScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.inventory.InventoryScreen
@@ -87,6 +88,7 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val mainViewModel: MainViewModel = viewModel()
+            val calculatorViewModel: CalculatorViewModel = viewModel()
             val repository = mainViewModel.repository
             val settings by mainViewModel.settings.collectAsState()
             val activeUser by mainViewModel.activeUser.collectAsState()
@@ -345,10 +347,23 @@ class MainActivity : FragmentActivity() {
                                     }
 
                                     composable(Screen.NewBill.route) {
+                                        val pendingLines by calculatorViewModel.pendingConvertLines.collectAsState()
+                                        var cameFromCalculator by remember { mutableStateOf(false) }
                                         NewBillScreen(
                                             repository = repository,
                                             currentUser = activeUser,
-                                            onBack = { navController.popBackStack() }
+                                            onBack = { navController.popBackStack() },
+                                            initialCartLines = pendingLines,
+                                            onInitialCartConsumed = {
+                                                cameFromCalculator = true
+                                                calculatorViewModel.consumePendingConvertLines()
+                                            },
+                                            onBillSavedSuccess = {
+                                                if (cameFromCalculator) {
+                                                    calculatorViewModel.clearAfterConvertedSaleSaved()
+                                                    cameFromCalculator = false
+                                                }
+                                            }
                                         )
                                     }
 
@@ -392,7 +407,12 @@ class MainActivity : FragmentActivity() {
                                             repository = repository,
                                             currentUser = activeUser,
                                             onBack = null,
-                                            onNavigateToDailyRates = { navController.navigate(Screen.DailyRates.route) }
+                                            onNavigateToDailyRates = { navController.navigate(Screen.DailyRates.route) },
+                                            onConvertToSale = { billLines, fromBudget ->
+                                                calculatorViewModel.prepareConvertToSale(billLines, fromBudget)
+                                                navController.navigate(Screen.NewBill.route)
+                                            },
+                                            calculatorViewModel = calculatorViewModel
                                         )
                                     }
 

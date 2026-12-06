@@ -228,7 +228,8 @@ object BillGenerator {
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
         val hasBreakdown = bill.shippingCharge.signum() > 0 ||
             bill.billDiscountAmount.signum() > 0 ||
-            bill.gstTaxAmount.signum() > 0
+            bill.gstTaxAmount.signum() > 0 ||
+            bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0
         if (hasBreakdown) {
             sb.appendLine("Items: ${CurrencyUtils.formatInr(bill.itemsSubtotal, false)}")
             if (bill.shippingCharge.signum() > 0) {
@@ -240,6 +241,10 @@ object BillGenerator {
             }
             if (bill.gstTaxAmount.signum() > 0) {
                 sb.appendLine("+ GST: ${CurrencyUtils.formatInr(bill.gstTaxAmount, false)}")
+            }
+            if (bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0) {
+                val sign = if (bill.roundOffAmount > BigDecimal.ZERO) "+ " else "− "
+                sb.appendLine("Round off: $sign${CurrencyUtils.formatInr(bill.roundOffAmount.abs(), true)}")
             }
             sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
         }
@@ -302,11 +307,13 @@ object BillGenerator {
         val width = 720
         val hasBreakdown = bill.shippingCharge.signum() > 0 ||
             bill.billDiscountAmount.signum() > 0 ||
-            bill.gstTaxAmount.signum() > 0
+            bill.gstTaxAmount.signum() > 0 ||
+            bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0
         val extraLines = (if (hasBreakdown) 1 else 0) +
             (if (bill.shippingCharge.signum() > 0) 1 else 0) +
             (if (bill.billDiscountAmount.signum() > 0) 1 else 0) +
             (if (bill.gstTaxAmount.signum() > 0) 1 else 0) +
+            (if (bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0) 1 else 0) +
             (if (bill.udhariAmount.signum() > 0) 1 else 0) +
             (if (!bill.isWalkInCash) 2 else 0)
         val baseHeight = 560 + (extraLines * 36)
@@ -460,6 +467,12 @@ object BillGenerator {
                 canvas.drawText("+ GST", 48f, y, secondaryPaint)
                 canvas.drawText(CurrencyUtils.formatInr(bill.gstTaxAmount, false), (width - 48).toFloat(), y, rightBoldPaint)
             }
+            if (bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0) {
+                y += 30f
+                val sign = if (bill.roundOffAmount > BigDecimal.ZERO) "+ " else "− "
+                canvas.drawText("Round off", 48f, y, secondaryPaint)
+                canvas.drawText("$sign${CurrencyUtils.formatInr(bill.roundOffAmount.abs(), true)}", (width - 48).toFloat(), y, rightBoldPaint)
+            }
             y += 18f
             canvas.drawLine(48f, y, (width - 48).toFloat(), y, linePaint)
         }
@@ -531,6 +544,180 @@ object BillGenerator {
             isAntiAlias = true
         }
         canvas.drawText("Served by ${bill.staffName}  •  Thank you!", (width / 2).toFloat(), y, footerPaint)
+
+        return bitmap
+    }
+
+    data class EstimateShareItem(
+        val name: String,
+        val detailLine: String,
+        val weightDisplay: String,
+        val amountDisplay: String
+    )
+
+    /**
+     * Calculator Guidelines v1.0 §8 — Share an ESTIMATE (not a bill):
+     * Labeled "Estimate" with date, items with weight and price, and total.
+     * Contains NO bill number, customer, payment, or udhari.
+     */
+    fun generateEstimateText(
+        shopName: String,
+        dateMillis: Long,
+        items: List<EstimateShareItem>,
+        totalWeightDisplay: String,
+        totalAmountDisplay: String
+    ): String {
+        val displayShop = shopName.trim().ifBlank { "KhataWise" }
+        val dateStr = formatShortDate(dateMillis)
+        val sb = StringBuilder()
+        sb.appendLine("*$displayShop — Estimate*")
+        sb.appendLine("Date: $dateStr")
+        sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
+        items.forEachIndexed { idx, item ->
+            sb.appendLine("${idx + 1}. *${item.name.trim()}*")
+            sb.appendLine("   ${item.detailLine} (${item.weightDisplay}) = *${item.amountDisplay}*")
+        }
+        sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
+        sb.appendLine("Total weight: *$totalWeightDisplay*")
+        sb.appendLine("Total estimate: *$totalAmountDisplay*")
+        return sb.toString().trimEnd()
+    }
+
+    fun shareEstimateText(
+        context: Context,
+        shopName: String,
+        dateMillis: Long,
+        items: List<EstimateShareItem>,
+        totalWeightDisplay: String,
+        totalAmountDisplay: String
+    ) {
+        val text = generateEstimateText(
+            shopName = shopName,
+            dateMillis = dateMillis,
+            items = items,
+            totalWeightDisplay = totalWeightDisplay,
+            totalAmountDisplay = totalAmountDisplay
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${shopName.ifBlank { "KhataWise" }} Estimate")
+            putExtra(Intent.EXTRA_TEXT, text)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(intent, "Share estimate")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        safeStartActivity(context, chooser, "No app found to share estimate")
+    }
+
+    fun shareEstimatePicture(
+        context: Context,
+        shopName: String,
+        dateMillis: Long,
+        items: List<EstimateShareItem>,
+        totalWeightDisplay: String,
+        totalAmountDisplay: String
+    ) {
+        val displayShop = shopName.trim().ifBlank { "KhataWise" }
+        val bitmap = renderEstimateBitmap(
+            shopName = displayShop,
+            dateMillis = dateMillis,
+            items = items,
+            totalWeightDisplay = totalWeightDisplay,
+            totalAmountDisplay = totalAmountDisplay
+        )
+        val imageUri = saveBitmapToCache(context, bitmap, "estimate_${dateMillis}.png")
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, imageUri)
+            putExtra(Intent.EXTRA_TEXT, "$displayShop Estimate · $totalAmountDisplay")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(intent, "Share estimate picture")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        safeStartActivity(context, chooser, "No app found to share estimate picture")
+    }
+
+    private fun renderEstimateBitmap(
+        shopName: String,
+        dateMillis: Long,
+        items: List<EstimateShareItem>,
+        totalWeightDisplay: String,
+        totalAmountDisplay: String
+    ): Bitmap {
+        val width = 720
+        val height = 390 + (items.size * 76)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        canvas.drawColor(Color.parseColor("#F7F4EE"))
+        val cardPaint = Paint().apply { color = Color.WHITE; isAntiAlias = true }
+        canvas.drawRoundRect(RectF(24f, 24f, (width - 24).toFloat(), (height - 24).toFloat()), 20f, 20f, cardPaint)
+
+        val headerPaint = Paint().apply { color = Color.parseColor("#0A5C44"); isAntiAlias = true }
+        canvas.drawRoundRect(RectF(24f, 24f, (width - 24).toFloat(), 140f), 20f, 20f, headerPaint)
+        canvas.drawRect(24f, 120f, (width - 24).toFloat(), 140f, headerPaint)
+
+        val titlePaint = Paint().apply {
+            color = Color.WHITE
+            textSize = 30f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(shopName.uppercase(Locale.getDefault()).take(26), (width / 2).toFloat(), 80f, titlePaint)
+
+        val subPaint = Paint().apply {
+            color = Color.parseColor("#D9B675")
+            textSize = 19f
+            typeface = Typeface.DEFAULT_BOLD
+            isAntiAlias = true
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("ESTIMATE", (width / 2).toFloat(), 114f, subPaint)
+
+        val boldPaint = Paint().apply {
+            color = Color.parseColor("#141F1A")
+            textSize = 22f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val secondaryPaint = Paint().apply {
+            color = Color.parseColor("#4D5B54")
+            textSize = 18f
+            isAntiAlias = true
+        }
+        val rightPaint = Paint(secondaryPaint).apply { textAlign = Paint.Align.RIGHT }
+        val rightBoldPaint = Paint(boldPaint).apply { textAlign = Paint.Align.RIGHT }
+        val linePaint = Paint().apply { color = Color.parseColor("#E3DDD1"); strokeWidth = 2f }
+
+        var y = 182f
+        canvas.drawText("Estimate", 48f, y, boldPaint)
+        canvas.drawText(formatShortDate(dateMillis), (width - 48).toFloat(), y, rightPaint)
+
+        y += 22f
+        canvas.drawLine(48f, y, (width - 48).toFloat(), y, linePaint)
+
+        items.forEach { item ->
+            y += 38f
+            canvas.drawText(item.name.trim().take(36), 48f, y, boldPaint)
+            canvas.drawText(item.amountDisplay, (width - 48).toFloat(), y, rightBoldPaint)
+            y += 24f
+            canvas.drawText("${item.detailLine} · ${item.weightDisplay}", 48f, y, secondaryPaint)
+        }
+
+        y += 26f
+        canvas.drawLine(48f, y, (width - 48).toFloat(), y, linePaint)
+
+        y += 38f
+        canvas.drawText("Total weight", 48f, y, secondaryPaint)
+        canvas.drawText(totalWeightDisplay, (width - 48).toFloat(), y, rightBoldPaint)
+
+        y += 38f
+        val totalPaint = Paint(boldPaint).apply { textSize = 26f }
+        val totalRightPaint = Paint(rightBoldPaint).apply { textSize = 26f }
+        canvas.drawText("Total", 48f, y, totalPaint)
+        canvas.drawText(totalAmountDisplay, (width - 48).toFloat(), y, totalRightPaint)
 
         return bitmap
     }

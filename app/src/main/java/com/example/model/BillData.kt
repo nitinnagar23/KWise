@@ -37,5 +37,6 @@ data class BillData(
     val paymentMode: String = "CASH",
     val dueDateMillis: Long? = null,
     val customerFatherName: String = "",
-    val isWalkInCash: Boolean = false
+    val isWalkInCash: Boolean = false,
+    val roundOffAmount: BigDecimal = BigDecimal.ZERO
 )

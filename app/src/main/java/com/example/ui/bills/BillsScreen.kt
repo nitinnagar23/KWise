@@ -330,7 +330,8 @@ fun UnifiedBillInspectorOverlay(
                     paymentMode = extraMeta?.paymentMethod ?: currentSale.paymentMode,
                     dueDateMillis = extraMeta?.dueDateMillis ?: customer?.promiseDate,
                     customerFatherName = if (isWalkIn) "" else (customer?.fatherName ?: ""),
-                    isWalkInCash = isWalkIn
+                    isWalkInCash = isWalkIn,
+                    roundOffAmount = extraMeta?.roundOffRupees ?: BigDecimal.ZERO
                 )
             }
 

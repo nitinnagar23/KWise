@@ -801,7 +801,8 @@ fun AddItemsSheet(
     onIncrementProduct: (Product, Boolean) -> Unit,
     onDecrementProduct: (Product) -> Unit,
     onEditProductLine: (Product, Boolean) -> Unit, // (product, autoFocusPrice)
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isEstimateMode: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
@@ -1051,11 +1052,11 @@ fun AddItemsSheet(
                                                         // Guidelines §5: tapping Add opens Edit Item Line with price focused — never add silently at ₹0
                                                         onEditProductLine(prod, true)
                                                     }
-                                                    isOutOfStock -> {
+                                                    isOutOfStock && !isEstimateMode -> {
                                                         zeroStockConfirmProductId = prod.id
                                                     }
                                                     else -> {
-                                                        onIncrementProduct(prod, false)
+                                                        onIncrementProduct(prod, isOutOfStock)
                                                     }
                                                 }
                                             },
@@ -1156,10 +1157,17 @@ fun AddItemsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    val countText = tr(
-                        "${formatCountPlural(cartLines.size, "item", "items")} in bill",
-                        "बिल में ${cartLines.size} सामान"
-                    )
+                    val countText = if (isEstimateMode) {
+                        tr(
+                            formatCountPlural(cartLines.size, "item", "items"),
+                            "${cartLines.size} सामान"
+                        )
+                    } else {
+                        tr(
+                            "${formatCountPlural(cartLines.size, "item", "items")} in bill",
+                            "बिल में ${cartLines.size} सामान"
+                        )
+                    }
                     Text(
                         text = countText,
                         style = TextStyle(
@@ -1207,7 +1215,8 @@ fun EditItemLineSheet(
     autoFocusPrice: Boolean,
     onSaveLine: (BillCartLine) -> Unit,
     onRemoveLine: (() -> Unit)?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isEstimateMode: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val unitOptions = remember(product.id, rateConfig) { buildBillUnitOptions(product, rateConfig) }
@@ -1443,7 +1452,19 @@ fun EditItemLineSheet(
                         modifier = Modifier.testTag("edit_line_price_input")
                     )
                     val rateHelper = if (activeOption.ratePerUnit > BigDecimal.ZERO) {
-                        if (canOverrideRate) {
+                        if (isEstimateMode) {
+                            if (canOverrideRate) {
+                                tr(
+                                    "Today's rate: ${CurrencyUtils.formatInr(activeOption.ratePerUnit)}. Change it only for this estimate.",
+                                    "आज का भाव: ${CurrencyUtils.formatInr(activeOption.ratePerUnit)}। केवल इस पर्चे के लिए बदलें।"
+                                )
+                            } else {
+                                tr(
+                                    "Today's rate: ${CurrencyUtils.formatInr(activeOption.ratePerUnit)} (Admin only to override).",
+                                    "आज का भाव: ${CurrencyUtils.formatInr(activeOption.ratePerUnit)} (भाव केवल एडमिन बदल सकते हैं)।"
+                                )
+                            }
+                        } else if (canOverrideRate) {
                             tr(
                                 "Today's rate: ${CurrencyUtils.formatInr(activeOption.ratePerUnit)}. Change it only for this bill.",
                                 "आज का भाव: ${CurrencyUtils.formatInr(activeOption.ratePerUnit)}। केवल इस बिल के लिए बदलें।"
@@ -1454,6 +1475,8 @@ fun EditItemLineSheet(
                                 "आज का भाव: ${CurrencyUtils.formatInr(activeOption.ratePerUnit)} (भाव केवल एडमिन बदल सकते हैं)।"
                             )
                         }
+                    } else if (isEstimateMode) {
+                        tr("Price not set in Today's Rates. Enter price for this estimate.", "आज के भाव में रेट नहीं है। इस पर्चे का भाव दर्ज करें।")
                     } else {
                         tr("Price not set in Today's Rates. Enter sale price for this bill.", "आज के भाव में रेट नहीं है। इस बिल का भाव दर्ज करें।")
                     }

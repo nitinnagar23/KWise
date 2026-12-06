@@ -187,7 +187,8 @@ fun BillPreviewScreen(
 
     val hasAnyBreakdownExtra = bill.shippingCharge > BigDecimal.ZERO ||
         bill.billDiscountAmount > BigDecimal.ZERO ||
-        bill.gstTaxAmount > BigDecimal.ZERO
+        bill.gstTaxAmount > BigDecimal.ZERO ||
+        bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0
 
     val hasOverflowOptions = !isCancelled && (onReturnItems != null || onDeleteBill != null)
 
@@ -672,6 +673,13 @@ fun BillPreviewScreen(
                                 PreviewAmountRow(
                                     label = tr("+ GST", "+ GST"),
                                     value = CurrencyUtils.formatInr(bill.gstTaxAmount, false)
+                                )
+                            }
+                            if (bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0) {
+                                val sign = if (bill.roundOffAmount > BigDecimal.ZERO) "+ " else "− "
+                                PreviewAmountRow(
+                                    label = tr("Round off", "राउंड ऑफ"),
+                                    value = "$sign${CurrencyUtils.formatInr(bill.roundOffAmount.abs(), true)}"
                                 )
                             }
                             HorizontalDivider(thickness = 1.dp, color = KwBorder)

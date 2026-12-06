@@ -35,6 +35,7 @@ data class StoredBillExtraMeta(
     val privateNotes: String = "",
     val notePhotoUri: String? = null,
     val isWalkInCash: Boolean = false,
+    val roundOffRupees: BigDecimal = BigDecimal.ZERO,
     val lines: List<StoredBillLineMeta> = emptyList()
 )
 
@@ -69,6 +70,7 @@ object BillExtraMetaStore {
                     put("notePhotoUri", meta.notePhotoUri)
                 }
                 put("isWalkInCash", meta.isWalkInCash)
+                put("roundOffRupees", meta.roundOffRupees.toPlainString())
                 val arr = JSONArray()
                 meta.lines.forEach { l ->
                     arr.put(
@@ -141,6 +143,7 @@ object BillExtraMetaStore {
                 privateNotes = obj.optString("privateNotes", ""),
                 notePhotoUri = obj.optString("notePhotoUri", "").takeIf { it.isNotBlank() },
                 isWalkInCash = obj.optBoolean("isWalkInCash", false),
+                roundOffRupees = obj.optString("roundOffRupees", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO,
                 lines = parsedLines
             )
         } catch (_: Throwable) {
