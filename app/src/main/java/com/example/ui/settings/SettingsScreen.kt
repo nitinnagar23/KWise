@@ -536,7 +536,7 @@ fun SettingsScreen(
             add(
                 SettingsHubTile(
                     id = "customers",
-                    title = tr("Customers", "ग्राहक सूची"),
+                    title = tr("Contacts", "संपर्क"),
                     subtitle = "${customers.count { !it.isDeleted }} ${tr("customers", "ग्राहक")}",
                     icon = Icons.Default.People,
                     iconTint = greenIconTint,

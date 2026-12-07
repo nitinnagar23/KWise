@@ -1053,6 +1053,8 @@ fun BillSummaryCard(
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = primaryBadgeText,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                         )
                     }
@@ -1067,6 +1069,8 @@ fun BillSummaryCard(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = BillsEditedText,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                             )
                         }
@@ -1148,8 +1152,8 @@ private fun BillDetailAndAuditScreen(
         isCancelled -> Triple("Cancelled", BillsRedSoft, BillsRed)
         isReturned -> Triple("Returned", BillsAmberSoft, BillsAmber)
         billUdhari.compareTo(BigDecimal.ZERO) == 0 -> Triple("Paid · Cash", BillsGreenSoft, BillsGreen)
-        billPaid > BigDecimal.ZERO -> Triple("Part udhari", BillsRedSoft, BillsRed)
-        else -> Triple("Udhari", BillsRedSoft, BillsRed)
+        billPaid > BigDecimal.ZERO -> Triple("Part udhari", com.example.ui.theme.KwUdhariPillBg, com.example.ui.theme.KwUdhari)
+        else -> Triple("Udhari", com.example.ui.theme.KwUdhariPillBg, com.example.ui.theme.KwUdhari)
     }
 
     val billDataForShare = remember(siblingItems, customer, productMap, shortBillNo, billTotal, billPaid, billUdhari, currentUser) {
@@ -1735,7 +1739,7 @@ private fun customerInitials(name: String): String {
     }
 }
 
-private fun formatSaleItemQuantity(quantityKg: BigDecimal, product: Product?): String {
+internal fun formatSaleItemQuantity(quantityKg: BigDecimal, product: Product?): String {
     if (product != null && !product.isLooseOnly && product.kgPerBag > BigDecimal.ZERO) {
         val bags = quantityKg.divide(product.kgPerBag, 0, RoundingMode.DOWN).toInt()
         val remainder = quantityKg.subtract(product.kgPerBag.multiply(BigDecimal(bags)))

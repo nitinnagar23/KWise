@@ -66,6 +66,14 @@ data class Customer(
                 }
             } catch (_: Throwable) {
             }
+            // Fallback regex parsing when running in non-Android JVM unit tests where org.json is stubbed
+            val phoneObjRegex = Regex("""\{\s*"number"\s*:\s*"([^"]+)"(?:\s*,\s*"tag"\s*:\s*"([^"]*)")?\s*\}""")
+            val parsedFallback = phoneObjRegex.findAll(trimmed).mapNotNull { match ->
+                val num = match.groupValues[1].trim()
+                val tag = match.groupValues.getOrNull(2)?.trim().orEmpty().ifBlank { "Self" }
+                if (num.isNotBlank()) TaggedMobileNumber(num, tag) else null
+            }.toList()
+            if (parsedFallback.isNotEmpty()) return parsedFallback
         }
         return if (phone.isNotBlank()) {
             listOf(TaggedMobileNumber(phone.trim(), "Self"))
@@ -147,7 +155,7 @@ data class Customer(
             promisedAmount: BigDecimal? = null,
             openingUdhari: BigDecimal = BigDecimal.ZERO
         ): String {
-            return try {
+            try {
                 val root = JSONObject()
                 val arr = JSONArray()
                 for (item in phones.filter { it.number.isNotBlank() }) {
@@ -169,23 +177,31 @@ data class Customer(
                 if (openingUdhari.compareTo(BigDecimal.ZERO) != 0) {
                     root.put("openingUdhari", openingUdhari.stripTrailingZeros().toPlainString())
                 }
-                root.toString()
+                val serialized = root.toString()
+                if (!serialized.isNullOrBlank() && serialized.startsWith("{")) {
+                    return serialized
+                }
             } catch (_: Throwable) {
-                val parts = mutableListOf<String>()
-                parts.add(""""autoBlockAtLimit":$autoBlockAtLimit""")
-                parts.add(""""blockUdhariNow":$blockUdhariNow""")
-                parts.add(""""reminderChannel":"${reminderChannel.ifBlank { "WhatsApp" }}"""")
-                if (notes.isNotBlank()) {
-                    parts.add(""""notes":"${notes.trim().replace("\"", "\\\"")}"""")
-                }
-                if (promisedAmount != null && promisedAmount > BigDecimal.ZERO) {
-                    parts.add(""""promisedAmount":"${promisedAmount.stripTrailingZeros().toPlainString()}"""")
-                }
-                if (openingUdhari.compareTo(BigDecimal.ZERO) != 0) {
-                    parts.add(""""openingUdhari":"${openingUdhari.stripTrailingZeros().toPlainString()}"""")
-                }
-                "{${parts.joinToString(",")}}"
             }
+            val validPhones = phones.filter { it.number.isNotBlank() }
+            val phonesArrayJson = validPhones.joinToString(prefix = "[", postfix = "]") {
+                """{"number":"${it.number.trim().replace("\"", "\\\"")}","tag":"${it.tag.ifBlank { "Self" }.replace("\"", "\\\"")}"}"""
+            }
+            val parts = mutableListOf<String>()
+            parts.add(""""phones":$phonesArrayJson""")
+            parts.add(""""autoBlockAtLimit":$autoBlockAtLimit""")
+            parts.add(""""blockUdhariNow":$blockUdhariNow""")
+            parts.add(""""reminderChannel":"${reminderChannel.ifBlank { "WhatsApp" }}"""")
+            if (notes.isNotBlank()) {
+                parts.add(""""notes":"${notes.trim().replace("\"", "\\\"")}"""")
+            }
+            if (promisedAmount != null && promisedAmount > BigDecimal.ZERO) {
+                parts.add(""""promisedAmount":"${promisedAmount.stripTrailingZeros().toPlainString()}"""")
+            }
+            if (openingUdhari.compareTo(BigDecimal.ZERO) != 0) {
+                parts.add(""""openingUdhari":"${openingUdhari.stripTrailingZeros().toPlainString()}"""")
+            }
+            return "{${parts.joinToString(",")}}"
         }
     }
 }
