@@ -151,8 +151,9 @@ fun OfflineAndSyncBanner(
                     .fillMaxWidth()
                     .testTag("banner_offline"),
                 shape = RoundedCornerShape(16.dp),
-                color = kw(0xFFFFFBEB),
-                border = BorderStroke(1.dp, kw(0xFFFDE68A))
+                color = com.example.ui.theme.KwCard,
+                border = BorderStroke(1.dp, com.example.ui.theme.KwBorder),
+                shadowElevation = 0.dp
             ) {
                 Row(
                     modifier = Modifier
@@ -164,15 +165,15 @@ fun OfflineAndSyncBanner(
                     Icon(
                         imageVector = Icons.Outlined.WifiOff,
                         contentDescription = null,
-                        tint = StateAmberText,
-                        modifier = Modifier.size(22.dp)
+                        tint = com.example.ui.theme.KwTextSecondary,
+                        modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = tr("You're offline", "आप ऑफ़लाइन हैं"),
-                            fontSize = 15.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = StateAmberText
+                            color = com.example.ui.theme.KwText
                         )
                         Text(
                             text = tr(
@@ -180,7 +181,7 @@ fun OfflineAndSyncBanner(
                                 "बिल इस फ़ोन में सेव हो रहे हैं और बाद में सिंक होंगे।"
                             ),
                             fontSize = 13.sp,
-                            color = StateAmberText.copy(alpha = 0.85f)
+                            color = com.example.ui.theme.KwTextSecondary
                         )
                     }
                 }
@@ -194,8 +195,9 @@ fun OfflineAndSyncBanner(
                     .fillMaxWidth()
                     .testTag("banner_syncing"),
                 shape = RoundedCornerShape(16.dp),
-                color = kw(0xFFEFF6FF),
-                border = BorderStroke(1.dp, kw(0xFFBFDBFE))
+                color = com.example.ui.theme.KwUdhariPillBg,
+                border = BorderStroke(1.dp, com.example.ui.theme.KwUdhariPillBorder),
+                shadowElevation = 0.dp
             ) {
                 Column(
                     modifier = Modifier
@@ -219,7 +221,7 @@ fun OfflineAndSyncBanner(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = null,
-                            tint = kw(0xFF1E40AF),
+                            tint = com.example.ui.theme.KwUdhari,
                             modifier = Modifier
                                 .size(20.dp)
                                 .rotate(angle)
@@ -229,26 +231,25 @@ fun OfflineAndSyncBanner(
                                 "Syncing $countLabel changes...",
                                 "$countLabel बदलाव सिंक हो रहे हैं..."
                             ),
-                            fontSize = 15.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = kw(0xFF1E3A8A)
+                            color = com.example.ui.theme.KwText
                         )
                     }
 
-                    // Progress bar track
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(kw(0xFFDBEAFE))
+                            .background(com.example.ui.theme.KwRaised)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.58f)
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(kw(0xFF1D4ED8))
+                                .background(com.example.ui.theme.KwUdhari)
                         )
                     }
                 }
@@ -256,14 +257,15 @@ fun OfflineAndSyncBanner(
         }
 
         SyncBannerKind.SYNC_FAILED -> {
-            // Guidelines v2.1 §1 #3: Ruby is strictly overdue money; errors/retries use terracotta.
+            // Ruby is strictly overdue money; sync errors/retries use terracotta.
             Surface(
                 modifier = modifier
                     .fillMaxWidth()
                     .testTag("banner_sync_failed"),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = com.example.ui.theme.KwUdhariPillBg,
-                border = BorderStroke(1.dp, com.example.ui.theme.KwUdhariPillBorder)
+                border = BorderStroke(1.dp, com.example.ui.theme.KwUdhariPillBorder),
+                shadowElevation = 0.dp
             ) {
                 Row(
                     modifier = Modifier
@@ -281,12 +283,12 @@ fun OfflineAndSyncBanner(
                             imageVector = Icons.Outlined.WarningAmber,
                             contentDescription = null,
                             tint = com.example.ui.theme.KwUdhari,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = tr("Couldn't sync", "सिंक नहीं हो सका"),
-                                fontSize = 15.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = com.example.ui.theme.KwText
                             )
@@ -308,14 +310,17 @@ fun OfflineAndSyncBanner(
                         shape = RoundedCornerShape(50),
                         color = com.example.ui.theme.KwRaised,
                         border = BorderStroke(1.dp, com.example.ui.theme.KwBorderStrong),
+                        shadowElevation = 0.dp,
                         modifier = Modifier.testTag("banner_sync_retry_btn")
                     ) {
                         Text(
                             text = tr("Retry", "पुनः प्रयास"),
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = com.example.ui.theme.KwText,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
                     }
                 }
@@ -328,8 +333,9 @@ fun OfflineAndSyncBanner(
                     .fillMaxWidth()
                     .testTag("banner_back_online"),
                 shape = RoundedCornerShape(16.dp),
-                color = kw(0xFFE6F7EE),
-                border = BorderStroke(1.dp, kw(0xFFBBF7D0))
+                color = com.example.ui.theme.KwClearPillBg,
+                border = BorderStroke(1.dp, com.example.ui.theme.KwClearPillBorder),
+                shadowElevation = 0.dp
             ) {
                 Row(
                     modifier = Modifier
@@ -341,17 +347,15 @@ fun OfflineAndSyncBanner(
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = null,
-                        tint = StateBrandGreen,
+                        tint = com.example.ui.theme.KwClear,
                         modifier = Modifier.size(20.dp)
                     )
-                    Column {
-                        Text(
-                            text = tr("Back online · All synced", "वापस ऑनलाइन · सब सिंक हो गया"),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = kw(0xFF064E3B)
-                        )
-                    }
+                    Text(
+                        text = tr("Back online · All synced", "वापस ऑनलाइन · सब सिंक हो गया"),
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = com.example.ui.theme.KwClear
+                    )
                 }
             }
         }
@@ -362,8 +366,9 @@ fun OfflineAndSyncBanner(
                     .fillMaxWidth()
                     .testTag("banner_backup_reminder"),
                 shape = RoundedCornerShape(16.dp),
-                color = kw(0xFFFFFBEB),
-                border = BorderStroke(1.dp, kw(0xFFFDE68A))
+                color = com.example.ui.theme.KwCard,
+                border = BorderStroke(1.dp, com.example.ui.theme.KwBorder),
+                shadowElevation = 0.dp
             ) {
                 Row(
                     modifier = Modifier
@@ -380,8 +385,8 @@ fun OfflineAndSyncBanner(
                         Icon(
                             imageVector = Icons.Outlined.CloudQueue,
                             contentDescription = null,
-                            tint = StateAmberText,
-                            modifier = Modifier.size(22.dp)
+                            tint = com.example.ui.theme.KwGoldText,
+                            modifier = Modifier.size(21.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -389,14 +394,14 @@ fun OfflineAndSyncBanner(
                                     "Last backup $lastBackupDaysAgo days ago",
                                     "पिछला बैकअप $lastBackupDaysAgo दिन पहले"
                                 ),
-                                fontSize = 15.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = StateAmberText
+                                color = com.example.ui.theme.KwText
                             )
                             Text(
                                 text = tr("Keep your data safe.", "अपना डेटा सुरक्षित रखें।"),
                                 fontSize = 13.sp,
-                                color = StateAmberText.copy(alpha = 0.85f)
+                                color = com.example.ui.theme.KwTextSecondary
                             )
                         }
                     }
@@ -406,15 +411,18 @@ fun OfflineAndSyncBanner(
                     Surface(
                         onClick = onBackupNow,
                         shape = RoundedCornerShape(50),
-                        color = StateBrandGreen,
+                        color = com.example.ui.theme.KwPrimary,
+                        shadowElevation = 0.dp,
                         modifier = Modifier.testTag("banner_backup_now_btn")
                     ) {
                         Text(
                             text = tr("Back up now", "अभी बैकअप लें"),
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            color = com.example.ui.theme.KwOnPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
                     }
                 }

@@ -94,8 +94,10 @@ import com.example.ui.theme.CAmber
 import com.example.ui.theme.CGreen
 import com.example.ui.theme.CGreenContainer
 import com.example.ui.theme.CGreenPrimary
+import com.example.ui.theme.KwBorder
 import com.example.ui.theme.KwClear
 import com.example.ui.theme.KwClearPillBg
+import com.example.ui.theme.KwClearPillBorder
 import com.example.ui.theme.KwGoldPillBg
 import com.example.ui.theme.KwGoldPillBorder
 import com.example.ui.theme.KwGoldText
@@ -103,8 +105,10 @@ import com.example.ui.theme.KwOnPrimary
 import com.example.ui.theme.KwOverdue
 import com.example.ui.theme.KwPrimary
 import com.example.ui.theme.KwRaised
+import com.example.ui.theme.KwTextSecondary
 import com.example.ui.theme.KwUdhari
 import com.example.ui.theme.KwUdhariPillBg
+import com.example.ui.theme.KwUdhariPillBorder
 import com.example.ui.theme.CRedUdhari
 import com.example.ui.theme.FlatDarkBg
 import com.example.ui.theme.FlatDarkBorder
@@ -337,12 +341,10 @@ fun HomeScreen(
                         }
                     }
 
-                    com.example.ui.components.HeaderSyncStatusDotPill(
+                    SyncStatusPill(
                         syncState = syncState,
                         pendingSyncCount = pendingSyncCount,
-                        isLightTheme = isLightTheme,
-                        lastSyncTimeMillis = settings?.lastSyncTime ?: 0L,
-                        onClick = {
+                        onSyncClick = {
                             PashuAaharApp.instance.firestoreSyncEngine.triggerSync()
                             val msg = if (isHindi) "क्लाउड के साथ सिंक हो रहा है…" else "Syncing with Cloud…"
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -569,43 +571,61 @@ fun HomeScreen(
     }
 }
 
+private data class SyncPillSpec(
+    val label: String,
+    val dotColor: Color,
+    val textColor: Color,
+    val bgColor: Color,
+    val borderColor: Color
+)
+
 @Composable
 private fun SyncStatusPill(
     syncState: FirestoreSyncState,
-    isLightTheme: Boolean,
+    pendingSyncCount: Int = 0,
     onSyncClick: () -> Unit
 ) {
-    val (label, dotColor, textColor, bgColor) = when (syncState) {
-        is FirestoreSyncState.Syncing -> Quadruple(
-            tr("Syncing…", "सिंक…"),
-            KwUdhari,
-            KwUdhari,
-            KwUdhariPillBg
+    val spec = when {
+        syncState is FirestoreSyncState.Syncing || pendingSyncCount > 0 -> SyncPillSpec(
+            label = if (pendingSyncCount > 0) tr("Syncing $pendingSyncCount…", "सिंक $pendingSyncCount…") else tr("Syncing…", "सिंक…"),
+            dotColor = KwUdhari,
+            textColor = KwUdhari,
+            bgColor = KwUdhariPillBg,
+            borderColor = KwUdhariPillBorder
         )
-        is FirestoreSyncState.Success, is FirestoreSyncState.Idle -> Quadruple(
-            tr("Synced", "सिंक है"),
-            KwClear,
-            KwClear,
-            KwClearPillBg
+        syncState is FirestoreSyncState.Error -> SyncPillSpec(
+            label = tr("Retry sync", "पुनः सिंक"),
+            dotColor = KwUdhari,
+            textColor = KwUdhari,
+            bgColor = KwUdhariPillBg,
+            borderColor = KwUdhariPillBorder
         )
-        is FirestoreSyncState.Error, is FirestoreSyncState.Unauthenticated -> Quadruple(
-            tr("Offline", "ऑफ़लाइन"),
-            FlatTextSecondary,
-            FlatTextSecondary,
-            KwRaised
+        syncState is FirestoreSyncState.Unauthenticated -> SyncPillSpec(
+            label = tr("Offline", "ऑफ़लाइन"),
+            dotColor = KwTextSecondary,
+            textColor = KwTextSecondary,
+            bgColor = KwRaised,
+            borderColor = KwBorder
+        )
+        else -> SyncPillSpec(
+            label = tr("Synced", "सिंक है"),
+            dotColor = KwClear,
+            textColor = KwClear,
+            bgColor = KwClearPillBg,
+            borderColor = KwClearPillBorder
         )
     }
 
     Surface(
+        onClick = onSyncClick,
         shape = RoundedCornerShape(50),
-        color = bgColor,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .clickable { onSyncClick() }
-            .testTag("home_sync_status_pill")
+        color = spec.bgColor,
+        border = BorderStroke(1.dp, spec.borderColor),
+        shadowElevation = 0.dp,
+        modifier = Modifier.testTag("home_sync_status_pill")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -613,24 +633,20 @@ private fun SyncStatusPill(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(dotColor)
+                    .background(spec.dotColor)
             )
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
+                text = spec.label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
                 fontWeight = FontWeight.Bold,
-                color = textColor
+                color = spec.textColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
-
-private data class Quadruple<A, B, C, D>(
-    val first: A,
-    val second: B,
-    val third: C,
-    val fourth: D
-)
 
 @Composable
 private fun FriendlyEmptyRegisterIllustration(
