@@ -84,7 +84,7 @@ data class StockAdjustmentRecord(
     val photoUri: String? = null,
     val stockLossCost: BigDecimal = BigDecimal.ZERO,
     val addedToExpenses: Boolean = false,
-    val actorName: String = "Nitin Nagar",
+    val actorName: String = "",
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -112,6 +112,35 @@ object InventoryMetaPrefs {
     private const val PREFS_NAME = "khatawise_inventory_meta_prefs"
     private const val KEY_ADJUSTMENTS = "stock_adjustments_json"
     private const val KEY_CATEGORIES = "inventory_categories_json"
+    private const val KEY_HIDDEN_FROM_BILLING = "hidden_from_billing_ids"
+
+    private val _hiddenFromBillingFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val hiddenFromBillingFlow: kotlinx.coroutines.flow.StateFlow<Set<String>> = _hiddenFromBillingFlow
+
+    fun getHiddenFromBillingIds(context: Context): Set<String> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val stored = prefs.getStringSet(KEY_HIDDEN_FROM_BILLING, emptySet())?.toSet().orEmpty()
+        _hiddenFromBillingFlow.value = stored
+        return stored
+    }
+
+    fun isHiddenFromBilling(context: Context, productId: String): Boolean {
+        return productId in getHiddenFromBillingIds(context)
+    }
+
+    fun setHiddenFromBilling(context: Context, productId: String, hidden: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = prefs.getStringSet(KEY_HIDDEN_FROM_BILLING, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (hidden) updated.add(productId) else updated.remove(productId)
+        val immutable = updated.toSet()
+        prefs.edit().putStringSet(KEY_HIDDEN_FROM_BILLING, immutable).apply()
+        _hiddenFromBillingFlow.value = immutable
+    }
+
+    fun clearAll(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        _hiddenFromBillingFlow.value = emptySet()
+    }
 
     val defaultCategoryColors = listOf(
         0xFF0E6F43L, // Green
@@ -296,7 +325,7 @@ object InventoryMetaPrefs {
                         photoUri = obj.optString("photoUri", "").takeIf { it.isNotBlank() },
                         stockLossCost = obj.optString("stockLossCost", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO,
                         addedToExpenses = obj.optBoolean("addedToExpenses", false),
-                        actorName = obj.optString("actorName", "Nitin Nagar"),
+                        actorName = obj.optString("actorName", "Admin"),
                         timestamp = obj.optLong("timestamp", System.currentTimeMillis())
                     )
                 )
@@ -308,7 +337,7 @@ object InventoryMetaPrefs {
     }
 }
 
-internal fun computeStockStatus(product: Product, meta: InventoryItemMeta): InventoryStockStatus {
+fun computeStockStatus(product: Product, meta: InventoryItemMeta): InventoryStockStatus {
     if (product.currentStockKg <= BigDecimal.ZERO) {
         return InventoryStockStatus.OUT_OF_STOCK
     }
@@ -342,14 +371,27 @@ internal fun formatProductBagsCount(product: Product): String {
     }
 }
 
-internal fun formatProductQuantityLabel(product: Product): String {
+fun isProductLowStock(context: Context, product: Product): Boolean {
+    val meta = InventoryMetaPrefs.loadMeta(context, product, emptyList(), emptyList())
+    return computeStockStatus(product, meta) != InventoryStockStatus.IN_STOCK
+}
+
+fun formatProductStockShort(product: Product, isHindi: Boolean = false): String {
     return if (product.isLooseOnly || product.kgPerBag <= BigDecimal.ONE) {
         "${CurrencyUtils.formatWeight(product.currentStockKg.max(BigDecimal.ZERO))} kg"
     } else {
         val bagsStr = formatProductBagsCount(product)
-        val isSingle = bagsStr == "1"
-        "$bagsStr ${if (isSingle) "bag" else "bags"}"
+        if (isHindi) {
+            "$bagsStr बोरी"
+        } else {
+            val isSingle = bagsStr == "1"
+            "$bagsStr ${if (isSingle) "bag" else "bags"}"
+        }
     }
+}
+
+internal fun formatProductQuantityLabel(product: Product): String {
+    return formatProductStockShort(product, isHindi = false)
 }
 
 internal fun formatProductCardTitle(product: Product): String {
@@ -361,11 +403,23 @@ internal fun formatProductCardTitle(product: Product): String {
     }
 }
 
-internal fun formatProductCardSubtitle(product: Product, meta: InventoryItemMeta): String {
+internal fun formatProductCardSubtitle(
+    product: Product,
+    meta: InventoryItemMeta,
+    isHindi: Boolean = false
+): String {
     return if (product.isLooseOnly || product.kgPerBag <= BigDecimal.ONE) {
-        "Loose · reorder at ${CurrencyUtils.formatWeight(meta.reorderLooseKg)} kg"
+        if (isHindi) {
+            "खुला · रीऑर्डर ${CurrencyUtils.formatWeight(meta.reorderLooseKg)} kg पर"
+        } else {
+            "Loose · reorder at ${CurrencyUtils.formatWeight(meta.reorderLooseKg)} kg"
+        }
     } else {
-        "Bagged · reorder at ${meta.reorderBags}"
+        if (isHindi) {
+            "बोरी · रीऑर्डर ${meta.reorderBags} बोरी पर"
+        } else {
+            "Bagged · reorder at ${meta.reorderBags}"
+        }
     }
 }
 
@@ -391,14 +445,24 @@ internal fun computeReorderTickFraction(product: Product, meta: InventoryItemMet
     }
 }
 
-internal fun formatRelativeDateLabel(timestamp: Long): String {
-    val nowCal = Calendar.getInstance()
+internal fun formatRelativeDateLabel(
+    timestamp: Long,
+    nowMillis: Long = System.currentTimeMillis(),
+    isHindi: Boolean = false
+): String {
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val yesterdayCal = Calendar.getInstance().apply {
+        timeInMillis = nowMillis
+        add(Calendar.DAY_OF_YEAR, -1)
+    }
     val targetCal = Calendar.getInstance().apply { timeInMillis = timestamp }
-    val sameYear = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)
-    val dayDiff = nowCal.get(Calendar.DAY_OF_YEAR) - targetCal.get(Calendar.DAY_OF_YEAR)
+    val isToday = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR) &&
+        nowCal.get(Calendar.DAY_OF_YEAR) == targetCal.get(Calendar.DAY_OF_YEAR)
+    val isYesterday = yesterdayCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR) &&
+        yesterdayCal.get(Calendar.DAY_OF_YEAR) == targetCal.get(Calendar.DAY_OF_YEAR)
     return when {
-        sameYear && dayDiff == 0 -> "Today"
-        sameYear && dayDiff == 1 -> "Yesterday"
+        isToday -> if (isHindi) "आज" else "Today"
+        isYesterday -> if (isHindi) "कल" else "Yesterday"
         else -> SimpleDateFormat("d MMM", Locale.ENGLISH).format(Date(timestamp))
     }
 }
@@ -452,11 +516,13 @@ internal fun buildProductMovements(
             )
         }
 
-    sales
-        .filter { !it.isDeleted && it.billStatus != "CANCELLED" && it.productId == product.id }
-        .forEachIndexed { idx, s ->
+    val activeSales = sales.filter { !it.isDeleted && it.billStatus != "CANCELLED" }
+    val billNoMap = com.example.model.buildConsolidatedBillNoMap(activeSales)
+    activeSales
+        .filter { it.productId == product.id }
+        .forEach { s ->
             val custName = customerMap[s.customerId]?.name ?: "Walk-in"
-            val shortBillNo = (1000 + (s.date % 900)).toString()
+            val shortBillNo = s.billNumber.trim().ifBlank { billNoMap[s.id] ?: s.id.takeLast(4) }
             items.add(
                 InventoryMovementItem(
                     id = "sale_${s.id}",
@@ -471,15 +537,14 @@ internal fun buildProductMovements(
                 )
             )
             if (s.returnedKg > BigDecimal.ZERO) {
-                val cnNum = (idx + 14).toString().padStart(3, '0')
                 items.add(
                     InventoryMovementItem(
                         id = "ret_${s.id}",
                         productId = product.id,
                         productTitle = prodTitle,
                         type = MovementType.RETURN,
-                        title = "Credit note #CN-$cnNum · $custName",
-                        subtitle = "Credit note #CN-$cnNum · $custName",
+                        title = "Return on Bill #$shortBillNo · $custName",
+                        subtitle = "Return on Bill #$shortBillNo · $custName",
                         dateLabel = formatRelativeDateLabel(s.updatedAt.takeIf { it > 0L } ?: s.date),
                         quantityDeltaLabel = formatQtyDeltaForProduct(product, s.returnedKg, "+"),
                         timestamp = s.updatedAt.takeIf { it > 0L } ?: (s.date + 3600_000L)
@@ -579,13 +644,13 @@ internal fun buildAllStockHistoryMovements(
         }
 
     // 3. Sales & Returns
-    sales
-        .filter { !it.isDeleted && it.billStatus != "CANCELLED" }
-        .forEachIndexed { idx, s ->
-            val prod = productMap[s.productId] ?: return@forEachIndexed
-            val prodTitle = formatProductCardTitle(prod)
-            val custName = customerMap[s.customerId]?.name ?: "Walk-in"
-            val shortBillNo = (1000 + (s.date % 900)).toString()
+    val activeSales = sales.filter { !it.isDeleted && it.billStatus != "CANCELLED" }
+    val billNoMap = com.example.model.buildConsolidatedBillNoMap(activeSales)
+    activeSales.forEachIndexed { idx, s ->
+        val prod = productMap[s.productId] ?: return@forEachIndexed
+        val prodTitle = formatProductCardTitle(prod)
+        val custName = customerMap[s.customerId]?.name ?: "Walk-in"
+        val shortBillNo = s.billNumber.trim().ifBlank { billNoMap[s.id] ?: s.id.takeLast(4) }
             items.add(
                 InventoryMovementItem(
                     id = "sale_${s.id}",

@@ -21,8 +21,11 @@ interface PurchaseInvoiceDao {
     @Query("SELECT * FROM purchase_invoices WHERE isDeleted = 0 AND LOWER(TRIM(wholesalerName)) = LOWER(TRIM(:wholesalerName)) ORDER BY date ASC")
     suspend fun getInvoicesListForWholesaler(wholesalerName: String): List<PurchaseInvoice>
 
-    @Query("SELECT * FROM purchase_invoices WHERE id = :id LIMIT 1")
+    @Query("SELECT * FROM purchase_invoices WHERE id = :id AND isDeleted = 0 LIMIT 1")
     suspend fun getInvoiceById(id: String): PurchaseInvoice?
+
+    @Query("SELECT * FROM purchase_invoices WHERE id = :id LIMIT 1")
+    suspend fun getInvoiceByIdIncludingDeleted(id: String): PurchaseInvoice?
 
     @Query("SELECT * FROM purchase_invoices WHERE syncStatus != 'SYNCED'")
     suspend fun getUnsyncedInvoices(): List<PurchaseInvoice>
@@ -35,4 +38,7 @@ interface PurchaseInvoiceDao {
 
     @Query("UPDATE purchase_invoices SET isDeleted = 1, updatedAt = :updatedAt, syncStatus = 'PENDING' WHERE id = :invoiceId")
     suspend fun softDeleteInvoice(invoiceId: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE purchase_invoices SET wholesalerName = :newName, updatedAt = :updatedAt, syncStatus = 'PENDING' WHERE isDeleted = 0 AND LOWER(TRIM(wholesalerName)) = LOWER(TRIM(:oldName))")
+    suspend fun renameWholesaler(oldName: String, newName: String, updatedAt: Long = System.currentTimeMillis())
 }

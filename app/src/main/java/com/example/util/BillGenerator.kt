@@ -14,14 +14,69 @@ import com.example.model.BillData
 import com.example.model.PurchaseInvoice
 import com.example.model.SupplierKhataSummary
 import com.example.model.SupplierLedgerEntry
+import com.example.ui.settings.SettingsExtraPrefsStore
 import java.io.File
 import java.io.FileOutputStream
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class BillLayoutConfig(
+    val billPrefix: String = "#",
+    val showShopAddressPhone: Boolean = true,
+    val showGstin: Boolean = true,
+    val showShopHours: Boolean = false,
+    val showCustomerDetails: Boolean = true,
+    val showGstSplit: Boolean = true,
+    val showWeightBreakdown: Boolean = true,
+    val showRateDiscount: Boolean = true,
+    val showUdhariSummary: Boolean = true,
+    val showPaymentDetails: Boolean = true,
+    val showPromiseDate: Boolean = true,
+    val showPayNowQr: Boolean = false,
+    val showSignatureFooter: Boolean = true,
+    val shopHoursLabel: String = ""
+) {
+    companion object {
+        fun fromContext(context: Context): BillLayoutConfig {
+            val extra = SettingsExtraPrefsStore(context)
+            val hours = listOf(extra.shopHoursOpen.trim(), extra.shopHoursClose.trim())
+                .filter { it.isNotBlank() }
+                .joinToString(" – ")
+            return BillLayoutConfig(
+                billPrefix = extra.billPrefix.trim().ifBlank { "#" },
+                showShopAddressPhone = extra.billShowShopAddressPhone,
+                showGstin = extra.billShowGstin && extra.hasGstin,
+                showShopHours = extra.billShowShopHours,
+                showCustomerDetails = extra.billShowCustomerDetails,
+                showGstSplit = extra.showGstSplitOnBills,
+                showWeightBreakdown = extra.billShowWeightBreakdown,
+                showRateDiscount = extra.billShowRateDiscount,
+                showUdhariSummary = extra.billShowUdhariSummary,
+                showPaymentDetails = extra.billShowPaymentDetails,
+                showPromiseDate = extra.billShowPromiseDate,
+                showPayNowQr = extra.showPayNowQrOnBills,
+                showSignatureFooter = extra.billShowSignatureFooter,
+                shopHoursLabel = hours
+            )
+        }
+    }
+}
+
 object BillGenerator {
+    fun formatDisplayBillNumber(billNumber: String, prefix: String = "#"): String {
+        val cleanNo = billNumber.trim().removePrefix("#")
+        val cleanPrefix = prefix.trim()
+        if (cleanNo.isBlank()) return cleanPrefix.ifBlank { "#" }
+        if (cleanPrefix.isBlank()) return "#$cleanNo"
+        return if (cleanNo.startsWith(cleanPrefix, ignoreCase = true)) {
+            cleanNo
+        } else {
+            "$cleanPrefix$cleanNo"
+        }
+    }
     private fun formatDateTime(millis: Long): String =
         SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(millis))
 
@@ -63,15 +118,15 @@ object BillGenerator {
 
         val hasExtraCharges = invoice.ladhan > BigDecimal.ZERO || invoice.utaar > BigDecimal.ZERO || invoice.gaadiKiraya > BigDecimal.ZERO
         if (hasExtraCharges) {
-            sb.appendLine("🚚 *CHARGES & HANDLING:*")
+            sb.appendLine("🚚 *EXTRA CHARGES:*")
             if (invoice.ladhan > BigDecimal.ZERO) {
-                sb.appendLine("   • Ladhan (लदान): ${CurrencyUtils.formatInr(invoice.ladhan)}")
+                sb.appendLine("   • Labour · Load: ${CurrencyUtils.formatInr(invoice.ladhan)}")
             }
             if (invoice.utaar > BigDecimal.ZERO) {
-                sb.appendLine("   • Utaar (उतराई): ${CurrencyUtils.formatInr(invoice.utaar)}")
+                sb.appendLine("   • Labour · Unload: ${CurrencyUtils.formatInr(invoice.utaar)}")
             }
             if (invoice.gaadiKiraya > BigDecimal.ZERO) {
-                sb.appendLine("   • Gaadi Kiraya (गाड़ी भाड़ा): ${CurrencyUtils.formatInr(invoice.gaadiKiraya)}")
+                sb.appendLine("   • Other charges: ${CurrencyUtils.formatInr(invoice.gaadiKiraya)}")
             }
         }
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
@@ -119,6 +174,8 @@ object BillGenerator {
         sb.appendLine("💵 *Total Paid (कुल चुकाया):* ${CurrencyUtils.formatInr(summary.totalPaid)}")
         if (summary.balancePayable > BigDecimal.ZERO) {
             sb.appendLine("⚠️ *NET BALANCE PAYABLE (देना शेष):* *${CurrencyUtils.formatInr(summary.balancePayable)}*")
+        } else if (summary.balancePayable < BigDecimal.ZERO) {
+            sb.appendLine("💚 *ADVANCE PAID (अग्रिम भुगतान):* *${CurrencyUtils.formatInr(summary.balancePayable.abs())}*")
         } else {
             sb.appendLine("✅ *STATUS:* ALL DUES CLEARED (खाता चुकता)")
         }
@@ -187,6 +244,7 @@ object BillGenerator {
     }
 
     private fun formatBillPaymentMethod(bill: BillData): String {
+        if (bill.paidAmount <= BigDecimal.ZERO && bill.payerAmount > BigDecimal.ZERO) return "Payer"
         if (bill.paidAmount <= BigDecimal.ZERO) return "Unpaid"
         return when (bill.paymentMode.trim().uppercase(Locale.ROOT)) {
             "UPI", "ONLINE", "BANK" -> "Online"
@@ -195,39 +253,62 @@ object BillGenerator {
         }
     }
 
-    fun generateWhatsAppText(bill: BillData, shopName: String = "KhataWise"): String {
+    fun generateWhatsAppText(
+        bill: BillData,
+        shopName: String = "KhataWise",
+        shopAddress: String = "",
+        shopPhone: String = "",
+        shopGstin: String = "",
+        shopUpiId: String = "",
+        layoutConfig: BillLayoutConfig = BillLayoutConfig()
+    ): String {
         val dateStr = formatDateTime(bill.date)
         val displayShop = shopName.trim().ifBlank { "KhataWise" }.uppercase(Locale.getDefault())
+        val displayBillNo = formatDisplayBillNumber(bill.billNumber, layoutConfig.billPrefix)
         val sb = StringBuilder()
         sb.appendLine("🌾 *$displayShop* 🌾")
-        sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
-        sb.appendLine("📄 *Bill:* #${bill.billNumber}")
-        sb.appendLine("📅 *Date:* $dateStr")
-        sb.appendLine("👤 *Customer:* ${bill.customerName}")
-        if (bill.customerFatherName.isNotBlank()) {
-            val father = if (bill.customerFatherName.startsWith("S/o", ignoreCase = true)) {
-                bill.customerFatherName
-            } else "S/o ${bill.customerFatherName}"
-            val loc = listOf(father, bill.customerVillage).filter { it.isNotBlank() }.joinToString(" · ")
-            if (loc.isNotBlank()) sb.appendLine("📍 $loc")
-        } else if (bill.customerVillage.isNotBlank()) {
-            sb.appendLine("📍 *Village:* ${bill.customerVillage}")
+        if (layoutConfig.showShopAddressPhone) {
+            val shopContact = listOf(shopAddress.trim(), shopPhone.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+            if (shopContact.isNotBlank()) sb.appendLine("🏪 $shopContact")
         }
-        if (bill.customerPhone.isNotBlank()) {
-            sb.appendLine("📞 *Phone:* ${bill.customerPhone}")
+        if (layoutConfig.showGstin && shopGstin.isNotBlank()) {
+            sb.appendLine("🧾 GSTIN: ${shopGstin.trim()}")
+        }
+        if (layoutConfig.showShopHours && layoutConfig.shopHoursLabel.isNotBlank()) {
+            sb.appendLine("🕒 Hours: ${layoutConfig.shopHoursLabel}")
+        }
+        sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
+        sb.appendLine("📄 *Bill:* $displayBillNo")
+        sb.appendLine("📅 *Date:* $dateStr")
+        if (layoutConfig.showCustomerDetails) {
+            sb.appendLine("👤 *Customer:* ${bill.customerName}")
+            if (bill.customerFatherName.isNotBlank()) {
+                val father = com.example.ui.components.formatRelationName(bill.customerFatherName)
+                val loc = listOf(father, bill.customerVillage).filter { it.isNotBlank() }.joinToString(" · ")
+                if (loc.isNotBlank()) sb.appendLine("📍 $loc")
+            } else if (bill.customerVillage.isNotBlank()) {
+                sb.appendLine("📍 *Village:* ${bill.customerVillage}")
+            }
+            if (bill.customerPhone.isNotBlank()) {
+                sb.appendLine("📞 *Phone:* ${bill.customerPhone}")
+            }
         }
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
         sb.appendLine("*ITEMS:*")
         bill.items.forEachIndexed { index, item ->
             sb.appendLine("${index + 1}. *${item.feedName.trim()}*")
-            sb.appendLine("   ${formatBillItemRateLine(item)} = *${CurrencyUtils.formatInr(item.itemTotal, false)}*")
-            if (item.lineDiscount.signum() > 0) {
+            if (layoutConfig.showWeightBreakdown) {
+                sb.appendLine("   ${formatBillItemRateLine(item)} = *${CurrencyUtils.formatInr(item.itemTotal, false)}*")
+            } else {
+                sb.appendLine("   *${CurrencyUtils.formatInr(item.itemTotal, false)}*")
+            }
+            if (layoutConfig.showRateDiscount && item.lineDiscount.signum() > 0) {
                 sb.appendLine("   Item discount: −${CurrencyUtils.formatInr(item.lineDiscount, false)}")
             }
         }
         sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
         val hasBreakdown = bill.shippingCharge.signum() > 0 ||
-            bill.billDiscountAmount.signum() > 0 ||
+            (layoutConfig.showRateDiscount && bill.billDiscountAmount.signum() > 0) ||
             bill.gstTaxAmount.signum() > 0 ||
             bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0
         if (hasBreakdown) {
@@ -235,12 +316,18 @@ object BillGenerator {
             if (bill.shippingCharge.signum() > 0) {
                 sb.appendLine("+ Shipping: ${CurrencyUtils.formatInr(bill.shippingCharge, false)}")
             }
-            if (bill.billDiscountAmount.signum() > 0) {
+            if (layoutConfig.showRateDiscount && bill.billDiscountAmount.signum() > 0) {
                 val pctTag = bill.billDiscountPercent?.let { " (${it.stripTrailingZeros().toPlainString()}%)" } ?: ""
                 sb.appendLine("− Discount$pctTag: ${CurrencyUtils.formatInr(bill.billDiscountAmount, false)}")
             }
             if (bill.gstTaxAmount.signum() > 0) {
-                sb.appendLine("+ GST: ${CurrencyUtils.formatInr(bill.gstTaxAmount, false)}")
+                val gstLabel = if (bill.gstInclusive) "Incl. GST" else "+ GST"
+                sb.appendLine("$gstLabel: ${CurrencyUtils.formatInr(bill.gstTaxAmount, false)}")
+                if (layoutConfig.showGstSplit) {
+                    val cgst = bill.gstTaxAmount.divide(BigDecimal("2"), 2, RoundingMode.HALF_UP)
+                    val sgst = bill.gstTaxAmount.subtract(cgst)
+                    sb.appendLine("   CGST: ${CurrencyUtils.formatInr(cgst, true)} · SGST: ${CurrencyUtils.formatInr(sgst, true)}")
+                }
             }
             if (bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0) {
                 val sign = if (bill.roundOffAmount > BigDecimal.ZERO) "+ " else "− "
@@ -249,30 +336,67 @@ object BillGenerator {
             sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
         }
         sb.appendLine("💰 *Bill amount:* *${CurrencyUtils.formatInr(bill.subtotal, false)}*")
-        val methodLabel = formatBillPaymentMethod(bill)
-        sb.appendLine("💵 *Received · $methodLabel:* ${CurrencyUtils.formatInr(bill.paidAmount, false)}")
+        if (layoutConfig.showPaymentDetails) {
+            if (bill.payerAmount.signum() > 0) {
+                val payerTitle = bill.payerName.ifBlank { "Payer" }
+                sb.appendLine("🤝 *Paid by $payerTitle:* ${CurrencyUtils.formatInr(bill.payerAmount, false)}")
+            }
+            val methodLabel = formatBillPaymentMethod(bill)
+            if (bill.paidAmount.signum() > 0 || bill.payerAmount.signum() <= 0) {
+                sb.appendLine("💵 *Received · $methodLabel:* ${CurrencyUtils.formatInr(bill.paidAmount, false)}")
+            }
+        }
         if (bill.udhariAmount.signum() > 0) {
-            val dueTag = bill.dueDateMillis?.let {
-                " (Due ${SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(it))})"
-            } ?: ""
+            val dueTag = if (layoutConfig.showPromiseDate) {
+                bill.dueDateMillis?.let {
+                    " (Due ${SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(it))})"
+                } ?: ""
+            } else ""
             sb.appendLine("📌 *Udhari due:* ${CurrencyUtils.formatInr(bill.udhariAmount, false)}$dueTag")
         }
-        if (!bill.isWalkInCash) {
+        if (!bill.isWalkInCash && layoutConfig.showUdhariSummary) {
             sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
-            sb.appendLine("📊 *New udhari total:* *${CurrencyUtils.formatInr(bill.newTotalUdhari, false)}*")
+            if (bill.newTotalUdhari < BigDecimal.ZERO) {
+                sb.appendLine("💚 *Advance credit:* *${CurrencyUtils.formatInr(bill.newTotalUdhari.abs(), false)}*")
+            } else {
+                sb.appendLine("📊 *New udhari total:* *${CurrencyUtils.formatInr(bill.newTotalUdhari, false)}*")
+            }
         }
-        sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
-        sb.appendLine("Billed by: ${bill.staffName}")
-        sb.appendLine("Thank you for your business! 🙏")
+        if (layoutConfig.showPayNowQr && shopUpiId.isNotBlank()) {
+            sb.appendLine("💳 *Pay via UPI:* ${shopUpiId.trim()}")
+        }
+        if (layoutConfig.showSignatureFooter) {
+            sb.appendLine("━━━━━━━━━━━━━━━━━━━━━")
+            sb.appendLine("Billed by: ${bill.staffName}")
+            sb.appendLine("Thank you for your business! 🙏")
+        }
         return sb.toString()
     }
 
-    fun shareTextBill(context: Context, bill: BillData, shopName: String = "KhataWise") {
+    fun shareTextBill(
+        context: Context,
+        bill: BillData,
+        shopName: String = "KhataWise",
+        shopAddress: String = "",
+        shopPhone: String = "",
+        shopGstin: String = "",
+        shopUpiId: String = "",
+        layoutConfig: BillLayoutConfig = BillLayoutConfig.fromContext(context)
+    ) {
         val displayShop = shopName.trim().ifBlank { "KhataWise" }
-        val text = generateWhatsAppText(bill, displayShop)
+        val displayBillNo = formatDisplayBillNumber(bill.billNumber, layoutConfig.billPrefix)
+        val text = generateWhatsAppText(
+            bill = bill,
+            shopName = displayShop,
+            shopAddress = shopAddress,
+            shopPhone = shopPhone,
+            shopGstin = shopGstin,
+            shopUpiId = shopUpiId,
+            layoutConfig = layoutConfig
+        )
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "$displayShop Bill #${bill.billNumber}")
+            putExtra(Intent.EXTRA_SUBJECT, "$displayShop Bill $displayBillNo")
             putExtra(Intent.EXTRA_TEXT, text)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -286,37 +410,82 @@ object BillGenerator {
      * (whole-rupee formatting, shipping & discount breakdown, payment method, terracotta udhari,
      * and private notes excluded) and shares it via FileProvider.
      */
-    fun sharePictureBill(context: Context, bill: BillData, shopName: String = "KhataWise") {
+    fun sharePictureBill(
+        context: Context,
+        bill: BillData,
+        shopName: String = "KhataWise",
+        shopAddress: String = "",
+        shopPhone: String = "",
+        shopGstin: String = "",
+        shopUpiId: String = "",
+        layoutConfig: BillLayoutConfig = BillLayoutConfig.fromContext(context)
+    ) {
         val displayShop = shopName.trim().ifBlank { "KhataWise" }
-        val bitmap = renderBillBitmap(bill, displayShop)
-        val imageUri = saveBitmapToCache(context, bitmap, "receipt_${bill.billNumber}.png")
+        val displayBillNo = formatDisplayBillNumber(bill.billNumber, layoutConfig.billPrefix)
+        val bitmap = renderBillBitmap(
+            bill = bill,
+            shopName = displayShop,
+            shopAddress = shopAddress,
+            shopPhone = shopPhone,
+            shopGstin = shopGstin,
+            shopUpiId = shopUpiId,
+            layoutConfig = layoutConfig
+        )
+        val safeBillNo = bill.billNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "bill" }
+        val imageUri = try {
+            saveBitmapToCache(context, bitmap, "receipt_${safeBillNo}.png")
+        } finally {
+            bitmap.recycle()
+        }
 
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, imageUri)
-            putExtra(Intent.EXTRA_TEXT, "$displayShop Bill #${bill.billNumber} for ${bill.customerName}")
+            putExtra(Intent.EXTRA_TEXT, "$displayShop Bill $displayBillNo for ${bill.customerName}")
+            clipData = android.content.ClipData.newRawUri("Receipt", imageUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val chooser = Intent.createChooser(intent, "Share Picture Bill")
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         safeStartActivity(context, chooser, "No app found to share receipt image")
     }
 
-    private fun renderBillBitmap(bill: BillData, shopName: String = "KhataWise"): Bitmap {
+    private fun renderBillBitmap(
+        bill: BillData,
+        shopName: String = "KhataWise",
+        shopAddress: String = "",
+        shopPhone: String = "",
+        shopGstin: String = "",
+        shopUpiId: String = "",
+        layoutConfig: BillLayoutConfig = BillLayoutConfig()
+    ): Bitmap {
         val width = 720
+        val displayBillNo = formatDisplayBillNumber(bill.billNumber, layoutConfig.billPrefix)
+        val shopContact = if (layoutConfig.showShopAddressPhone) {
+            listOf(shopAddress.trim(), shopPhone.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+        } else ""
+        val showGstinLine = layoutConfig.showGstin && shopGstin.isNotBlank()
+        val showUpiLine = layoutConfig.showPayNowQr && shopUpiId.isNotBlank()
+        val showGstSplitLine = bill.gstTaxAmount.signum() > 0 && layoutConfig.showGstSplit
         val hasBreakdown = bill.shippingCharge.signum() > 0 ||
-            bill.billDiscountAmount.signum() > 0 ||
+            (layoutConfig.showRateDiscount && bill.billDiscountAmount.signum() > 0) ||
             bill.gstTaxAmount.signum() > 0 ||
             bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0
-        val extraLines = (if (hasBreakdown) 1 else 0) +
+        val extraLines = (if (shopContact.isNotBlank()) 1 else 0) +
+            (if (showGstinLine) 1 else 0) +
+            (if (hasBreakdown) 1 else 0) +
             (if (bill.shippingCharge.signum() > 0) 1 else 0) +
-            (if (bill.billDiscountAmount.signum() > 0) 1 else 0) +
+            (if (layoutConfig.showRateDiscount && bill.billDiscountAmount.signum() > 0) 1 else 0) +
             (if (bill.gstTaxAmount.signum() > 0) 1 else 0) +
+            (if (showGstSplitLine) 1 else 0) +
             (if (bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0) 1 else 0) +
+            (if (layoutConfig.showPaymentDetails && bill.payerAmount.signum() > 0) 1 else 0) +
             (if (bill.udhariAmount.signum() > 0) 1 else 0) +
-            (if (!bill.isWalkInCash) 2 else 0)
-        val baseHeight = 560 + (extraLines * 36)
+            (if (!bill.isWalkInCash && layoutConfig.showUdhariSummary) 2 else 0) +
+            (if (showUpiLine) 1 else 0)
+        val baseHeight = 580 + (extraLines * 36)
         val itemsHeight = bill.items.size * 76
         val height = baseHeight + itemsHeight
 
@@ -361,11 +530,6 @@ object BillGenerator {
         }
         canvas.drawText("SALE BILL RECEIPT", (width / 2).toFloat(), 116f, subTitlePaint)
 
-        val textPaint = Paint().apply {
-            color = Color.parseColor("#141F1A")
-            textSize = 22f
-            isAntiAlias = true
-        }
         val secondaryPaint = Paint().apply {
             color = Color.parseColor("#4D5B54")
             textSize = 18f
@@ -391,21 +555,30 @@ object BillGenerator {
             isAntiAlias = true
         }
 
-        var y = 186f
-        canvas.drawText("Bill #${bill.billNumber}", 48f, y, boldPaint)
+        var y = 182f
+        if (shopContact.isNotBlank()) {
+            canvas.drawText(shopContact.take(54), 48f, y, secondaryPaint)
+            y += 28f
+        }
+        if (showGstinLine) {
+            canvas.drawText("GSTIN: ${shopGstin.trim()}", 48f, y, secondaryPaint)
+            y += 28f
+        }
+
+        canvas.drawText("Bill $displayBillNo", 48f, y, boldPaint)
         val dateStr = SimpleDateFormat("d MMM yyyy · h:mm a", Locale.getDefault()).format(Date(bill.date))
         canvas.drawText(dateStr, (width - 48).toFloat(), y, rightPaint)
 
-        y += 36f
-        canvas.drawText(bill.customerName, 48f, y, boldPaint)
-        val subLoc = listOfNotNull(
-            bill.customerFatherName.takeIf { it.isNotBlank() }?.let {
-                if (it.startsWith("S/o", ignoreCase = true)) it else "S/o $it"
-            },
-            bill.customerVillage.takeIf { it.isNotBlank() }
-        ).joinToString(" · ")
-        if (subLoc.isNotBlank()) {
-            canvas.drawText(subLoc, (width - 48).toFloat(), y, rightPaint)
+        if (layoutConfig.showCustomerDetails) {
+            y += 36f
+            canvas.drawText(bill.customerName, 48f, y, boldPaint)
+            val subLoc = listOfNotNull(
+                com.example.ui.components.formatRelationName(bill.customerFatherName).takeIf { it.isNotBlank() },
+                bill.customerVillage.takeIf { it.isNotBlank() }
+            ).joinToString(" · ")
+            if (subLoc.isNotBlank()) {
+                canvas.drawText(subLoc, (width - 48).toFloat(), y, rightPaint)
+            }
         }
 
         y += 24f
@@ -435,10 +608,12 @@ object BillGenerator {
             canvas.drawText(item.feedName.trim().take(36), 48f, y, boldPaint)
             canvas.drawText(CurrencyUtils.formatInr(item.itemTotal, false), (width - 48).toFloat(), y, rightBoldPaint)
 
-            y += 24f
-            canvas.drawText(formatBillItemRateLine(item), 48f, y, secondaryPaint)
-            if (item.lineDiscount.signum() > 0) {
-                canvas.drawText("−${CurrencyUtils.formatInr(item.lineDiscount, false)} off", (width - 48).toFloat(), y, rightPaint)
+            if (layoutConfig.showWeightBreakdown) {
+                y += 24f
+                canvas.drawText(formatBillItemRateLine(item), 48f, y, secondaryPaint)
+                if (layoutConfig.showRateDiscount && item.lineDiscount.signum() > 0) {
+                    canvas.drawText("−${CurrencyUtils.formatInr(item.lineDiscount, false)} off", (width - 48).toFloat(), y, rightPaint)
+                }
             }
         }
 
@@ -456,7 +631,7 @@ object BillGenerator {
                 canvas.drawText("+ Shipping", 48f, y, secondaryPaint)
                 canvas.drawText(CurrencyUtils.formatInr(bill.shippingCharge, false), (width - 48).toFloat(), y, rightBoldPaint)
             }
-            if (bill.billDiscountAmount.signum() > 0) {
+            if (layoutConfig.showRateDiscount && bill.billDiscountAmount.signum() > 0) {
                 y += 30f
                 val pctTag = bill.billDiscountPercent?.let { " (${it.stripTrailingZeros().toPlainString()}%)" } ?: ""
                 canvas.drawText("− Discount$pctTag", 48f, y, secondaryPaint)
@@ -464,8 +639,20 @@ object BillGenerator {
             }
             if (bill.gstTaxAmount.signum() > 0) {
                 y += 30f
-                canvas.drawText("+ GST", 48f, y, secondaryPaint)
+                val gstLabel = if (bill.gstInclusive) "Incl. GST" else "+ GST"
+                canvas.drawText(gstLabel, 48f, y, secondaryPaint)
                 canvas.drawText(CurrencyUtils.formatInr(bill.gstTaxAmount, false), (width - 48).toFloat(), y, rightBoldPaint)
+                if (layoutConfig.showGstSplit) {
+                    y += 26f
+                    val cgst = bill.gstTaxAmount.divide(BigDecimal("2"), 2, RoundingMode.HALF_UP)
+                    val sgst = bill.gstTaxAmount.subtract(cgst)
+                    canvas.drawText(
+                        "CGST ${CurrencyUtils.formatInr(cgst, true)} · SGST ${CurrencyUtils.formatInr(sgst, true)}",
+                        60f,
+                        y,
+                        secondaryPaint
+                    )
+                }
             }
             if (bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0) {
                 y += 30f
@@ -484,9 +671,7 @@ object BillGenerator {
         canvas.drawText("Bill amount", 48f, y, billAmtPaint)
         canvas.drawText(CurrencyUtils.formatInr(bill.subtotal, false), (width - 48).toFloat(), y, billAmtRight)
 
-        // Received · Method
-        y += 34f
-        val methodLabel = formatBillPaymentMethod(bill)
+        // Received · Method + Payer (if any)
         val greenPaint = Paint().apply {
             color = Color.parseColor("#126F51")
             textSize = 21f
@@ -494,8 +679,20 @@ object BillGenerator {
             isAntiAlias = true
         }
         val greenRightPaint = Paint(greenPaint).apply { textAlign = Paint.Align.RIGHT }
-        canvas.drawText("Received · $methodLabel", 48f, y, greenPaint)
-        canvas.drawText(CurrencyUtils.formatInr(bill.paidAmount, false), (width - 48).toFloat(), y, greenRightPaint)
+        if (layoutConfig.showPaymentDetails) {
+            if (bill.payerAmount.signum() > 0) {
+                y += 34f
+                val payerTitle = bill.payerName.ifBlank { "Payer" }.take(22)
+                canvas.drawText("Paid by $payerTitle", 48f, y, greenPaint)
+                canvas.drawText(CurrencyUtils.formatInr(bill.payerAmount, false), (width - 48).toFloat(), y, greenRightPaint)
+            }
+            if (bill.paidAmount.signum() > 0 || bill.payerAmount.signum() <= 0) {
+                y += 34f
+                val methodLabel = formatBillPaymentMethod(bill)
+                canvas.drawText("Received · $methodLabel", 48f, y, greenPaint)
+                canvas.drawText(CurrencyUtils.formatInr(bill.paidAmount, false), (width - 48).toFloat(), y, greenRightPaint)
+            }
+        }
 
         // Udhari due (Terracotta label, Normal ink amount — never ruby!)
         if (bill.udhariAmount.signum() > 0) {
@@ -506,15 +703,17 @@ object BillGenerator {
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 isAntiAlias = true
             }
-            val dueSuffix = bill.dueDateMillis?.let {
-                " · Due ${SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(it))}"
-            } ?: ""
+            val dueSuffix = if (layoutConfig.showPromiseDate) {
+                bill.dueDateMillis?.let {
+                    " · Due ${SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(it))}"
+                } ?: ""
+            } else ""
             canvas.drawText("Udhari due$dueSuffix", 48f, y, terracottaPaint)
             canvas.drawText(CurrencyUtils.formatInr(bill.udhariAmount, false), (width - 48).toFloat(), y, rightBoldPaint)
         }
 
         // New Udhari Total Box (for customer bills)
-        if (!bill.isWalkInCash) {
+        if (!bill.isWalkInCash && layoutConfig.showUdhariSummary) {
             y += 34f
             val boxPaint = Paint().apply {
                 color = Color.parseColor("#F0EDE6")
@@ -530,20 +729,32 @@ object BillGenerator {
             canvas.drawRoundRect(boxRect, 12f, 12f, boxPaint)
             canvas.drawRoundRect(boxRect, 12f, 12f, boxStroke)
 
-            canvas.drawText("New udhari total", 64f, y + 37f, boldPaint)
-            canvas.drawText(CurrencyUtils.formatInr(bill.newTotalUdhari, false), (width - 64).toFloat(), y + 37f, rightBoldPaint)
+            if (bill.newTotalUdhari < BigDecimal.ZERO) {
+                canvas.drawText("Advance credit", 64f, y + 37f, boldPaint)
+                canvas.drawText(CurrencyUtils.formatInr(bill.newTotalUdhari.abs(), false), (width - 64).toFloat(), y + 37f, greenRightPaint)
+            } else {
+                canvas.drawText("New udhari total", 64f, y + 37f, boldPaint)
+                canvas.drawText(CurrencyUtils.formatInr(bill.newTotalUdhari, false), (width - 64).toFloat(), y + 37f, rightBoldPaint)
+            }
             y += 66f
         }
 
-        // Footer
-        y += 42f
-        val footerPaint = Paint().apply {
-            color = Color.parseColor("#66716B")
-            textSize = 18f
-            textAlign = Paint.Align.CENTER
-            isAntiAlias = true
+        if (showUpiLine) {
+            y += 34f
+            canvas.drawText("Pay via UPI: ${shopUpiId.trim()}", 48f, y, greenPaint)
         }
-        canvas.drawText("Served by ${bill.staffName}  •  Thank you!", (width / 2).toFloat(), y, footerPaint)
+
+        // Footer
+        if (layoutConfig.showSignatureFooter) {
+            y += 42f
+            val footerPaint = Paint().apply {
+                color = Color.parseColor("#66716B")
+                textSize = 18f
+                textAlign = Paint.Align.CENTER
+                isAntiAlias = true
+            }
+            canvas.drawText("Served by ${bill.staffName}  •  Thank you!", (width / 2).toFloat(), y, footerPaint)
+        }
 
         return bitmap
     }
@@ -625,15 +836,21 @@ object BillGenerator {
             totalWeightDisplay = totalWeightDisplay,
             totalAmountDisplay = totalAmountDisplay
         )
-        val imageUri = saveBitmapToCache(context, bitmap, "estimate_${dateMillis}.png")
+        val imageUri = try {
+            saveBitmapToCache(context, bitmap, "estimate_${dateMillis}.png")
+        } finally {
+            bitmap.recycle()
+        }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, imageUri)
             putExtra(Intent.EXTRA_TEXT, "$displayShop Estimate · $totalAmountDisplay")
+            clipData = android.content.ClipData.newRawUri("Estimate", imageUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val chooser = Intent.createChooser(intent, "Share estimate picture")
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         safeStartActivity(context, chooser, "No app found to share estimate picture")
     }
@@ -726,10 +943,10 @@ object BillGenerator {
         val cachePath = File(context.cacheDir, "images")
         cachePath.mkdirs()
         val file = File(cachePath, fileName)
-        val fos = FileOutputStream(file)
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
-        fos.flush()
-        fos.close()
+        FileOutputStream(file).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            fos.flush()
+        }
         val authority = "${context.packageName}.fileprovider"
         return FileProvider.getUriForFile(context, authority, file)
     }

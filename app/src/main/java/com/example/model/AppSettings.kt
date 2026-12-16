@@ -13,6 +13,7 @@ data class AppSettings(
     val shopPhone: String = "",
     val shopGstin: String = "",
     val shopUpiId: String = "",
+    val upiAccountsJson: String = "",
     val themeMode: String = "LIGHT", // "LIGHT", "DARK", "SYSTEM"
     val watchThreshold: BigDecimal = BigDecimal("2000"),
     val criticalThreshold: BigDecimal = BigDecimal("5000"),

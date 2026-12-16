@@ -1,6 +1,7 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.time.Duration
 import java.util.Base64
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -20,16 +21,60 @@ if (!googleServicesFile.exists() && googleServicesBase64File.exists()) {
   }
 }
 
+val khatawiseDebugKeystoreFile = file("khatawise-debug.keystore")
+val khatawiseDebugKeystoreB64 = file("khatawise-debug.keystore.base64")
+if (khatawiseDebugKeystoreB64.exists()) {
+  runCatching {
+    val cleanBase64 = khatawiseDebugKeystoreB64.readText().replace("\\s".toRegex(), "")
+    val decoded = Base64.getDecoder().decode(cleanBase64)
+    if (!khatawiseDebugKeystoreFile.exists() || !khatawiseDebugKeystoreFile.readBytes().contentEquals(decoded)) {
+      khatawiseDebugKeystoreFile.writeBytes(decoded)
+    }
+  }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+
+  val versionPropsFile = rootProject.file("version.properties")
+  val versionProps = Properties().apply {
+    if (versionPropsFile.exists()) {
+      versionPropsFile.inputStream().use { load(it) }
+    }
+  }
+  val appVersionMajor = (providers.gradleProperty("versionMajor").orNull
+    ?: providers.environmentVariable("APP_VERSION_MAJOR").orNull
+    ?: versionProps.getProperty("VERSION_MAJOR", "0")).trim().toInt()
+  val appVersionMinor = (providers.gradleProperty("versionMinor").orNull
+    ?: providers.environmentVariable("APP_VERSION_MINOR").orNull
+    ?: versionProps.getProperty("VERSION_MINOR", "1")).trim().toInt()
+  val appVersionPatch = (providers.gradleProperty("versionPatch").orNull
+    ?: providers.environmentVariable("APP_VERSION_PATCH").orNull
+    ?: versionProps.getProperty("VERSION_PATCH", "0")).trim().toInt()
+  val appBuildNumber = (providers.gradleProperty("buildNumber").orNull
+    ?: providers.environmentVariable("APP_BUILD_NUMBER").orNull
+    ?: versionProps.getProperty("BUILD_NUMBER", "0")).trim().toInt().coerceIn(0, 9999)
+
+  val resolvedVersionName = (providers.gradleProperty("versionName").orNull
+    ?: providers.environmentVariable("APP_VERSION_NAME").orNull)
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: "$appVersionMajor.$appVersionMinor.$appVersionPatch"
+
+  val resolvedVersionCode = (providers.gradleProperty("versionCode").orNull
+    ?: providers.environmentVariable("APP_VERSION_CODE").orNull)
+    ?.trim()
+    ?.toIntOrNull()
+    ?: (appVersionMajor * 100_000_000 + appVersionMinor * 1_000_000 + appVersionPatch * 10_000 + appBuildNumber)
+      .coerceAtLeast(1)
 
   defaultConfig {
     applicationId = "in.khatawise.store"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -62,7 +107,7 @@ android {
       keyPassword = releaseKeyPassword
     }
     create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
+      storeFile = if (khatawiseDebugKeystoreFile.exists()) khatawiseDebugKeystoreFile else file("${rootDir}/debug.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
@@ -140,12 +185,14 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.playintegrity)
   debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(libs.zxing.core)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

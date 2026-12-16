@@ -54,6 +54,15 @@ class BillingViewModel : ViewModel() {
     private val _paymentType = MutableStateFlow(BillPaymentType.CASH)
     val paymentType: StateFlow<BillPaymentType> = _paymentType.asStateFlow()
 
+    private val _selectedPayer = MutableStateFlow<Customer?>(null)
+    val selectedPayer: StateFlow<Customer?> = _selectedPayer.asStateFlow()
+
+    private val _payerAmountStr = MutableStateFlow("")
+    val payerAmountStr: StateFlow<String> = _payerAmountStr.asStateFlow()
+
+    private val _payerRestMode = MutableStateFlow(PayerRestPaymentMode.CASH)
+    val payerRestMode: StateFlow<PayerRestPaymentMode> = _payerRestMode.asStateFlow()
+
     private val _privateNotes = MutableStateFlow("")
     val privateNotes: StateFlow<String> = _privateNotes.asStateFlow()
 
@@ -75,7 +84,29 @@ class BillingViewModel : ViewModel() {
         _selectedCustomer.value = customer
         if (customer != null) {
             _isWalkInCashCustomer.value = false
+            if (_selectedPayer.value?.id == customer.id) {
+                _selectedPayer.value = null
+            }
         }
+    }
+
+    fun selectPayer(payer: Customer?) {
+        if (payer != null && payer.id == _selectedCustomer.value?.id) return
+        _selectedPayer.value = payer
+    }
+
+    fun setPayerAmountStr(value: String) {
+        _payerAmountStr.value = value
+    }
+
+    fun setPayerRestMode(mode: PayerRestPaymentMode) {
+        _payerRestMode.value = mode
+    }
+
+    fun clearPayerState() {
+        _selectedPayer.value = null
+        _payerAmountStr.value = ""
+        _payerRestMode.value = PayerRestPaymentMode.CASH
     }
 
     fun toggleWalkInCash(isWalkIn: Boolean) {
@@ -83,7 +114,8 @@ class BillingViewModel : ViewModel() {
         if (isWalkIn) {
             _selectedCustomer.value = null
             _selectedPayMode.value = "FULL"
-            if (_paymentType.value == BillPaymentType.UNPAID) {
+            clearPayerState()
+            if (_paymentType.value == BillPaymentType.UNPAID || _paymentType.value == BillPaymentType.PAYER) {
                 _paymentType.value = BillPaymentType.CASH
             }
         }
@@ -135,16 +167,28 @@ class BillingViewModel : ViewModel() {
     }
 
     fun setPaymentType(type: BillPaymentType, billAmount: BigDecimal) {
+        val previous = _paymentType.value
         _paymentType.value = type
         when (type) {
             BillPaymentType.UNPAID -> {
+                if (previous == BillPaymentType.PAYER) clearPayerState()
                 _selectedPayMode.value = "UDHARI"
                 _paidAmountStr.value = "0"
             }
             BillPaymentType.CASH, BillPaymentType.ONLINE -> {
+                if (previous == BillPaymentType.PAYER) clearPayerState()
                 if (_paidAmountStr.value.isBlank() || _paidAmountStr.value == "0") {
                     _selectedPayMode.value = "FULL"
                     _paidAmountStr.value = billAmount.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                }
+            }
+            BillPaymentType.PAYER -> {
+                _selectedPayMode.value = "PAYER"
+                _paidAmountStr.value = "0"
+                if (previous != BillPaymentType.PAYER || _payerAmountStr.value.isBlank()) {
+                    _payerAmountStr.value = if (billAmount > BigDecimal.ZERO) {
+                        billAmount.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                    } else ""
                 }
             }
         }
@@ -179,6 +223,10 @@ class BillingViewModel : ViewModel() {
         _generatedBill.value = null
         _lastSavedSaleIds.value = emptyList()
         _lastSavedCustomerId.value = null
+        clearPayerState()
+        if (_paymentType.value == BillPaymentType.PAYER) {
+            _paymentType.value = BillPaymentType.CASH
+        }
     }
 
     fun addOrIncrementProduct(

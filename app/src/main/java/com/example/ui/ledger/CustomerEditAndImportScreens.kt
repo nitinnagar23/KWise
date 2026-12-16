@@ -136,8 +136,12 @@ fun AddOrEditCustomerScreen(
     val dupBannerBorder = if (isDark) Color(0xFF5C4718) else Color(0xFFFDE68A)
     val dupBannerText = if (isDark) Color(0xFFF5BE4F) else Color(0xFFB45309)
 
+    val initialRelation = remember(existingCustomer) {
+        com.example.ui.components.splitRelationPrefix(existingCustomer?.fatherName.orEmpty())
+    }
     var nameInput by remember(existingCustomer) { mutableStateOf(existingCustomer?.name.orEmpty()) }
-    var fatherNameInput by remember(existingCustomer) { mutableStateOf(existingCustomer?.fatherName.orEmpty()) }
+    var relationPrefix by remember(existingCustomer) { mutableStateOf(initialRelation.first) }
+    var fatherNameInput by remember(existingCustomer) { mutableStateOf(initialRelation.second) }
     var villageInput by remember(existingCustomer) { mutableStateOf(existingCustomer?.village.orEmpty()) }
 
     val mobileEntries = remember(existingCustomer) {
@@ -146,8 +150,10 @@ fun AddOrEditCustomerScreen(
         mutableStateListOf<TaggedMobileNumber>().apply { addAll(initial) }
     }
 
-    val initialLimit = existingCustomer?.creditLimit ?: BigDecimal("10000")
-    var selectedLimitPreset by remember(existingCustomer) {
+    val canEditCreditLimit = com.example.model.can(currentUserRole, com.example.model.Permission.EDIT_CREDIT_LIMIT)
+    val initialLimit = existingCustomer?.creditLimit
+        ?: if (canEditCreditLimit) BigDecimal("10000") else BigDecimal.ZERO
+    var selectedLimitPreset by remember(existingCustomer, canEditCreditLimit) {
         val preset = when {
             initialLimit.compareTo(BigDecimal.ZERO) == 0 -> "NO_LIMIT"
             initialLimit.compareTo(BigDecimal("5000")) == 0 -> "5000"
@@ -180,6 +186,22 @@ fun AddOrEditCustomerScreen(
     }
     var notesInput by remember(existingCustomer) {
         mutableStateOf(existingCustomer?.getNotes().orEmpty())
+    }
+    var payerPerCustomerLimitInput by remember(existingCustomer) {
+        mutableStateOf(
+            existingCustomer?.getPayerPerCustomerLimit()?.stripTrailingZeros()?.toPlainString().orEmpty()
+        )
+    }
+    var payerTotalLimitInput by remember(existingCustomer) {
+        mutableStateOf(
+            existingCustomer?.getPayerTotalLimit()?.stripTrailingZeros()?.toPlainString().orEmpty()
+        )
+    }
+    var payerMonthEndIsCustom by remember(existingCustomer) {
+        mutableStateOf(existingCustomer?.getPayerMonthEndDay() != null)
+    }
+    var payerMonthEndDayInput by remember(existingCustomer) {
+        mutableStateOf(existingCustomer?.getPayerMonthEndDay()?.toString().orEmpty())
     }
     var showMoreDetails by remember(existingCustomer) {
         mutableStateOf(
@@ -350,32 +372,71 @@ fun AddOrEditCustomerScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. NAME * + FATHER'S NAME (side by side with equal visual weight)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                CustomerFormInputSection(
-                    label = tr("Customer name *", "ग्राहक का नाम *"),
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    placeholder = tr("Customer name", "ग्राहक का नाम"),
-                    testTag = "customer_form_name_input",
-                    fieldBg = fieldBg,
-                    fieldBorder = fieldBorder,
-                    modifier = Modifier.weight(1f)
-                )
+            // 1. NAME * + GUARDIAN NAME (side by side with equal visual weight) + relation prefix selector
+            val guardianLabel = when (relationPrefix) {
+                "W/o" -> tr("Husband's name", "पति का नाम")
+                "C/o" -> tr("Care of (C/o)", "केयर ऑफ (C/o)")
+                else -> tr("Father's name", "पिता का नाम")
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CustomerFormInputSection(
+                        label = tr("Customer name *", "ग्राहक का नाम *"),
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        placeholder = tr("Customer name", "ग्राहक का नाम"),
+                        testTag = "customer_form_name_input",
+                        fieldBg = fieldBg,
+                        fieldBorder = fieldBorder,
+                        modifier = Modifier.weight(1f)
+                    )
 
-                CustomerFormInputSection(
-                    label = tr("Father's name", "पिता का नाम"),
-                    value = fatherNameInput,
-                    onValueChange = { fatherNameInput = it },
-                    placeholder = tr("Father's name", "पिता का नाम"),
-                    testTag = "customer_form_father_input",
-                    fieldBg = fieldBg,
-                    fieldBorder = if (similarCustomers.isNotEmpty() && fatherNameInput.isBlank()) dupBannerBorder else fieldBorder,
-                    modifier = Modifier.weight(1f)
-                )
+                    CustomerFormInputSection(
+                        label = guardianLabel,
+                        value = fatherNameInput,
+                        onValueChange = { fatherNameInput = it },
+                        placeholder = guardianLabel,
+                        testTag = "customer_form_father_input",
+                        fieldBg = fieldBg,
+                        fieldBorder = if (similarCustomers.isNotEmpty() && fatherNameInput.isBlank()) dupBannerBorder else fieldBorder,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Compact relation prefix selector (S/o, W/o, D/o, C/o)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("Relation:", "संबंध:"),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = EditSubtleText
+                    )
+                    com.example.ui.components.RELATION_PREFIX_OPTIONS.forEach { prefix ->
+                        val selected = relationPrefix == prefix
+                        Surface(
+                            onClick = { relationPrefix = prefix },
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) EditBrandGreen else chipUnselectedBg,
+                            border = if (selected) null else BorderStroke(1.dp, fieldBorder),
+                            modifier = Modifier.testTag("customer_relation_prefix_$prefix")
+                        ) {
+                            Text(
+                                text = prefix,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White else EditNavyText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             // 2. MOBILE (+ compact Tag dropdown pill & inline "+ Add another number")
@@ -431,7 +492,8 @@ fun AddOrEditCustomerScreen(
 
                             DropdownMenu(
                                 expanded = tagMenuExpanded,
-                                onDismissRequest = { tagMenuExpanded = false }
+                                onDismissRequest = { tagMenuExpanded = false },
+                                containerColor = com.example.ui.theme.KwCard
                             ) {
                                 phoneTags.forEach { tag ->
                                     DropdownMenuItem(
@@ -489,6 +551,7 @@ fun AddOrEditCustomerScreen(
                                             mobileEntries[idx] = entry.copy(number = digits)
                                         },
                                         singleLine = true,
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                         textStyle = TextStyle(
                                             fontSize = 15.5.sp,
@@ -542,6 +605,48 @@ fun AddOrEditCustomerScreen(
                         .padding(vertical = 4.dp)
                         .testTag("add_another_phone_btn")
                 )
+
+                val duplicateMobileMatches = remember(
+                    existingCustomers,
+                    mobileEntries.map { it.number },
+                    existingCustomer?.id
+                ) {
+                    com.example.callerpopup.CallerPopupLogic.findDuplicateNumbers(
+                        enteredNumbers = mobileEntries.map { it.number },
+                        existingCustomers = existingCustomers,
+                        excludeCustomerId = existingCustomer?.id
+                    )
+                }
+
+                if (duplicateMobileMatches.isNotEmpty()) {
+                    val dupOwner = duplicateMobileMatches.first().existingCustomer
+                    val ownerLabel = buildString {
+                        append(dupOwner.name.trim())
+                        if (dupOwner.village.isNotBlank()) {
+                            append(" (${dupOwner.village.trim()})")
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("customer_duplicate_phone_banner"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = dupBannerBg,
+                        border = BorderStroke(1.dp, dupBannerBorder)
+                    ) {
+                        Text(
+                            text = tr(
+                                "This mobile number already belongs to $ownerLabel. If both customers keep it, Caller popup will show the most recently billed customer.",
+                                "यह मोबाइल नंबर पहले से $ownerLabel के नाम पर सेव है। दोनों ग्राहकों के पास रहने पर कॉलर पॉपअप सबसे हाल ही में बिल किए गए ग्राहक को दिखाएगा।"
+                            ),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = dupBannerText,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                }
             }
 
             // 3. VILLAGE / AREA (+ Saved chips + Duplicate check banner)
@@ -697,6 +802,7 @@ fun AddOrEditCustomerScreen(
                                         if (next.all { it.isDigit() }) customLimitInput = next
                                     },
                                     singleLine = true,
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     textStyle = TextStyle(
                                         fontSize = 15.sp,
@@ -927,6 +1033,290 @@ fun AddOrEditCustomerScreen(
                 }
             }
 
+            // 6. PAYER LIMITS · OPTIONAL (§3)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("customer_payer_limits_section"),
+                shape = RoundedCornerShape(18.dp),
+                color = KwSurface,
+                border = BorderStroke(1.dp, EditCardBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = tr("Payer limits · Optional", "पेयर सीमाएं · वैकल्पिक"),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EditNavyText
+                        )
+                        Text(
+                            text = tr(
+                                "Fill only if this customer pays for others. Leave empty for no limit.",
+                                "केवल तभी भरें जब यह ग्राहक दूसरों के लिए भुगतान करता हो। बिना सीमा के लिए खाली छोड़ दें।"
+                            ),
+                            fontSize = 12.5.sp,
+                            color = EditSubtleText,
+                            lineHeight = 17.sp
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Limit per customer
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = tr("Limit per customer", "प्रति ग्राहक सीमा"),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EditSubtleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = fieldBg,
+                                border = BorderStroke(1.dp, fieldBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("₹ ", fontWeight = FontWeight.Bold, color = EditSubtleText)
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        if (payerPerCustomerLimitInput.isEmpty()) {
+                                            Text(
+                                                text = tr("No limit", "कोई सीमा नहीं"),
+                                                fontSize = 14.sp,
+                                                color = kw(0xFF94A3B8),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = payerPerCustomerLimitInput,
+                                            onValueChange = { next ->
+                                                if (next.all { it.isDigit() } && next.length <= 9) {
+                                                    payerPerCustomerLimitInput = next
+                                                }
+                                            },
+                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            textStyle = TextStyle(
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = EditNavyText
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("payer_per_customer_limit_input")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Total limit
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = tr("Total limit", "कुल सीमा"),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EditSubtleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = fieldBg,
+                                border = BorderStroke(1.dp, fieldBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("₹ ", fontWeight = FontWeight.Bold, color = EditSubtleText)
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        if (payerTotalLimitInput.isEmpty()) {
+                                            Text(
+                                                text = tr("No limit", "कोई सीमा नहीं"),
+                                                fontSize = 14.sp,
+                                                color = kw(0xFF94A3B8),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = payerTotalLimitInput,
+                                            onValueChange = { next ->
+                                                if (next.all { it.isDigit() } && next.length <= 9) {
+                                                    payerTotalLimitInput = next
+                                                }
+                                            },
+                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            textStyle = TextStyle(
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = EditNavyText
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("payer_total_limit_input")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Month ends on: Last day | Custom day
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = tr("Month ends on", "महीना समाप्त होता है"),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EditSubtleText
+                        )
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = chipUnselectedBg,
+                            border = BorderStroke(1.dp, EditCardBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(4.dp)
+                            ) {
+                                listOf(
+                                    false to tr("Last day", "अंतिम दिन"),
+                                    true to tr("Custom day", "कस्टम दिन")
+                                ).forEach { (isCustomOption, label) ->
+                                    val selected = payerMonthEndIsCustom == isCustomOption
+                                    Surface(
+                                        onClick = {
+                                            payerMonthEndIsCustom = isCustomOption
+                                            if (!isCustomOption) {
+                                                payerMonthEndDayInput = ""
+                                            } else if (payerMonthEndDayInput.isBlank()) {
+                                                payerMonthEndDayInput = "14"
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .testTag(if (isCustomOption) "payer_month_custom_day_btn" else "payer_month_last_day_btn"),
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = if (selected) EditBrandGreen else Color.Transparent
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) Color.White else EditNavyText,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (payerMonthEndIsCustom) {
+                            val parsedDay = payerMonthEndDayInput.toIntOrNull()?.coerceIn(1, 31)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .width(96.dp)
+                                        .height(44.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = fieldBg,
+                                    border = BorderStroke(1.dp, fieldBorder)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (payerMonthEndDayInput.isEmpty()) {
+                                            Text("1–31", fontSize = 14.sp, color = kw(0xFF94A3B8))
+                                        }
+                                        BasicTextField(
+                                            value = payerMonthEndDayInput,
+                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
+                                            onValueChange = { next ->
+                                                val digits = next.filter { it.isDigit() }.take(2)
+                                                val num = digits.toIntOrNull()
+                                                if (digits.isEmpty() || (num != null && num in 1..31)) {
+                                                    payerMonthEndDayInput = digits
+                                                }
+                                            },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            textStyle = TextStyle(
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = EditNavyText
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("payer_month_end_day_input")
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (parsedDay != null) {
+                                        tr(
+                                            "Each month runs ${com.example.ui.billing.PayerLogic.formatCycleHint(parsedDay)}",
+                                            "प्रत्येक महीना: ${com.example.ui.billing.PayerLogic.formatCycleHint(parsedDay)}"
+                                        )
+                                    } else {
+                                        tr("Enter day between 1 and 31", "1 से 31 के बीच दिन दर्ज करें")
+                                    },
+                                    fontSize = 12.5.sp,
+                                    color = EditSubtleText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Delete Customer Section (when editing)
             if (isEdit && onRequestDeleteCustomer != null) {
                 Column(
@@ -1000,12 +1390,19 @@ fun AddOrEditCustomerScreen(
 
                 Button(
                     onClick = {
-                        val trimmedName = nameInput.trim()
+                        val trimmedName = com.example.ui.components.normalizeDisplayName(nameInput)
                         if (trimmedName.isBlank()) return@Button
                         val cleanPhones = mobileEntries
                             .map { it.copy(number = it.number.trim()) }
                             .filter { it.number.isNotBlank() }
                         val primaryPhone = cleanPhones.firstOrNull()?.number.orEmpty()
+                        val parsedPayerPerCustomerLimit = payerPerCustomerLimitInput.trim()
+                            .toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }
+                        val parsedPayerTotalLimit = payerTotalLimitInput.trim()
+                            .toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }
+                        val parsedPayerMonthEndDay = if (payerMonthEndIsCustom) {
+                            payerMonthEndDayInput.trim().toIntOrNull()?.takeIf { it in 1..31 }
+                        } else null
                         val metaJson = Customer.serializeCustomerMeta(
                             phones = cleanPhones,
                             autoBlockAtLimit = autoBlockAtLimit,
@@ -1013,19 +1410,23 @@ fun AddOrEditCustomerScreen(
                             reminderChannel = reminderChannel,
                             notes = notesInput.trim(),
                             promisedAmount = existingCustomer?.getPromisedAmount(),
-                            openingUdhari = existingCustomer?.getOpeningUdhari() ?: BigDecimal.ZERO
+                            openingUdhari = existingCustomer?.getOpeningUdhari() ?: BigDecimal.ZERO,
+                            payerPerCustomerLimit = parsedPayerPerCustomerLimit,
+                            payerTotalLimit = parsedPayerTotalLimit,
+                            payerMonthEndDay = parsedPayerMonthEndDay
                         )
-                        val normalizedInputVillage = villageInput.trim().replace(Regex("\\s+"), " ")
+                        val normalizedInputVillage = com.example.ui.components.normalizeDisplayName(villageInput)
                         val canonicalVillage = savedVillageEntries
                             .firstOrNull { it.first.equals(normalizedInputVillage, ignoreCase = true) }
                             ?.first ?: normalizedInputVillage
+                        val encodedGuardian = com.example.ui.components.encodeRelationName(relationPrefix, fatherNameInput)
                         val saved = (existingCustomer ?: Customer(
                             id = UUID.randomUUID().toString(),
                             name = trimmedName,
                             createdByUserId = currentUserId
                         )).copy(
                             name = trimmedName,
-                            fatherName = fatherNameInput.trim(),
+                            fatherName = encodedGuardian,
                             phone = primaryPhone,
                             phonesJson = metaJson,
                             village = canonicalVillage,
@@ -1111,6 +1512,7 @@ private fun CustomerFormInputSection(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                     textStyle = TextStyle(
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1219,6 +1621,7 @@ fun ImportCustomersFlowScreen(
     var villageColIndex by remember { mutableIntStateOf(2) }
     var udhariColIndex by remember { mutableIntStateOf(3) }
     var limitColIndex by remember { mutableIntStateOf(-1) }
+    var fatherColIndex by remember { mutableIntStateOf(-1) }
 
     var lastAddedCount by remember { mutableIntStateOf(0) }
     var lastSkippedRows by remember { mutableStateOf<List<ParsedImportRow>>(emptyList()) }
@@ -1247,6 +1650,9 @@ fun ImportCustomersFlowScreen(
                 }.takeIf { it >= 0 } ?: (3.coerceAtMost(parsed.first.lastIndex))
                 limitColIndex = parsed.first.indexOfFirst {
                     it.contains("limit", true)
+                }
+                fatherColIndex = parsed.first.indexOfFirst {
+                    it.contains("father", true) || it.contains("s/o", true) || it.contains("pita", true)
                 }
                 currentStep = ImportSubStep.EXCEL_MAPPING
             } else {
@@ -1602,6 +2008,7 @@ fun ImportCustomersFlowScreen(
                                 value = contactSearchQuery,
                                 onValueChange = { contactSearchQuery = it },
                                 singleLine = true,
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                                 textStyle = TextStyle(fontSize = 15.sp, color = EditNavyText),
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -1816,6 +2223,9 @@ fun ImportCustomersFlowScreen(
                 val limit = if (limitColIndex >= 0) {
                     cols.getOrNull(limitColIndex)?.replace("[^0-9.]".toRegex(), "")?.toBigDecimalOrNull() ?: BigDecimal.ZERO
                 } else BigDecimal.ZERO
+                val fatherName = if (fatherColIndex >= 0) {
+                    cols.getOrNull(fatherColIndex)?.trim().orEmpty()
+                } else ""
                 val normPhone = phone.filter { it.isDigit() }.takeLast(10)
                 val status = when {
                     name.isBlank() -> "No name"
@@ -1827,7 +2237,7 @@ fun ImportCustomersFlowScreen(
                     name = name,
                     phone = phone,
                     village = village,
-                    fatherName = "",
+                    fatherName = fatherName,
                     openingUdhari = udhari,
                     creditLimit = limit,
                     status = status
@@ -2084,6 +2494,7 @@ fun ImportCustomersFlowScreen(
                                 Customer(
                                     id = UUID.randomUUID().toString(),
                                     name = r.name,
+                                    fatherName = r.fatherName,
                                     phone = r.phone,
                                     phonesJson = meta,
                                     village = r.village,
@@ -2396,7 +2807,8 @@ private fun ColumnMapperRow(
             }
             DropdownMenu(
                 expanded = expanded,
-                onDismissRequest = { expanded = false }
+                onDismissRequest = { expanded = false },
+                containerColor = com.example.ui.theme.KwCard
             ) {
                 if (allowNotUsed) {
                     DropdownMenuItem(
@@ -2467,22 +2879,55 @@ private fun queryRealDeviceContacts(
     return result
 }
 
+private fun splitDelimitedLine(line: String, delimiter: Char): List<String> {
+    val result = mutableListOf<String>()
+    val sb = StringBuilder()
+    var inQuotes = false
+    var i = 0
+    while (i < line.length) {
+        val ch = line[i]
+        if (inQuotes) {
+            if (ch == '"') {
+                if (i + 1 < line.length && line[i + 1] == '"') {
+                    sb.append('"')
+                    i++
+                } else {
+                    inQuotes = false
+                }
+            } else {
+                sb.append(ch)
+            }
+        } else {
+            when (ch) {
+                '"' -> inQuotes = true
+                delimiter -> {
+                    result.add(sb.toString().trim())
+                    sb.clear()
+                }
+                else -> sb.append(ch)
+            }
+        }
+        i++
+    }
+    result.add(sb.toString().trim())
+    return result
+}
+
 private fun parseCsvFromUri(context: Context, uri: Uri): Pair<List<String>, List<List<String>>> {
     return try {
         val lines = mutableListOf<String>()
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BufferedReader(InputStreamReader(stream)).useLines { seq ->
                 seq.forEach { line ->
-                    if (line.isNotBlank()) lines.add(line)
+                    val cleaned = line.removePrefix("\uFEFF")
+                    if (cleaned.isNotBlank()) lines.add(cleaned)
                 }
             }
         }
         if (lines.isEmpty()) return Pair(emptyList(), emptyList())
         val delimiter = if (lines.first().contains('\t')) '\t' else ','
-        val headers = lines.first().split(delimiter).map { it.trim().removeSurrounding("\"") }
-        val rows = lines.drop(1).map { row ->
-            row.split(delimiter).map { it.trim().removeSurrounding("\"") }
-        }
+        val headers = splitDelimitedLine(lines.first(), delimiter)
+        val rows = lines.drop(1).map { row -> splitDelimitedLine(row, delimiter) }
         Pair(headers, rows)
     } catch (_: Exception) {
         Pair(emptyList(), emptyList())
@@ -2492,19 +2937,24 @@ private fun parseCsvFromUri(context: Context, uri: Uri): Pair<List<String>, List
 private fun shareSampleCustomerCsvTemplate(context: Context) {
     try {
         val csv = buildString {
+            append('\uFEFF')
             appendLine("Name,Mobile,Village,Father's name,Credit limit,Opening udhari")
             appendLine("Customer Name,9800000000,Village Name,Father Name,10000,0")
         }
         val dir = File(context.cacheDir, "templates").apply { mkdirs() }
         val file = File(dir, "khatawise_customer_template.csv")
-        FileOutputStream(file).use { it.write(csv.toByteArray()) }
+        FileOutputStream(file).use { it.write(csv.toByteArray(Charsets.UTF_8)) }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri("Customer Template", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Download Sample Template"))
+        val chooser = Intent.createChooser(intent, "Download Sample Template").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        com.example.util.safeStartActivity(context, chooser, "No app found to open CSV template")
     } catch (_: Exception) {
         Toast.makeText(context, "Template ready: Name, Mobile, Village, Father's name, Credit limit, Opening udhari", Toast.LENGTH_LONG).show()
     }
@@ -2513,21 +2963,30 @@ private fun shareSampleCustomerCsvTemplate(context: Context) {
 private fun shareSkippedRowsCsv(context: Context, skipped: List<ParsedImportRow>) {
     try {
         val csv = buildString {
+            append('\uFEFF')
             appendLine("Row,Name,Mobile,Village,Opening udhari,Reason")
             skipped.forEach { r ->
-                appendLine("${r.rowNumber},${r.name},${r.phone},${r.village},${r.openingUdhari.toPlainString()},${r.status}")
+                val safeName = com.example.util.BackupExportUtil.sanitizeCsvCell(r.name)
+                val safePhone = com.example.util.BackupExportUtil.sanitizeCsvCell(r.phone)
+                val safeVillage = com.example.util.BackupExportUtil.sanitizeCsvCell(r.village)
+                val safeStatus = com.example.util.BackupExportUtil.sanitizeCsvCell(r.status.toString())
+                appendLine("${r.rowNumber},\"$safeName\",\"$safePhone\",\"$safeVillage\",${r.openingUdhari.toPlainString()},\"$safeStatus\"")
             }
         }
         val dir = File(context.cacheDir, "templates").apply { mkdirs() }
         val file = File(dir, "skipped_customers.csv")
-        FileOutputStream(file).use { it.write(csv.toByteArray()) }
+        FileOutputStream(file).use { it.write(csv.toByteArray(Charsets.UTF_8)) }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri("Skipped Rows", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Download Skipped Rows"))
+        val chooser = Intent.createChooser(intent, "Download Skipped Rows").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        com.example.util.safeStartActivity(context, chooser, "No app found to share skipped rows")
     } catch (_: Exception) {
     }
 }

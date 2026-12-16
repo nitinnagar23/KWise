@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
@@ -94,10 +95,23 @@ class CattleFeedRepository(private val context: Context) {
         estimateDraftDao.deleteDraft(draftId)
     }
 
+    suspend fun getCustomerById(customerId: String): Customer? = withContext(Dispatchers.IO) {
+        customerDao.getCustomerById(customerId)
+    }
+
     suspend fun getOrCreateWalkInCustomer(createdByUserId: String = ""): Customer = withContext(Dispatchers.IO) {
         val walkInId = "walk_in_customer"
         val existing = customerDao.getCustomerById(walkInId)
-        if (existing != null) return@withContext existing
+        if (existing != null) {
+            if (!existing.isDeleted) return@withContext existing
+            val restored = existing.copy(
+                isDeleted = false,
+                updatedAt = System.currentTimeMillis(),
+                syncStatus = SyncStatus.PENDING
+            )
+            customerDao.insertCustomer(restored)
+            return@withContext restored
+        }
         val walkIn = Customer(
             id = walkInId,
             name = "Walk-in Customer",
@@ -158,11 +172,19 @@ class CattleFeedRepository(private val context: Context) {
         }.sortedByDescending { it.balancePayable }
     }
 
+    private val sessionPrefs = context.applicationContext.getSharedPreferences(
+        "khatawise_session_prefs",
+        Context.MODE_PRIVATE
+    )
+
     private val _cachedActiveUser = kotlinx.coroutines.flow.MutableStateFlow<User?>(null)
 
     val activeUserFlow: Flow<User?> = combine(
         settingsDao.observeSettings().catch { emit(null) }.flatMapLatest { settings ->
-            val uid = settings?.activeUserId
+            val uid = when {
+                settings != null -> settings.activeUserId?.takeIf { it.isNotBlank() }
+                else -> sessionPrefs.getString("active_user_id", null)?.takeIf { it.isNotBlank() }
+            }
             if (uid != null) {
                 userDao.observeUserById(uid).catch { emit(null) }
             } else {
@@ -171,31 +193,86 @@ class CattleFeedRepository(private val context: Context) {
         },
         _cachedActiveUser
     ) { dbUser, cached ->
-        dbUser ?: cached
-    }.catch { emit(_cachedActiveUser.value) }
+        val candidate = dbUser ?: cached
+        if (candidate != null && !candidate.isDeleted && candidate.isActive) candidate else null
+    }.catch {
+        val c = _cachedActiveUser.value
+        emit(if (c != null && !c.isDeleted && c.isActive) c else null)
+    }
 
     suspend fun getActiveUser(): User? = withContext(Dispatchers.IO) {
         try {
             val settings = settingsDao.getSettings()
-            val uid = settings?.activeUserId ?: return@withContext _cachedActiveUser.value
-            val u = userDao.getUserById(uid) ?: _cachedActiveUser.value
-            if (u != null) {
-                _cachedActiveUser.value = u
+            val settingsUid = settings?.activeUserId?.takeIf { it.isNotBlank() }
+            val fallbackUid = if (settings == null) {
+                sessionPrefs.getString("active_user_id", null)?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val uid = settingsUid ?: fallbackUid
+            if (uid == null) {
+                _cachedActiveUser.value = null
+                sessionPrefs.edit().remove("active_user_id").apply()
+                return@withContext null
+            }
+            val u = userDao.getUserById(uid)
+            if (u == null || u.isDeleted || !u.isActive) {
+                _cachedActiveUser.value = null
+                sessionPrefs.edit().remove("active_user_id").apply()
+                return@withContext null
+            }
+            _cachedActiveUser.value = u
+            if (settingsUid != u.id) {
+                runCatching {
+                    settingsDao.ensureDefaultSettings()
+                    settingsDao.updateActiveUserId(u.id)
+                }
+            }
+            if (sessionPrefs.getString("active_user_id", null) != u.id) {
+                sessionPrefs.edit().putString("active_user_id", u.id).apply()
             }
             u
         } catch (_: Throwable) {
-            _cachedActiveUser.value
+            val c = _cachedActiveUser.value
+            if (c != null && !c.isDeleted && c.isActive) c else null
         }
     }
 
     suspend fun setActiveUser(userId: String) = withContext(Dispatchers.IO) {
         try {
+            sessionPrefs.edit().putString("active_user_id", userId).apply()
             settingsDao.ensureDefaultSettings()
             settingsDao.updateActiveUserId(userId)
             val u = userDao.getUserById(userId)
             if (u != null) {
                 _cachedActiveUser.value = u
             }
+        } catch (_: Throwable) {}
+    }
+
+    suspend fun clearActiveUserSession() = withContext(Dispatchers.IO) {
+        _cachedActiveUser.value = null
+        sessionPrefs.edit().remove("active_user_id").apply()
+        try {
+            com.example.PashuAaharApp.instance.firestoreSyncEngine.stopRealtimeListeners()
+            settingsDao.ensureDefaultSettings()
+            settingsDao.updateActiveUserId(null)
+        } catch (_: Throwable) {}
+    }
+
+    suspend fun resetLocalShopProfileForNewRegistration() = withContext(Dispatchers.IO) {
+        try {
+            settingsDao.ensureDefaultSettings()
+            settingsDao.updateStoreProfileFields(
+                shopName = "",
+                shopAddress = "",
+                shopPhone = "",
+                shopGstin = "",
+                shopUpiId = "",
+                watchThreshold = BigDecimal("2000"),
+                criticalThreshold = BigDecimal("5000")
+            )
+            settingsDao.updateLastSyncTime(0L)
         } catch (_: Throwable) {}
     }
 
@@ -215,16 +292,24 @@ class CattleFeedRepository(private val context: Context) {
 
     private fun triggerAutoSync() {
         try {
+            val extraPrefs = com.example.ui.settings.SettingsExtraPrefsStore(context.applicationContext)
+            if (!shouldRunAutoSync(
+                    autoSync = extraPrefs.autoSync,
+                    wifiOnly = extraPrefs.syncWifiOnly,
+                    isWifiConnected = isWifiOrUnmeteredConnected(context.applicationContext)
+                )
+            ) {
+                return
+            }
             com.example.PashuAaharApp.instance.firestoreSyncEngine.triggerSync()
         } catch (_: Exception) {}
     }
 
     suspend fun insertUser(user: User): User = withContext(Dispatchers.IO) {
         val existingById = userDao.getUserById(user.id)
-        val existingByEmail = if (user.email.isNotBlank()) userDao.getUserByEmail(user.email) else null
-        val existingByName = userDao.getUserByName(user.name)
+        val existingByEmail = if (user.email.isNotBlank()) userDao.getUserByEmail(user.email)?.takeIf { !it.isDeleted } else null
 
-        val target = existingById ?: existingByEmail ?: existingByName
+        val target = existingById ?: existingByEmail
         val finalUser = if (target != null) {
             if (target.id != user.id) {
                 userDao.softDeleteUser(target.id)
@@ -238,8 +323,8 @@ class CattleFeedRepository(private val context: Context) {
                 deviceInfo = if (user.deviceInfo.isNotBlank()) user.deviceInfo else target.deviceInfo,
                 lastActiveAt = maxOf(user.lastActiveAt, target.lastActiveAt),
                 pinHash = if (user.pinHash.isNotBlank()) user.pinHash else target.pinHash,
-                isActive = true,
-                isDeleted = false,
+                isActive = user.isActive,
+                isDeleted = user.isDeleted,
                 updatedAt = System.currentTimeMillis(),
                 syncStatus = SyncStatus.PENDING
             )
@@ -310,11 +395,24 @@ class CattleFeedRepository(private val context: Context) {
             )
         )
 
+        triggerAutoSync()
         user
+    }
+
+    private suspend fun countActiveAdministrators(): Int {
+        return userDao.getActiveUsers().count { it.role == Role.ADMINISTRATOR }
     }
 
     suspend fun changeStaffRole(targetUser: User, newRole: Role, adminUser: User) = withContext(Dispatchers.IO) {
         requirePermission(adminUser.role, Permission.MANAGE_STAFF)
+        if (targetUser.role == Role.ADMINISTRATOR && newRole != Role.ADMINISTRATOR) {
+            if (targetUser.id == adminUser.id) {
+                throw IllegalStateException("You cannot demote your own Admin account")
+            }
+            if (targetUser.isActive && countActiveAdministrators() <= 1) {
+                throw IllegalStateException("Cannot demote the last active Admin account")
+            }
+        }
         val oldRole = targetUser.role
         val updated = targetUser.copy(
             role = newRole,
@@ -337,6 +435,15 @@ class CattleFeedRepository(private val context: Context) {
 
     suspend fun toggleUserActiveStatus(user: User, actor: User? = null) = withContext(Dispatchers.IO) {
         enforceActiveUserPermission(Permission.MANAGE_STAFF, actor)
+        val currentActor = actor ?: getActiveUser()
+        if (user.isActive) {
+            if (currentActor != null && currentActor.id == user.id) {
+                throw IllegalStateException("You cannot deactivate your own account")
+            }
+            if (user.role == Role.ADMINISTRATOR && countActiveAdministrators() <= 1) {
+                throw IllegalStateException("Cannot deactivate the last active Admin account")
+            }
+        }
         val updated = user.copy(
             isActive = !user.isActive,
             updatedAt = System.currentTimeMillis(),
@@ -366,25 +473,23 @@ class CattleFeedRepository(private val context: Context) {
         actorRole: Role? = null
     ) = withContext(Dispatchers.IO) {
         val currentActor = actor ?: getActiveUser()
-        val role = actorRole ?: currentActor?.role
+        val role = resolveEffectiveRoleOrFailClosed(explicitRole = actorRole, explicitUser = currentActor)
         val existing = customerDao.getCustomerById(customer.id)
-        if (role != null) {
-            if (existing == null) {
-                requirePermission(role, Permission.ADD_CUSTOMER)
-                if (customer.creditLimit.compareTo(BigDecimal.ZERO) > 0 && !can(role, Permission.EDIT_CREDIT_LIMIT)) {
-                    throw SecurityException("Only Admin can set customer credit limit")
+        if (existing == null) {
+            requirePermission(role, Permission.ADD_CUSTOMER)
+            if (customer.creditLimit.compareTo(BigDecimal.ZERO) > 0 && !can(role, Permission.EDIT_CREDIT_LIMIT)) {
+                throw SecurityException("Only Admin can set customer credit limit")
+            }
+        } else {
+            if (existing.creditLimit.compareTo(customer.creditLimit) != 0 && !can(role, Permission.EDIT_CREDIT_LIMIT)) {
+                throw SecurityException("Only Admin can modify customer credit limit")
+            }
+            if (!can(role, Permission.EDIT_CUSTOMER_FULL)) {
+                if (currentActor == null || !canEditCustomerBasic(currentActor, existing)) {
+                    throw SecurityException("Staff can only edit customers they created")
                 }
-            } else {
-                if (existing.creditLimit.compareTo(customer.creditLimit) != 0 && !can(role, Permission.EDIT_CREDIT_LIMIT)) {
-                    throw SecurityException("Only Admin can modify customer credit limit")
-                }
-                if (!can(role, Permission.EDIT_CUSTOMER_FULL)) {
-                    if (currentActor != null && !canEditCustomerBasic(currentActor, existing)) {
-                        throw SecurityException("Staff can only edit customers they created")
-                    }
-                    if (existing.totalUdhari.compareTo(customer.totalUdhari) != 0 || existing.promiseDate != customer.promiseDate) {
-                        throw SecurityException("Staff can only edit customer name, phone, and village")
-                    }
+                if (existing.totalUdhari.compareTo(customer.totalUdhari) != 0 || existing.promiseDate != customer.promiseDate) {
+                    throw SecurityException("Staff can only edit customer name, phone, and village")
                 }
             }
         }
@@ -413,6 +518,10 @@ class CattleFeedRepository(private val context: Context) {
                 )
             )
         }
+        try {
+            com.example.callerpopup.CallerPhoneIndexStore.getInstance(com.example.PashuAaharApp.instance)
+                .rebuildFromDatabaseAsync()
+        } catch (_: Throwable) {}
         triggerAutoSync()
     }
 
@@ -427,20 +536,23 @@ class CattleFeedRepository(private val context: Context) {
         val existing = customerDao.getCustomerById(customerId)
             ?: throw IllegalArgumentException("Customer not found")
         val currentActor = actor ?: getActiveUser()
-        if (currentActor != null) {
-            if (!can(currentActor.role, Permission.EDIT_CUSTOMER_FULL) && !canEditCustomerBasic(currentActor, existing)) {
-                throw SecurityException("Not allowed to edit this customer")
-            }
-            if (creditLimit != null && creditLimit.compareTo(existing.creditLimit) != 0 && !can(currentActor.role, Permission.EDIT_CREDIT_LIMIT)) {
-                throw SecurityException("Only Admin can modify customer credit limit")
-            }
+        val effectiveRole = resolveEffectiveRoleOrFailClosed(explicitUser = currentActor)
+        if (!can(effectiveRole, Permission.EDIT_CUSTOMER_FULL) &&
+            (currentActor == null || !canEditCustomerBasic(currentActor, existing))
+        ) {
+            throw SecurityException("Not allowed to edit this customer")
+        }
+        if (creditLimit != null && creditLimit.compareTo(existing.creditLimit) != 0 &&
+            !can(effectiveRole, Permission.EDIT_CREDIT_LIMIT)
+        ) {
+            throw SecurityException("Only Admin can modify customer credit limit")
         }
         val canonicalVillage = canonicalizeVillageName(village)
         val updated = existing.copy(
             name = name.trim(),
             phone = phone.trim(),
             village = canonicalVillage,
-            creditLimit = if (creditLimit != null && (currentActor == null || can(currentActor.role, Permission.EDIT_CREDIT_LIMIT))) {
+            creditLimit = if (creditLimit != null && can(effectiveRole, Permission.EDIT_CREDIT_LIMIT)) {
                 creditLimit
             } else {
                 existing.creditLimit
@@ -449,12 +561,33 @@ class CattleFeedRepository(private val context: Context) {
             syncStatus = SyncStatus.PENDING
         )
         customerDao.insertCustomer(updated)
+        try {
+            com.example.callerpopup.CallerPhoneIndexStore.getInstance(com.example.PashuAaharApp.instance)
+                .rebuildFromDatabaseAsync()
+        } catch (_: Throwable) {}
         triggerAutoSync()
     }
 
     suspend fun deleteCustomer(customerId: String, actor: User? = null) = withContext(Dispatchers.IO) {
         enforceActiveUserPermission(Permission.EDIT_CUSTOMER_FULL, actor)
+        val payerBills = saleDao.getSalesListByPayer(customerId).filter {
+            !it.isDeleted && it.billStatus != "CANCELLED" && it.payerAmount > BigDecimal.ZERO
+        }
+        if (payerBills.isNotEmpty()) {
+            val currentDue = recalculateCustomerUdhari(customerId, markPending = false)
+            if (currentDue > BigDecimal.ZERO) {
+                throw IllegalStateException("Cannot delete this customer while their payer due (${CurrencyUtils.formatInr(currentDue)}) is unpaid.")
+            }
+        }
         customerDao.softDeleteCustomer(customerId)
+        runCatching {
+            com.example.reminder.ReminderScheduler.cancelReminder(context.applicationContext, customerId)
+        }
+        try {
+            // Guidelines §7: remove deleted customer's number from the index immediately
+            com.example.callerpopup.CallerPhoneIndexStore.getInstance(com.example.PashuAaharApp.instance)
+                .rebuildFromDatabaseNow()
+        } catch (_: Throwable) {}
         triggerAutoSync()
     }
 
@@ -535,9 +668,12 @@ class CattleFeedRepository(private val context: Context) {
         billDiscountAmount: BigDecimal = BigDecimal.ZERO,
         billDiscountPercent: BigDecimal? = null,
         gstTaxAmount: BigDecimal = BigDecimal.ZERO,
+        pricesIncludeGst: Boolean = false,
         dueDateMillis: Long? = null,
         isWalkInCash: Boolean = false,
-        allowZeroStock: Boolean = false
+        allowZeroStock: Boolean = false,
+        payerCustomerId: String = "",
+        payerAmount: BigDecimal = BigDecimal.ZERO
     ): Pair<List<SaleEntry>, BillData> = withContext(Dispatchers.IO) {
         if (items.isEmpty()) {
             throw IllegalArgumentException("At least one item is required to record a sale")
@@ -545,18 +681,39 @@ class CattleFeedRepository(private val context: Context) {
         if (paidAmount < BigDecimal.ZERO) {
             throw IllegalArgumentException("Paid amount cannot be negative")
         }
+        if (payerAmount < BigDecimal.ZERO) {
+            throw IllegalArgumentException("Payer amount cannot be negative")
+        }
+        val cleanPayerId = payerCustomerId.trim()
+        val hasPayer = cleanPayerId.isNotBlank() || payerAmount > BigDecimal.ZERO
+        if (hasPayer) {
+            if (isWalkInCash) {
+                throw IllegalArgumentException("Walk-in Cash customer cannot use a payer")
+            }
+            if (cleanPayerId.isBlank()) {
+                throw IllegalArgumentException("Please select a payer")
+            }
+            if (cleanPayerId == customerId) {
+                throw IllegalArgumentException("A customer cannot be their own payer")
+            }
+            if (payerAmount <= BigDecimal.ZERO) {
+                throw IllegalArgumentException("Payer amount must be greater than zero")
+            }
+        }
 
         val user = userDao.getUserById(soldByUserId) ?: getActiveUser()
-        val effectiveRole = performedByRole ?: user?.role
-        if (effectiveRole != null) {
-            requirePermission(effectiveRole, Permission.CREATE_BILL)
-        }
+        val effectiveRole = resolveEffectiveRoleOrFailClosed(explicitRole = performedByRole, explicitUser = user)
+        requirePermission(effectiveRole, Permission.CREATE_BILL)
 
         val normalizedPaymentMode = paymentMode.trim().uppercase(Locale.ROOT).ifBlank { "CASH" }
 
         val result = db.withTransaction {
             val customer = customerDao.getCustomerById(customerId)
                 ?: throw IllegalArgumentException("Customer not found")
+            val payerCustomer = if (hasPayer) {
+                customerDao.getCustomerById(cleanPayerId)
+                    ?: throw IllegalArgumentException("Payer customer not found")
+            } else null
             val now = customDateMillis ?: System.currentTimeMillis()
 
             // First pass: validate inputs and aggregate requested weight per product across all lines
@@ -601,17 +758,24 @@ class CattleFeedRepository(private val context: Context) {
                 }
             }
 
-            // Allocate sequential bill number atomically (or respect user-edited customBillNumber)
+            // Allocate sequential bill number atomically, reconciled against all existing sales
             settingsDao.ensureDefaultSettings()
             val currentSettings = settingsDao.getSettings()
-            val nextDefaultInt = (currentSettings?.nextBillNumber ?: 1001).coerceAtLeast(1001)
+            val allExistingSales = saleDao.getAllSalesListIncludingDeleted()
+            val nextDefaultInt = com.example.model.computeNextSequentialBillNumber(
+                existingSales = allExistingSales,
+                storedNextBillNumber = currentSettings?.nextBillNumber
+            )
             val cleanedCustomBill = customBillNumber?.trim()?.removePrefix("#")?.takeIf { it.isNotBlank() }
             val billNumber = cleanedCustomBill ?: nextDefaultInt.toString()
-            val parsedBillInt = billNumber.toIntOrNull()
-            if (parsedBillInt != null && parsedBillInt >= nextDefaultInt) {
-                settingsDao.updateNextBillNumber(parsedBillInt + 1)
-            } else if (cleanedCustomBill == null) {
-                settingsDao.updateNextBillNumber(nextDefaultInt + 1)
+            val parsedBillInt = billNumber.toIntOrNull()?.takeIf { it in 1..99_999_999 }
+            val nextToPersist = when {
+                parsedBillInt != null && parsedBillInt >= nextDefaultInt -> parsedBillInt + 1
+                cleanedCustomBill == null -> nextDefaultInt + 1
+                else -> nextDefaultInt
+            }
+            if (nextToPersist > (currentSettings?.nextBillNumber ?: 1001)) {
+                settingsDao.updateNextBillNumber(nextToPersist)
             }
 
             val runningStockByProduct = productCache.mapValues { it.value.currentStockKg }.toMutableMap()
@@ -700,47 +864,90 @@ class CattleFeedRepository(private val context: Context) {
                 )
             }
 
-            // Apply bill-level adjustments (shipping + GST - bill discount) cleanly onto the last sale line so ledger totals match 100%
+            // Apply bill-level adjustments (shipping + exclusive GST - bill discount) across lines so excess discount is never dropped
+            val gstToAddToTotal = if (pricesIncludeGst) BigDecimal.ZERO else gstTaxAmount.max(BigDecimal.ZERO)
             val netBillAdjustment = shippingCharge.max(BigDecimal.ZERO)
-                .add(gstTaxAmount.max(BigDecimal.ZERO))
+                .add(gstToAddToTotal)
                 .subtract(billDiscountAmount.max(BigDecimal.ZERO))
             val adjustedBillTotal = calculatedSubtotal.add(netBillAdjustment)
                 .max(BigDecimal.ZERO)
                 .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
             if (createdSales.isNotEmpty() && netBillAdjustment.compareTo(BigDecimal.ZERO) != 0) {
-                val lastIdx = createdSales.lastIndex
-                val lastSale = createdSales[lastIdx]
-                val adjustedLastTotal = lastSale.totalSalePrice.add(netBillAdjustment)
-                    .max(BigDecimal.ZERO)
-                    .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
-                createdSales[lastIdx] = lastSale.copy(
-                    totalSalePrice = adjustedLastTotal,
-                    udhariAmount = adjustedLastTotal
-                )
+                if (netBillAdjustment > BigDecimal.ZERO) {
+                    val lastIdx = createdSales.lastIndex
+                    val lastSale = createdSales[lastIdx]
+                    val adjustedLastTotal = lastSale.totalSalePrice.add(netBillAdjustment)
+                        .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+                    createdSales[lastIdx] = lastSale.copy(
+                        totalSalePrice = adjustedLastTotal,
+                        udhariAmount = adjustedLastTotal
+                    )
+                } else {
+                    var remainingReduction = netBillAdjustment.negate()
+                        .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+                    for (idx in createdSales.lastIndex downTo 0) {
+                        if (remainingReduction <= BigDecimal.ZERO) break
+                        val sale = createdSales[idx]
+                        val deduct = remainingReduction.min(sale.totalSalePrice)
+                        val adjustedLineTotal = sale.totalSalePrice.subtract(deduct)
+                            .max(BigDecimal.ZERO)
+                            .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+                        createdSales[idx] = sale.copy(
+                            totalSalePrice = adjustedLineTotal,
+                            udhariAmount = adjustedLineTotal
+                        )
+                        remainingReduction = remainingReduction.subtract(deduct).max(BigDecimal.ZERO)
+                    }
+                }
             }
 
-            // Allocate paid amount across sales (preserving any overpayment on the final line item as advance credit)
-            val normalizedPaid = paidAmount.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
-            val overallUdhari = adjustedBillTotal.subtract(normalizedPaid).max(BigDecimal.ZERO)
+            // Allocate payer amount first, then customer paid amount across line items (capped to bill total so rounding never creates phantom advance)
+            val normalizedPayer = if (hasPayer) {
+                payerAmount.min(adjustedBillTotal).max(BigDecimal.ZERO)
+                    .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            } else {
+                BigDecimal.ZERO.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            }
+            val maxCustomerPayable = adjustedBillTotal.subtract(normalizedPayer).max(BigDecimal.ZERO)
+            val normalizedPaid = paidAmount.max(BigDecimal.ZERO).min(maxCustomerPayable)
+                .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            val overallUdhari = adjustedBillTotal
+                .subtract(normalizedPayer)
+                .subtract(normalizedPaid)
+                .max(BigDecimal.ZERO)
                 .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
 
+            var remainingPayerToAllocate = normalizedPayer
             var remainingPaidToAllocate = normalizedPaid
-            val finalSales = createdSales.mapIndexed { index, s ->
-                val paidForThis = if (index == createdSales.lastIndex) {
-                    remainingPaidToAllocate
+            val finalSales = createdSales.map { s ->
+                val payerForThis = if (!hasPayer) {
+                    BigDecimal.ZERO.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
                 } else {
-                    remainingPaidToAllocate.min(s.totalSalePrice)
+                    remainingPayerToAllocate.min(s.totalSalePrice)
+                        .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
                 }
-                remainingPaidToAllocate = remainingPaidToAllocate.subtract(paidForThis).max(BigDecimal.ZERO)
-                val udhariForThis = s.totalSalePrice.subtract(paidForThis).max(BigDecimal.ZERO)
+                remainingPayerToAllocate = remainingPayerToAllocate.subtract(payerForThis).max(BigDecimal.ZERO)
+
+                val remainingAfterPayer = s.totalSalePrice.subtract(payerForThis).max(BigDecimal.ZERO)
+                val paidForThis = remainingPaidToAllocate.min(remainingAfterPayer)
                     .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+                remainingPaidToAllocate = remainingPaidToAllocate.subtract(paidForThis).max(BigDecimal.ZERO)
+
+                val udhariForThis = s.totalSalePrice
+                    .subtract(payerForThis)
+                    .subtract(paidForThis)
+                    .max(BigDecimal.ZERO)
+                    .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+                val coveredByPaidOrPayer = paidForThis.add(payerForThis)
                 val status = when {
-                    paidForThis >= s.totalSalePrice -> PaymentStatus.PAID
-                    paidForThis > BigDecimal.ZERO -> PaymentStatus.PARTIAL
+                    coveredByPaidOrPayer >= s.totalSalePrice -> PaymentStatus.PAID
+                    coveredByPaidOrPayer > BigDecimal.ZERO -> PaymentStatus.PARTIAL
                     else -> PaymentStatus.UNPAID
                 }
                 s.copy(
                     paidAmount = paidForThis,
+                    payerCustomerId = if (hasPayer) cleanPayerId else "",
+                    payerAmount = payerForThis,
                     udhariAmount = udhariForThis,
                     paymentStatus = status
                 )
@@ -751,6 +958,9 @@ class CattleFeedRepository(private val context: Context) {
             }
 
             val newTotalUdhari = recalculateCustomerUdhariInternal(customerId)
+            if (hasPayer && cleanPayerId.isNotBlank()) {
+                recalculateCustomerUdhariInternal(cleanPayerId)
+            }
 
             val billData = BillData(
                 billNumber = billNumber,
@@ -770,10 +980,14 @@ class CattleFeedRepository(private val context: Context) {
                 billDiscountAmount = billDiscountAmount.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP),
                 billDiscountPercent = billDiscountPercent,
                 gstTaxAmount = gstTaxAmount.max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP),
+                gstInclusive = pricesIncludeGst,
                 paymentMode = normalizedPaymentMode,
                 dueDateMillis = dueDateMillis,
                 customerFatherName = if (isWalkInCash) "" else customer.fatherName,
-                isWalkInCash = isWalkInCash
+                isWalkInCash = isWalkInCash,
+                payerCustomerId = if (hasPayer) cleanPayerId else "",
+                payerName = payerCustomer?.name ?: "",
+                payerAmount = normalizedPayer
             )
 
             Pair(finalSales, billData)
@@ -849,9 +1063,14 @@ class CattleFeedRepository(private val context: Context) {
             throw IllegalArgumentException("Payment amount must be greater than zero")
         }
         val collector = userDao.getUserById(collectedByUserId) ?: getActiveUser()
-        val effectiveRole = actorRole ?: performedByRole ?: collector?.role
-        if (effectiveRole != null) {
-            requirePermission(effectiveRole, Permission.ACCESS_COLLECTIONS)
+        val effectiveRole = resolveEffectiveRoleOrFailClosed(
+            explicitRole = actorRole ?: performedByRole,
+            explicitUser = collector
+        )
+        requirePermission(effectiveRole, Permission.ACCESS_COLLECTIONS)
+        val customer = customerDao.getCustomerById(customerId)
+        if (customer == null || customer.isDeleted) {
+            throw IllegalArgumentException("Customer not found")
         }
         val resolvedMode = resolvePaymentMode(paymentMode, note)
         val payment = PaymentEntry(
@@ -864,8 +1083,10 @@ class CattleFeedRepository(private val context: Context) {
             paymentMode = resolvedMode,
             syncStatus = SyncStatus.PENDING
         )
-        paymentDao.insertPayment(payment)
-        recalculateCustomerUdhariInternal(customerId)
+        db.withTransaction {
+            paymentDao.insertPayment(payment)
+            recalculateCustomerUdhariInternal(customerId)
+        }
         triggerAutoSync()
         payment
     }
@@ -889,9 +1110,8 @@ class CattleFeedRepository(private val context: Context) {
             throw IllegalArgumentException("Total purchase cost must be greater than zero")
         }
         val recorder = userDao.getUserById(recordedByUserId) ?: getActiveUser()
-        if (recorder != null) {
-            requirePermission(recorder.role, Permission.EDIT_SUPPLIERS)
-        }
+        val effectiveRole = resolveEffectiveRoleOrFailClosed(explicitUser = recorder)
+        requirePermission(effectiveRole, Permission.EDIT_SUPPLIERS)
         val product = productDao.getProductById(productId)
             ?: throw IllegalArgumentException("Product not found")
 
@@ -944,7 +1164,9 @@ class CattleFeedRepository(private val context: Context) {
 
     /**
      * Recalculation of customer Udhari:
-     * Opening balance + sum of (totalSalePrice - paidAmount) from active sales minus standalone payments.
+     * Opening balance + sum of own active bills' (totalSalePrice - paidAmount - payerAmount)
+     * + sum of other customers' active bills where this customer is the payer (payerAmount)
+     * minus standalone payments.
      * Negative values represent customer advance credit.
      */
     suspend fun recalculateCustomerUdhari(customerId: String, markPending: Boolean = true): BigDecimal = withContext(Dispatchers.IO) {
@@ -953,8 +1175,15 @@ class CattleFeedRepository(private val context: Context) {
         var totalSaleUdhari = existingCustomer?.getOpeningUdhari() ?: BigDecimal.ZERO
         sales.forEach { s ->
             if (!s.isDeleted && s.billStatus != "CANCELLED") {
-                val signedBalance = s.totalSalePrice.subtract(s.paidAmount)
+                val signedBalance = s.totalSalePrice.subtract(s.paidAmount).subtract(s.payerAmount)
                 totalSaleUdhari = totalSaleUdhari.add(signedBalance)
+            }
+        }
+
+        val payerSales = saleDao.getSalesListByPayer(customerId)
+        payerSales.forEach { s ->
+            if (!s.isDeleted && s.billStatus != "CANCELLED" && s.customerId != customerId && s.payerAmount > BigDecimal.ZERO) {
+                totalSaleUdhari = totalSaleUdhari.add(s.payerAmount)
             }
         }
 
@@ -974,9 +1203,15 @@ class CattleFeedRepository(private val context: Context) {
         } else {
             existingCustomer?.syncStatus?.name ?: "SYNCED"
         }
+        val preservedUpdatedAt = if (markPending) {
+            System.currentTimeMillis()
+        } else {
+            existingCustomer?.updatedAt ?: System.currentTimeMillis()
+        }
         customerDao.updateCustomerUdhari(
             customerId = customerId,
             totalUdhari = netUdhari.toPlainString(),
+            updatedAt = preservedUpdatedAt,
             syncStatus = status
         )
         netUdhari
@@ -1023,6 +1258,22 @@ class CattleFeedRepository(private val context: Context) {
         triggerAutoSync()
     }
 
+    suspend fun saveUpiAccounts(
+        accounts: List<com.example.upi.SavedUpiAccount>,
+        actor: User? = null,
+        performedByRole: Role? = null
+    ) = withContext(Dispatchers.IO) {
+        enforceActiveUserPermission(Permission.MANAGE_SHOP_PROFILE, actor, performedByRole)
+        settingsDao.ensureDefaultSettings()
+        val json = com.example.upi.UpiQrLogic.serializeAccounts(accounts)
+        val primaryUpi = accounts.firstOrNull()?.upiId.orEmpty()
+        settingsDao.updateUpiAccountsFields(
+            upiAccountsJson = json,
+            primaryUpiId = primaryUpi
+        )
+        triggerAutoSync()
+    }
+
     suspend fun savePairedStore(
         storeAdminUid: String,
         shopName: String,
@@ -1056,6 +1307,16 @@ class CattleFeedRepository(private val context: Context) {
 
     suspend fun deleteUser(userId: String, actor: User? = null) = withContext(Dispatchers.IO) {
         enforceActiveUserPermission(Permission.MANAGE_STAFF, actor)
+        val currentActor = actor ?: getActiveUser()
+        if (currentActor != null && currentActor.id == userId) {
+            throw IllegalStateException("You cannot delete your own account")
+        }
+        val target = userDao.getUserById(userId)
+        if (target != null && !target.isDeleted && target.isActive &&
+            target.role == Role.ADMINISTRATOR && countActiveAdministrators() <= 1
+        ) {
+            throw IllegalStateException("Cannot delete the last active Admin account")
+        }
         userDao.softDeleteUser(userId)
         triggerAutoSync()
     }
@@ -1090,7 +1351,8 @@ class CattleFeedRepository(private val context: Context) {
         paidAmount: BigDecimal = BigDecimal.ZERO,
         notes: String = "",
         recordedByUserId: String,
-        performedByRole: Role? = null
+        performedByRole: Role? = null,
+        dateMillis: Long = System.currentTimeMillis()
     ): PurchaseInvoice = withContext(Dispatchers.IO) {
         if (items.isEmpty()) {
             throw IllegalArgumentException("At least one item is required for a purchase invoice")
@@ -1104,7 +1366,7 @@ class CattleFeedRepository(private val context: Context) {
 
         val actorRole = resolveActorRole(performedByRole)
         requirePermission(actorRole, Permission.ACCESS_SUPPLIERS)
-        val now = System.currentTimeMillis()
+        val now = dateMillis
         val invNum = if (invoiceNumber.isNotBlank()) invoiceNumber.trim() else "PUR-${now % 1000000}"
 
         val normLadhan = ladhan.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
@@ -1286,7 +1548,8 @@ class CattleFeedRepository(private val context: Context) {
         paymentMode: String,
         note: String,
         recordedByUserId: String,
-        performedByRole: Role? = null
+        performedByRole: Role? = null,
+        dateMillis: Long = System.currentTimeMillis()
     ): SupplierPayment = withContext(Dispatchers.IO) {
         if (amount <= BigDecimal.ZERO) {
             throw IllegalArgumentException("Supplier payment amount must be greater than zero")
@@ -1295,7 +1558,7 @@ class CattleFeedRepository(private val context: Context) {
         requirePermission(actorRole, Permission.ACCESS_SUPPLIERS)
         val payment = SupplierPayment(
             id = UUID.randomUUID().toString(),
-            date = System.currentTimeMillis(),
+            date = dateMillis,
             wholesalerName = wholesalerName.trim(),
             amount = amount.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING),
             paymentMode = paymentMode.trim(),
@@ -1308,29 +1571,57 @@ class CattleFeedRepository(private val context: Context) {
         payment
     }
 
-    suspend fun softDeletePurchaseInvoice(invoiceId: String, performedByRole: Role? = null) = withContext(Dispatchers.IO) {
+    suspend fun renameSupplier(
+        oldName: String,
+        newName: String,
+        performedByRole: Role? = null
+    ) = withContext(Dispatchers.IO) {
+        val oldTrim = oldName.trim()
+        val newTrim = newName.trim()
+        if (oldTrim.isBlank() || newTrim.isBlank() || oldTrim.equals(newTrim, ignoreCase = false)) {
+            return@withContext
+        }
+        val actorRole = resolveActorRole(performedByRole)
+        requirePermission(actorRole, Permission.ACCESS_SUPPLIERS)
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            purchaseInvoiceDao.renameWholesaler(oldTrim, newTrim, now)
+            supplierPaymentDao.renameWholesaler(oldTrim, newTrim, now)
+            purchaseDao.renameWholesaler(oldTrim, newTrim, now)
+        }
+        triggerAutoSync()
+    }
+
+    suspend fun softDeletePurchaseInvoice(
+        invoiceId: String,
+        allowSoldStockOverride: Boolean = false,
+        performedByRole: Role? = null
+    ) = withContext(Dispatchers.IO) {
         val actorRole = resolveActorRole(performedByRole)
         requirePermission(actorRole, Permission.ACCESS_SUPPLIERS)
 
         db.withTransaction {
             val invoice = purchaseInvoiceDao.getInvoiceById(invoiceId) ?: return@withTransaction
+            if (invoice.isDeleted) return@withTransaction
             val items = invoice.getItems()
 
-            // First pass: verify each product has enough stock to reverse the purchase
-            val requiredKgByProduct = mutableMapOf<String, BigDecimal>()
-            for (item in items) {
-                if (item.totalKg > BigDecimal.ZERO) {
-                    requiredKgByProduct[item.productId] =
-                        (requiredKgByProduct[item.productId] ?: BigDecimal.ZERO).add(item.totalKg)
+            // First pass: verify each product has enough stock to reverse the purchase unless override confirmed
+            if (!allowSoldStockOverride) {
+                val requiredKgByProduct = mutableMapOf<String, BigDecimal>()
+                for (item in items) {
+                    if (item.totalKg > BigDecimal.ZERO) {
+                        requiredKgByProduct[item.productId] =
+                            (requiredKgByProduct[item.productId] ?: BigDecimal.ZERO).add(item.totalKg)
+                    }
                 }
-            }
 
-            for ((prodId, requiredKg) in requiredKgByProduct) {
-                val product = productDao.getProductById(prodId) ?: continue
-                if (product.currentStockKg < requiredKg) {
-                    throw IllegalStateException(
-                        "Cannot delete invoice ${invoice.invoiceNumber}: current stock for ${product.feedName} (${CurrencyUtils.formatWeightKg(product.currentStockKg)}) is less than invoice quantity (${CurrencyUtils.formatWeightKg(requiredKg)})."
-                    )
+                for ((prodId, requiredKg) in requiredKgByProduct) {
+                    val product = productDao.getProductById(prodId) ?: continue
+                    if (product.currentStockKg < requiredKg) {
+                        throw IllegalStateException(
+                            "Cannot delete invoice ${invoice.invoiceNumber}: current stock for ${product.feedName} (${CurrencyUtils.formatWeightKg(product.currentStockKg)}) is less than invoice quantity (${CurrencyUtils.formatWeightKg(requiredKg)})."
+                        )
+                    }
                 }
             }
 
@@ -1361,9 +1652,9 @@ class CattleFeedRepository(private val context: Context) {
                 val remainingStock = currentStock.subtract(removedKg).max(BigDecimal.ZERO)
                     .setScale(CurrencyUtils.WEIGHT_SCALE, CurrencyUtils.ROUNDING)
 
-                val priorValuation = currentStock.multiply(currentAvgCost).subtract(itemLandedCost).max(BigDecimal.ZERO)
-                val restoredAvgCost = if (remainingStock > BigDecimal.ZERO) {
-                    priorValuation.divide(remainingStock, 4, RoundingMode.HALF_UP)
+                val rawPriorValuation = currentStock.multiply(currentAvgCost).subtract(itemLandedCost)
+                val restoredAvgCost = if (remainingStock > BigDecimal.ZERO && rawPriorValuation > BigDecimal.ZERO) {
+                    rawPriorValuation.divide(remainingStock, 4, RoundingMode.HALF_UP)
                 } else {
                     currentAvgCost
                 }
@@ -1375,14 +1666,49 @@ class CattleFeedRepository(private val context: Context) {
                 )
             }
 
-            val linkedPurchases = purchaseDao.getPurchasesForInvoiceWindow(invoice.wholesalerName, invoice.date)
-            for (pe in linkedPurchases) {
-                purchaseDao.softDeletePurchase(pe.id)
+            val candidatePurchases = purchaseDao.getPurchasesForInvoiceWindow(invoice.wholesalerName, invoice.date)
+                .toMutableList()
+            for (item in items) {
+                val matchIdx = candidatePurchases.indexOfFirst { pe ->
+                    pe.productId == item.productId &&
+                        pe.quantityKg.compareTo(item.totalKg) == 0 &&
+                        kotlin.math.abs(pe.date - invoice.date) <= 2000L
+                }
+                if (matchIdx >= 0) {
+                    val matched = candidatePurchases.removeAt(matchIdx)
+                    purchaseDao.softDeletePurchase(matched.id)
+                }
             }
 
             purchaseInvoiceDao.softDeleteInvoice(invoiceId)
         }
 
+        triggerAutoSync()
+    }
+
+    suspend fun updateSupplierPayment(
+        paymentId: String,
+        amount: BigDecimal,
+        paymentMode: String,
+        note: String,
+        dateMillis: Long,
+        performedByRole: Role? = null
+    ) = withContext(Dispatchers.IO) {
+        if (amount <= BigDecimal.ZERO) {
+            throw IllegalArgumentException("Supplier payment amount must be greater than zero")
+        }
+        val actorRole = resolveActorRole(performedByRole)
+        requirePermission(actorRole, Permission.ACCESS_SUPPLIERS)
+        val existing = supplierPaymentDao.getPaymentById(paymentId) ?: return@withContext
+        val updated = existing.copy(
+            amount = amount.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING),
+            paymentMode = paymentMode.trim(),
+            note = note.trim(),
+            date = dateMillis,
+            updatedAt = System.currentTimeMillis(),
+            syncStatus = SyncStatus.PENDING
+        )
+        supplierPaymentDao.insertPayment(updated)
         triggerAutoSync()
     }
 
@@ -1406,6 +1732,31 @@ class CattleFeedRepository(private val context: Context) {
 
     suspend fun clearAllLocalDataAndSignOut() = withContext(Dispatchers.IO) {
         _cachedActiveUser.value = null
+        runCatching { sessionPrefs.edit().clear().commit() }
+        val appCtx = context.applicationContext
+        val shopScopedPrefs = listOf(
+            "khatawise_sync_meta",
+            "kw_bill_extra_meta_v2",
+            "khatawise_collections_promise_prefs",
+            "khatawise_inventory_meta_prefs",
+            "khatawise_cashbook_manual_prefs",
+            "khatawise_expense_categories_prefs",
+            "khatawise_cashbook_prefs",
+            "khatawise_upi_device_prefs",
+            "khatawise_recent_searches",
+            "kw_calculator_prefs_v1",
+            "daily_rate_display_prefs",
+            "khatawise_reminder_prefs",
+            "supplier_metadata_prefs",
+            "khatawise_settings_extra_prefs"
+        )
+        shopScopedPrefs.forEach { name ->
+            runCatching {
+                appCtx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
+            }
+        }
+        runCatching { com.example.ui.inventory.InventoryMetaPrefs.clearAll(appCtx) }
+        runCatching { com.example.ui.settings.SettingsExtraPrefsStore.syncDisplayState(appCtx) }
         try {
             com.example.PashuAaharApp.instance.firestoreSyncEngine.stopRealtimeListeners()
         } catch (_: Exception) {}
@@ -1414,25 +1765,76 @@ class CattleFeedRepository(private val context: Context) {
             settingsDao.ensureDefaultSettings(AppSettings())
         } catch (_: Exception) {}
         try {
+            com.example.callerpopup.CallerPopupOverlayManager.dismiss()
+            com.example.callerpopup.CallerPhoneIndexStore.getInstance(com.example.PashuAaharApp.instance).clearAll()
+        } catch (_: Exception) {}
+        try {
+            com.example.ui.onboarding.OnboardingPreferences.clearAll(com.example.PashuAaharApp.instance)
+        } catch (_: Exception) {}
+        try {
+            com.example.KhataWiseApp.lockAllSessions()
+        } catch (_: Exception) {}
+        try {
             com.example.auth.GoogleAuthManager.quickSignOut()
         } catch (_: Exception) {}
     }
 
-    suspend fun updateStaffMember(userId: String, newRole: Role, newPin: String? = null, performedByRole: Role? = null) = withContext(Dispatchers.IO) {
+    suspend fun updateStaffMember(
+        userId: String,
+        newRole: Role,
+        newPin: String? = null,
+        performedByRole: Role? = null,
+        performedByUserId: String? = null
+    ) = withContext(Dispatchers.IO) {
         val actorRole = resolveActorRole(performedByRole)
         requirePermission(actorRole, Permission.MANAGE_STAFF)
         val user = userDao.getUserById(userId) ?: return@withContext
+        val resolvedActorId = performedByUserId ?: activeUserFlow.firstOrNull()?.id.orEmpty()
+        if (user.role == Role.ADMINISTRATOR && newRole != Role.ADMINISTRATOR) {
+            if (resolvedActorId.isNotBlank() && resolvedActorId == userId) {
+                throw IllegalStateException("You cannot demote your own Admin account")
+            }
+            if (user.isActive && countActiveAdministrators() <= 1) {
+                throw IllegalStateException("Cannot demote the last active Admin account")
+            }
+        }
+        val canResetPin = !newPin.isNullOrBlank() &&
+            com.example.security.AppSecurityLogic.isValidFourDigitPin(newPin) &&
+            (user.pinHash.isBlank() ||
+                com.example.security.AppSecurityLogic.canResetUserPinWithoutOldPin(
+                    actorRole = actorRole,
+                    actorId = resolvedActorId,
+                    targetUserId = userId,
+                    targetRole = user.role
+                ))
+        if (!newPin.isNullOrBlank() && !canResetPin) {
+            throw SecurityException("Only Admin can reset a Manager or Staff member's PIN without the old PIN.")
+        }
         val updated = user.copy(
             role = newRole,
-            pinHash = if (!newPin.isNullOrBlank()) SecurityUtils.hashPin(newPin) else user.pinHash,
+            pinHash = if (canResetPin) SecurityUtils.hashPin(newPin!!) else user.pinHash,
             updatedAt = System.currentTimeMillis(),
             syncStatus = SyncStatus.PENDING
         )
         userDao.updateUser(updated)
+        if (canResetPin) {
+            SecurityUtils.resetLockout(userId)
+        }
         triggerAutoSync()
     }
 
-    suspend fun updateAdminProfile(userId: String, name: String) = withContext(Dispatchers.IO) {
+    suspend fun updateAdminProfile(
+        userId: String,
+        name: String,
+        actor: User? = null
+    ) = withContext(Dispatchers.IO) {
+        val currentActor = actor ?: getActiveUser()
+        if (currentActor == null) {
+            throw SecurityException("Authentication required to update profile")
+        }
+        if (currentActor.id != userId && !can(currentActor.role, Permission.MANAGE_STAFF)) {
+            throw SecurityException("Not allowed to update another user's profile")
+        }
         val user = userDao.getUserById(userId) ?: return@withContext
         val updated = user.copy(
             name = name.trim(),
@@ -1443,9 +1845,70 @@ class CattleFeedRepository(private val context: Context) {
         triggerAutoSync()
     }
 
-    suspend fun updateUserPin(userId: String, newPin: String) = withContext(Dispatchers.IO) {
+    /**
+     * Validates and updates a user's 4-digit login PIN with strict old-PIN and role rules:
+     * - Updating an existing PIN ALWAYS requires entering the current (last) PIN,
+     *   EXCEPT when an ADMINISTRATOR resets a MANAGER or STAFF member's PIN.
+     * - Managers and Staff can only update their own PIN if they know their old PIN.
+     */
+    suspend fun updateUserPinVerified(
+        actorUser: User?,
+        targetUserId: String,
+        currentPinInput: String,
+        newPin: String,
+        confirmPin: String = newPin
+    ): com.example.security.PinChangeValidationResult = withContext(Dispatchers.IO) {
+        val targetUser = userDao.getUserById(targetUserId)
+            ?: return@withContext com.example.security.PinChangeValidationResult.Error(
+                com.example.security.PinValidationError.UNAUTHORIZED_RESET
+            )
+        val actor = actorUser ?: activeUserFlow.firstOrNull()
+        val validation = withContext(Dispatchers.Default) {
+            com.example.security.AppSecurityLogic.validateUserPinChange(
+                actorRole = actor?.role,
+                actorId = actor?.id.orEmpty(),
+                targetUserId = targetUser.id,
+                targetRole = targetUser.role,
+                targetExistingPinHash = targetUser.pinHash,
+                currentPinInput = currentPinInput,
+                newPin = newPin,
+                confirmPin = confirmPin,
+                verifyPinFn = { plain, hash -> SecurityUtils.verifyPin(plain, hash) }
+            )
+        }
+        if (validation is com.example.security.PinChangeValidationResult.Error) {
+            return@withContext validation
+        }
+        val updated = targetUser.copy(
+            pinHash = withContext(Dispatchers.Default) { SecurityUtils.hashPin(newPin) },
+            updatedAt = System.currentTimeMillis(),
+            syncStatus = SyncStatus.PENDING
+        )
+        userDao.updateUser(updated)
+        SecurityUtils.resetLockout(targetUserId)
+        triggerAutoSync()
+        com.example.security.PinChangeValidationResult.Valid
+    }
+
+    suspend fun updateUserPin(
+        userId: String,
+        newPin: String,
+        actor: User? = null
+    ) = withContext(Dispatchers.IO) {
         if (newPin.length != 4 || !newPin.all { it.isDigit() }) return@withContext
         val user = userDao.getUserById(userId) ?: return@withContext
+        val currentActor = actor ?: getActiveUser()
+        val isAuthorized = currentActor != null && (
+            com.example.security.AppSecurityLogic.canResetUserPinWithoutOldPin(
+                actorRole = currentActor.role,
+                actorId = currentActor.id,
+                targetUserId = user.id,
+                targetRole = user.role
+            ) || (currentActor.id == user.id && user.pinHash.isBlank())
+        )
+        if (!isAuthorized) {
+            throw SecurityException("PIN update requires current PIN verification or Admin authorization")
+        }
         val updated = user.copy(
             pinHash = SecurityUtils.hashPin(newPin),
             updatedAt = System.currentTimeMillis(),
@@ -1492,22 +1955,32 @@ class CattleFeedRepository(private val context: Context) {
             val customer = customerDao.getCustomerById(existing.customerId)
 
             val normQty = newQuantityKg.setScale(CurrencyUtils.WEIGHT_SCALE, CurrencyUtils.ROUNDING)
-            val normPrice = newPricePerKg.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            val normPrice = newPricePerKg.setScale(4, RoundingMode.HALF_UP)
             val normTotal = normQty.multiply(normPrice).setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
             val normPaid = newPaidAmount.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
-            val normUdhari = normTotal.subtract(normPaid).max(BigDecimal.ZERO).setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            val normPayer = if (existing.payerCustomerId.isNotBlank() && existing.payerAmount > BigDecimal.ZERO) {
+                val reduction = existing.totalSalePrice.subtract(normTotal).max(BigDecimal.ZERO)
+                existing.payerAmount.subtract(reduction).min(normTotal).max(BigDecimal.ZERO)
+                    .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            } else {
+                BigDecimal.ZERO.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            }
+            val normUdhari = normTotal.subtract(normPayer).subtract(normPaid).max(BigDecimal.ZERO)
+                .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
 
+            val coveredAmount = normPaid.add(normPayer)
             val status = when {
-                normPaid >= normTotal -> PaymentStatus.PAID
-                normPaid > BigDecimal.ZERO -> PaymentStatus.PARTIAL
+                coveredAmount >= normTotal -> PaymentStatus.PAID
+                coveredAmount > BigDecimal.ZERO -> PaymentStatus.PARTIAL
                 else -> PaymentStatus.UNPAID
             }
 
             // Adjust stock: stock difference = oldActiveQty - newQty
+            // Allow reducing a bill's quantity even if current stock is already negative from a zero-stock sale.
             if (product != null) {
                 val stockDelta = existing.quantityKg.subtract(normQty)
                 val updatedStock = product.currentStockKg.add(stockDelta).setScale(CurrencyUtils.WEIGHT_SCALE, CurrencyUtils.ROUNDING)
-                if (updatedStock < BigDecimal.ZERO) {
+                if (stockDelta < BigDecimal.ZERO && updatedStock < BigDecimal.ZERO) {
                     throw IllegalArgumentException(
                         "Insufficient stock for ${product.feedName}: available ${CurrencyUtils.formatWeightKg(product.currentStockKg)}"
                     )
@@ -1523,6 +1996,7 @@ class CattleFeedRepository(private val context: Context) {
                 pricePerKgAtSale = normPrice,
                 totalSalePrice = normTotal,
                 paidAmount = normPaid,
+                payerAmount = normPayer,
                 udhariAmount = normUdhari,
                 paymentStatus = status,
                 billStatus = "EDITED",
@@ -1531,6 +2005,9 @@ class CattleFeedRepository(private val context: Context) {
             )
             saleDao.insertSale(edited)
             recalculateCustomerUdhariInternal(existing.customerId)
+            if (existing.payerCustomerId.isNotBlank()) {
+                recalculateCustomerUdhariInternal(existing.payerCustomerId)
+            }
 
             billAuditLogDao.insertAuditLog(
                 BillAuditLog(
@@ -1593,16 +2070,22 @@ class CattleFeedRepository(private val context: Context) {
             } else {
                 BigDecimal.ZERO.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
             }
-            val validCashRefund = cashRefunded.max(BigDecimal.ZERO).min(existing.paidAmount)
-                .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
-            val newPaid = existing.paidAmount.subtract(validCashRefund).max(BigDecimal.ZERO)
-                .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
-            val newUdhari = newTotal.subtract(newPaid).max(BigDecimal.ZERO)
-                .setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            val returnAlloc = com.example.ui.billing.PayerLogic.computePayerReturnAllocation(
+                oldTotal = existing.totalSalePrice,
+                oldPayerAmount = existing.payerAmount,
+                oldCustomerPaid = existing.paidAmount,
+                oldCustomerUdhari = existing.udhariAmount,
+                newTotal = newTotal,
+                cashRefunded = cashRefunded
+            )
+            val newPayer = returnAlloc.newPayerAmount
+            val newPaid = returnAlloc.newCustomerPaid
+            val newUdhari = returnAlloc.newCustomerUdhari
 
+            val coveredAmount = newPaid.add(newPayer)
             val paymentStatus = when {
-                newPaid >= newTotal -> PaymentStatus.PAID
-                newPaid > BigDecimal.ZERO -> PaymentStatus.PARTIAL
+                coveredAmount >= newTotal -> PaymentStatus.PAID
+                coveredAmount > BigDecimal.ZERO -> PaymentStatus.PARTIAL
                 else -> PaymentStatus.UNPAID
             }
 
@@ -1624,6 +2107,7 @@ class CattleFeedRepository(private val context: Context) {
                 quantityKg = remainingKg,
                 totalSalePrice = newTotal,
                 paidAmount = newPaid,
+                payerAmount = newPayer,
                 udhariAmount = newUdhari,
                 paymentStatus = paymentStatus,
                 returnedKg = totalReturnedSoFar,
@@ -1633,6 +2117,9 @@ class CattleFeedRepository(private val context: Context) {
             )
             saleDao.insertSale(returned)
             recalculateCustomerUdhariInternal(existing.customerId)
+            if (existing.payerCustomerId.isNotBlank()) {
+                recalculateCustomerUdhariInternal(existing.payerCustomerId)
+            }
 
             billAuditLogDao.insertAuditLog(
                 BillAuditLog(
@@ -1684,7 +2171,7 @@ class CattleFeedRepository(private val context: Context) {
             val customer = customerDao.getCustomerById(anchorSale.customerId)
 
             val normQty = quantityKg.setScale(CurrencyUtils.WEIGHT_SCALE, CurrencyUtils.ROUNDING)
-            val normPrice = pricePerKg.setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+            val normPrice = pricePerKg.setScale(4, RoundingMode.HALF_UP)
             val normTotal = normQty.multiply(normPrice).setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
 
             if (normQty > product.currentStockKg) {
@@ -1747,6 +2234,7 @@ class CattleFeedRepository(private val context: Context) {
         if (saleIds.isEmpty()) return@withContext false
         val undone = db.withTransaction {
             var anyUndone = false
+            val affectedPayerIds = linkedSetOf<String>()
             val now = System.currentTimeMillis()
             for (saleId in saleIds) {
                 val sale = saleDao.getSaleById(saleId) ?: continue
@@ -1757,11 +2245,17 @@ class CattleFeedRepository(private val context: Context) {
                         .setScale(CurrencyUtils.WEIGHT_SCALE, CurrencyUtils.ROUNDING)
                     productDao.updateProductStock(product.id, restored.toPlainString())
                 }
+                if (sale.payerCustomerId.isNotBlank()) {
+                    affectedPayerIds.add(sale.payerCustomerId)
+                }
                 saleDao.softDeleteSale(saleId, now)
                 anyUndone = true
             }
             if (anyUndone) {
                 recalculateCustomerUdhariInternal(customerId)
+                for (payerId in affectedPayerIds) {
+                    recalculateCustomerUdhariInternal(payerId)
+                }
             }
             anyUndone
         }
@@ -1787,7 +2281,7 @@ class CattleFeedRepository(private val context: Context) {
         var didModify = false
         val primaryUpdated = db.withTransaction {
             val existing = saleDao.getSaleById(saleId) ?: return@withTransaction null
-            if (existing.billStatus == "CANCELLED") return@withTransaction existing
+            if (existing.isDeleted || existing.billStatus == "CANCELLED") return@withTransaction existing
 
             val customer = customerDao.getCustomerById(existing.customerId)
             val allCustomerSales = saleDao.getSalesListByCustomer(existing.customerId)
@@ -1804,6 +2298,7 @@ class CattleFeedRepository(private val context: Context) {
 
             var updatedPrimary: SaleEntry? = null
             var totalPaidOnCancelledBill = BigDecimal.ZERO
+            val affectedPayerIds = linkedSetOf<String>()
             for (itemSale in siblingSales) {
                 val product = productDao.getProductById(itemSale.productId)
                 if (product != null && itemSale.quantityKg > BigDecimal.ZERO) {
@@ -1813,12 +2308,16 @@ class CattleFeedRepository(private val context: Context) {
                 }
 
                 totalPaidOnCancelledBill = totalPaidOnCancelledBill.add(itemSale.paidAmount)
+                if (itemSale.payerCustomerId.isNotBlank()) {
+                    affectedPayerIds.add(itemSale.payerCustomerId)
+                }
 
                 val prevSummary = "${CurrencyUtils.formatWeight(itemSale.quantityKg)} kg • Total ${CurrencyUtils.formatInr(itemSale.totalSalePrice)} (Paid ${CurrencyUtils.formatInr(itemSale.paidAmount)}, Udhari ${CurrencyUtils.formatInr(itemSale.udhariAmount)})"
                 val newSummary = "CANCELLED • Stock Restored (+${CurrencyUtils.formatWeight(itemSale.quantityKg)} kg)"
 
                 val updatedSale = itemSale.copy(
                     paidAmount = BigDecimal.ZERO,
+                    payerAmount = BigDecimal.ZERO,
                     udhariAmount = BigDecimal.ZERO,
                     billStatus = "CANCELLED",
                     updatedAt = System.currentTimeMillis(),
@@ -1845,8 +2344,11 @@ class CattleFeedRepository(private val context: Context) {
                 )
             }
 
-            // C-2: Preserve any amount the customer already paid on the cancelled bill as ledger advance credit
-            if (totalPaidOnCancelledBill > BigDecimal.ZERO) {
+            // C-2: Preserve any amount a registered customer already paid on the cancelled bill as ledger advance credit.
+            // Never credit the shared walk-in ledger, as walk-in refunds are settled at the counter.
+            val isWalkIn = existing.customerId.isBlank() ||
+                existing.customerId.equals("walk_in_customer", ignoreCase = true)
+            if (totalPaidOnCancelledBill > BigDecimal.ZERO && !isWalkIn) {
                 val billLabel = existing.billNumber.ifBlank { existing.id.take(6) }
                 paymentDao.insertPayment(
                     PaymentEntry(
@@ -1864,6 +2366,9 @@ class CattleFeedRepository(private val context: Context) {
             }
 
             recalculateCustomerUdhariInternal(existing.customerId)
+            for (payerId in affectedPayerIds) {
+                recalculateCustomerUdhariInternal(payerId)
+            }
             didModify = true
             updatedPrimary
         }
@@ -1871,6 +2376,152 @@ class CattleFeedRepository(private val context: Context) {
             triggerAutoSync()
         }
         primaryUpdated
+    }
+
+    suspend fun restoreFromBackupJson(
+        jsonText: String,
+        actor: User? = null,
+        performedByRole: Role? = null
+    ): Int = withContext(Dispatchers.IO) {
+        val actorRole = resolveActorRole(performedByRole ?: actor?.role)
+        requirePermission(actorRole, Permission.MANAGE_SHOP_PROFILE)
+        val root = org.json.JSONObject(jsonText)
+        val now = System.currentTimeMillis()
+        var restoredCount = 0
+        val affectedCustomerIds = linkedSetOf<String>()
+
+        db.withTransaction {
+            val custArr = root.optJSONArray("customers")
+            if (custArr != null) {
+                for (i in 0 until custArr.length()) {
+                    val o = custArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim().ifBlank { continue }
+                    val name = o.optString("name").trim().ifBlank { continue }
+                    val promiseRaw = o.optLong("promiseDate", 0L)
+                    val customer = Customer(
+                        id = id,
+                        name = name,
+                        fatherName = o.optString("fatherName", ""),
+                        phone = o.optString("phone", ""),
+                        phonesJson = o.optString("phonesJson", ""),
+                        village = o.optString("village", ""),
+                        totalUdhari = o.optString("totalUdhari", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        creditLimit = o.optString("creditLimit", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                        promiseDate = promiseRaw.takeIf { it > 0L },
+                        createdAt = o.optLong("createdAt", now),
+                        updatedAt = now,
+                        isDeleted = o.optBoolean("isDeleted", false),
+                        syncStatus = SyncStatus.PENDING
+                    )
+                    customerDao.insertCustomer(customer)
+                    affectedCustomerIds.add(id)
+                    restoredCount++
+                }
+            }
+
+            val prodArr = root.optJSONArray("products")
+            if (prodArr != null) {
+                for (i in 0 until prodArr.length()) {
+                    val o = prodArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim().ifBlank { continue }
+                    val feedName = o.optString("feedName").trim().ifBlank { continue }
+                    val product = Product(
+                        id = id,
+                        feedName = feedName,
+                        baseUnit = o.optString("baseUnit", "kg").ifBlank { "kg" },
+                        kgPerBag = (o.optString("kgPerBag", "50").toBigDecimalOrNull() ?: BigDecimal("50")).max(BigDecimal.ONE),
+                        currentStockKg = (o.optString("stockKg", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        sellingPricePerKg = (o.optString("sellingPricePerKg", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        looseSellingPricePerKg = (o.optString("looseSellingPricePerKg", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        averagePurchaseCostPerKg = (o.optString("costPerKg", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        isLooseOnly = o.optBoolean("isLooseOnly", false),
+                        createdAt = o.optLong("createdAt", now),
+                        updatedAt = now,
+                        isDeleted = o.optBoolean("isDeleted", false),
+                        syncStatus = SyncStatus.PENDING
+                    )
+                    productDao.insertProduct(product)
+                    restoredCount++
+                }
+            }
+
+            val salesArr = root.optJSONArray("sales")
+            if (salesArr != null) {
+                for (i in 0 until salesArr.length()) {
+                    val o = salesArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim().ifBlank { continue }
+                    val customerId = o.optString("customerId").trim().ifBlank { continue }
+                    val productId = o.optString("productId").trim().ifBlank { continue }
+                    val payStatus = runCatching {
+                        PaymentStatus.valueOf(o.optString("paymentStatus", PaymentStatus.PAID.name))
+                    }.getOrDefault(PaymentStatus.PAID)
+                    val sale = SaleEntry(
+                        id = id,
+                        billNumber = o.optString("billNumber", ""),
+                        date = o.optLong("date", now),
+                        customerId = customerId,
+                        productId = productId,
+                        quantityKg = (o.optString("quantityKg", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        returnedKg = (o.optString("returnedKg", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        pricePerKgAtSale = (o.optString("pricePerKgAtSale", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        costPerKgAtSale = (o.optString("costPerKgAtSale", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        totalSalePrice = (o.optString("totalSalePrice", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        paidAmount = (o.optString("paidAmount", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        payerCustomerId = o.optString("payerCustomerId", ""),
+                        payerAmount = (o.optString("payerAmount", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        udhariAmount = (o.optString("udhariAmount", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        paymentStatus = payStatus,
+                        paymentMode = o.optString("paymentMode", "CASH").ifBlank { "CASH" },
+                        billStatus = o.optString("billStatus", "COMPLETED").ifBlank { "COMPLETED" },
+                        soldByUserId = o.optString("soldByUserId", actor?.id ?: "admin"),
+                        createdAt = o.optLong("createdAt", now),
+                        updatedAt = now,
+                        isDeleted = o.optBoolean("isDeleted", false),
+                        syncStatus = SyncStatus.PENDING
+                    )
+                    saleDao.insertSale(sale)
+                    affectedCustomerIds.add(customerId)
+                    if (sale.payerCustomerId.isNotBlank()) affectedCustomerIds.add(sale.payerCustomerId)
+                    restoredCount++
+                }
+            }
+
+            val paymentsArr = root.optJSONArray("payments")
+            if (paymentsArr != null) {
+                for (i in 0 until paymentsArr.length()) {
+                    val o = paymentsArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim().ifBlank { continue }
+                    val customerId = o.optString("customerId").trim().ifBlank { continue }
+                    val linkedSaleId = o.optString("linkedSaleId", "").takeIf { it.isNotBlank() }
+                    val payment = PaymentEntry(
+                        id = id,
+                        date = o.optLong("date", now),
+                        customerId = customerId,
+                        amount = (o.optString("amount", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO),
+                        linkedSaleId = linkedSaleId,
+                        note = o.optString("note", ""),
+                        paymentMode = o.optString("paymentMode", "CASH").ifBlank { "CASH" },
+                        collectedByUserId = o.optString("collectedByUserId", actor?.id ?: "admin"),
+                        createdAt = o.optLong("createdAt", now),
+                        updatedAt = now,
+                        isDeleted = o.optBoolean("isDeleted", false),
+                        syncStatus = SyncStatus.PENDING
+                    )
+                    paymentDao.insertPayment(payment)
+                    affectedCustomerIds.add(customerId)
+                    restoredCount++
+                }
+            }
+
+            affectedCustomerIds.forEach { cid ->
+                runCatching { recalculateCustomerUdhariInternal(cid) }
+            }
+        }
+
+        if (restoredCount > 0) {
+            triggerAutoSync()
+        }
+        restoredCount
     }
 
     companion object {
@@ -1888,6 +2539,30 @@ class CattleFeedRepository(private val context: Context) {
                 else -> normalizedExplicit.ifBlank { "CASH" }
             }
         }
+    }
+}
+
+fun shouldRunAutoSync(
+    autoSync: Boolean,
+    wifiOnly: Boolean,
+    isWifiConnected: Boolean
+): Boolean {
+    if (!autoSync) return false
+    if (wifiOnly && !isWifiConnected) return false
+    return true
+}
+
+fun isWifiOrUnmeteredConnected(context: Context): Boolean {
+    return try {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    } catch (_: Exception) {
+        false
     }
 }
 

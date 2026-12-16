@@ -35,6 +35,8 @@ fun NewBillScreen(
     onBack: () -> Unit,
     initialCartLines: List<BillCartLine>? = null,
     onInitialCartConsumed: () -> Unit = {},
+    initialCustomerId: String? = null,
+    onInitialCustomerConsumed: () -> Unit = {},
     onBillSavedSuccess: () -> Unit = {}
 ) {
     BillingScreen(
@@ -43,6 +45,8 @@ fun NewBillScreen(
         onBack = onBack,
         initialCartLines = initialCartLines,
         onInitialCartConsumed = onInitialCartConsumed,
+        initialCustomerId = initialCustomerId,
+        onInitialCustomerConsumed = onInitialCustomerConsumed,
         onBillSavedSuccess = onBillSavedSuccess
     )
 }

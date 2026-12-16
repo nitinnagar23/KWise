@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="20dp"
+    android:viewportWidth="128"
+    android:viewportHeight="40">
+    <!-- Slanted geometric U -->
+    <path
+        android:fillColor="#5B5B5B"
+        android:pathData="M14.5,6 L21.5,6 L17.3,26.8 L29.2,26.8 L33.4,6 L40.4,6 L35.2,31.5 C34.8,33.4 33.2,34.5 31.2,34.5 L12.5,34.5 C10.4,34.5 9.2,33.1 9.6,31.2 Z" />
+    <!-- Slanted geometric P -->
+    <path
+        android:fillColor="#5B5B5B"
+        android:pathData="M48.5,6 L71.2,6 C73.6,6 75.1,7.6 74.6,10.0 L72.2,21.5 C71.7,23.9 69.8,25.5 67.4,25.5 L51.4,25.5 L49.5,34.5 L42.5,34.5 Z M52.7,19.4 L65.8,19.4 L67.3,12.1 L54.2,12.1 Z" />
+    <!-- Slanted geometric I -->
+    <path
+        android:fillColor="#5B5B5B"
+        android:pathData="M81.5,6 L88.5,6 L82.7,34.5 L75.7,34.5 Z" />
+    <!-- Saffron UPI chevron -->
+    <path
+        android:fillColor="#EE7723"
+        android:pathData="M99.0,5.5 L111.5,20.0 L92.5,34.5 L98.5,20.0 Z" />
+    <!-- Green UPI chevron -->
+    <path
+        android:fillColor="#098040"
+        android:pathData="M108.5,5.5 L121.0,20.0 L102.0,34.5 L108.0,20.0 Z" />
+</vector>

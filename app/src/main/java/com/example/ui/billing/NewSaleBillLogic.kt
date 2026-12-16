@@ -30,7 +30,8 @@ enum class ItemDiscountMode {
 enum class BillPaymentType {
     UNPAID,
     CASH,
-    ONLINE
+    ONLINE,
+    PAYER
 }
 
 /**
@@ -75,6 +76,7 @@ data class BillFinancialSummary(
     val billDiscountRupees: BigDecimal,
     val billDiscountPercentApplied: BigDecimal?,
     val gstTaxRupees: BigDecimal,
+    val gstInclusive: Boolean = false,
     val roundOffRupees: BigDecimal = BigDecimal.ZERO,
     val billAmount: BigDecimal,
     val receivedInput: BigDecimal,
@@ -247,6 +249,7 @@ fun computeBillSummary(
     billDiscountValue: BigDecimal = BigDecimal.ZERO,
     gstEnabled: Boolean = false,
     gstRatePercent: BigDecimal = BigDecimal("5"),
+    pricesIncludeGst: Boolean = false,
     receivedInput: BigDecimal = BigDecimal.ZERO,
     isWalkInCash: Boolean = false,
     customerCurrentUdhari: BigDecimal = BigDecimal.ZERO,
@@ -268,13 +271,24 @@ fun computeBillSummary(
     }
     val clampedBillDiscount = rawBillDiscount.min(baseBeforeDiscount).max(BigDecimal.ZERO)
     val taxable = baseBeforeDiscount.subtract(clampedBillDiscount).max(BigDecimal.ZERO)
-    val gstTax = if (gstEnabled && taxable > BigDecimal.ZERO) {
-        taxable.multiply(gstRatePercent.max(BigDecimal.ZERO))
-            .divide(BigDecimal("100"), 0, RoundingMode.HALF_UP)
+    val safeGstRate = gstRatePercent.max(BigDecimal.ZERO)
+    val effectiveInclusive = gstEnabled && pricesIncludeGst
+    val gstTax = if (gstEnabled && taxable > BigDecimal.ZERO && safeGstRate > BigDecimal.ZERO) {
+        if (pricesIncludeGst) {
+            taxable.multiply(safeGstRate)
+                .divide(BigDecimal("100").add(safeGstRate), 0, RoundingMode.HALF_UP)
+        } else {
+            taxable.multiply(safeGstRate)
+                .divide(BigDecimal("100"), 0, RoundingMode.HALF_UP)
+        }
     } else {
         BigDecimal.ZERO
     }
-    val billAmount = taxable.add(gstTax).max(BigDecimal.ZERO)
+    val billAmount = if (effectiveInclusive) {
+        taxable.max(BigDecimal.ZERO)
+    } else {
+        taxable.add(gstTax).max(BigDecimal.ZERO)
+    }
     val roundOff = safeSubtotal.setScale(2, RoundingMode.HALF_UP)
         .subtract(exactSubtotalPaise)
         .let { if (it.compareTo(BigDecimal.ZERO) == 0) BigDecimal.ZERO else it }
@@ -301,6 +315,7 @@ fun computeBillSummary(
         billDiscountRupees = clampedBillDiscount,
         billDiscountPercentApplied = appliedPercent,
         gstTaxRupees = gstTax,
+        gstInclusive = effectiveInclusive,
         roundOffRupees = roundOff,
         billAmount = billAmount,
         receivedInput = safeReceivedInput,
@@ -513,18 +528,39 @@ fun reconcileSaleLineForPreview(
 
     if (metaLine != null && metaLine.quantity > BigDecimal.ZERO) {
         val unitType = runCatching { BillUnitType.valueOf(metaLine.unitType) }.getOrDefault(BillUnitType.ONE_KG)
-        val rateText = formatUniformRateLine(unitType, metaLine.quantity, metaLine.unitPrice)
         val gross = metaLine.unitPrice.multiply(metaLine.quantity).setScale(0, RoundingMode.HALF_UP)
         val expected = gross.subtract(metaLine.lineDiscount).max(BigDecimal.ZERO)
-        val actual = metaLine.lineTotal.setScale(0, RoundingMode.HALF_UP)
-        val diff = actual.subtract(expected)
+        val rawActual = metaLine.lineTotal.setScale(0, RoundingMode.HALF_UP)
+        val saleWithoutBillAdj = sale.totalSalePrice.subtract(billLevelAdjustmentOnThisLine)
+            .max(BigDecimal.ZERO)
+            .setScale(0, RoundingMode.HALF_UP)
+        // If metaLine.lineTotal accidentally included bill-level adjustment or stale price while
+        // unitPrice × quantity − discount matches the net sale line (or differs from rawActual),
+        // reconcile so rate × qty − discount ALWAYS equals the displayed lineTotalRupees (§9.7).
+        val reconciledUnitPrice = if (rawActual.compareTo(expected) != 0 &&
+            saleWithoutBillAdj.compareTo(expected) != 0 &&
+            metaLine.lineDiscount.compareTo(BigDecimal.ZERO) == 0 &&
+            metaLine.quantity.compareTo(BigDecimal.ZERO) > 0
+        ) {
+            rawActual.divide(metaLine.quantity, 0, RoundingMode.HALF_UP)
+        } else {
+            metaLine.unitPrice.setScale(0, RoundingMode.HALF_UP)
+        }
+        val reconciledGross = reconciledUnitPrice.multiply(metaLine.quantity).setScale(0, RoundingMode.HALF_UP)
+        val reconciledLineTotal = reconciledGross.subtract(metaLine.lineDiscount).max(BigDecimal.ZERO)
+        val diff = if (saleWithoutBillAdj.compareTo(reconciledLineTotal) == 0) {
+            BigDecimal.ZERO
+        } else {
+            rawActual.subtract(reconciledLineTotal)
+        }
+        val rateText = formatUniformRateLine(unitType, metaLine.quantity, reconciledUnitPrice)
         return PreviewLineModel(
             saleId = sale.id,
             displayName = displayName,
             rateLineText = rateText,
             lineDiscountRupees = metaLine.lineDiscount.setScale(0, RoundingMode.HALF_UP),
             adjustmentRupees = diff,
-            lineTotalRupees = actual
+            lineTotalRupees = reconciledLineTotal
         )
     }
 
@@ -587,8 +623,17 @@ fun formatPaymentMethodDisplay(paymentMode: String, paidAmount: BigDecimal): Str
 fun formatBillSavedBanner(
     customerName: String,
     isWalkInCash: Boolean,
-    udhariDue: BigDecimal
+    udhariDue: BigDecimal,
+    payerName: String = "",
+    payerAmount: BigDecimal = BigDecimal.ZERO
 ): String {
+    if (payerAmount > BigDecimal.ZERO && payerName.isNotBlank()) {
+        return if (udhariDue > BigDecimal.ZERO) {
+            "Bill saved · ${payerName.trim()} ${CurrencyUtils.formatInr(payerAmount, false)} · ${CurrencyUtils.formatInr(udhariDue, false)} to ${customerName.trim()}'s udhari"
+        } else {
+            "Bill saved · Paid by ${payerName.trim()}"
+        }
+    }
     return if (isWalkInCash || udhariDue <= BigDecimal.ZERO) {
         "Bill saved · Paid in full"
     } else {
@@ -615,6 +660,7 @@ fun hasLineRateChangedSinceAdded(
 /**
  * Guidelines v2.0 §10: Save button enablement rules.
  * Note: per §10, if Received > Bill amount, terracotta note is shown and Save stays enabled until corrected.
+ * In Payer mode (§2.2): Save is disabled until a valid payer is chosen and payer + customer == bill total.
  */
 fun canProceedToSaveBill(
     validLineCount: Int,
@@ -623,12 +669,15 @@ fun canProceedToSaveBill(
     hasZeroPriceLine: Boolean,
     isHardBlockedByLimit: Boolean,
     receivedExceedsBill: Boolean = false,
-    isSaving: Boolean
+    isSaving: Boolean,
+    isPayerMode: Boolean = false,
+    isPayerSplitValid: Boolean = true
 ): Boolean {
     if (isSaving) return false
     if (validLineCount <= 0) return false
     if (!isWalkInCash && selectedCustomer == null) return false
     if (hasZeroPriceLine) return false
     if (isHardBlockedByLimit) return false
+    if (isPayerMode && (isWalkInCash || !isPayerSplitValid)) return false
     return true
 }

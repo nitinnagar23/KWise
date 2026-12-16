@@ -20,6 +20,18 @@ import java.util.Locale
 
 class PairingRepository(private val context: Context) {
 
+    private data class ClaimedTokenSnapshot(
+        val adminUid: String,
+        val storeName: String,
+        val storeAddress: String,
+        val storePhone: String,
+        val assignedRole: String,
+        val createdAt: Long,
+        val expiresAt: Long
+    )
+
+    private class PairingValidationException(val causeError: Exception) : Exception(causeError.message, causeError)
+
     private val firestore: FirebaseFirestore?
         get() = try {
             val dbId = context.getString(R.string.firestore_database_id).trim()
@@ -220,7 +232,7 @@ class PairingRepository(private val context: Context) {
         )
 
         db.collection("pairings").document(numericCode).set(data).await()
-        Log.d(TAG, "Created 10-minute pairing token $numericCode for store $storeName")
+        Log.d(TAG, "Created 10-minute pairing token for store $storeName")
         return token
     }
 
@@ -326,52 +338,77 @@ class PairingRepository(private val context: Context) {
             recordLookupOutcome(false, context)
             throw IllegalArgumentException("Invalid pairing code format.")
         }
+        ensureAuthenticated()
+        val authenticatedUid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
+        if (authenticatedUid.isNullOrBlank() || authenticatedUid != staffUid) {
+            throw IllegalStateException("Authenticated account does not match the staff device account.")
+        }
 
         val docRef = db.collection("pairings").document(cleanCode)
-        val snapshot = docRef.get().await()
-
-        if (!snapshot.exists()) {
-            recordLookupOutcome(false, context)
-            throw IllegalArgumentException("Invalid pairing code. Please verify the $PAIRING_CODE_LENGTH-digit code on the Admin device.")
-        }
-
-        val status = snapshot.safeString("status")
-        val expiresAt = snapshot.safeLong("expiresAt", 0L) ?: 0L
-        val claimedByUid = snapshot.safeString("claimedByUid")
         val now = System.currentTimeMillis()
 
-        val isRetryBySameClaimant = status == "CLAIMED" && claimedByUid == staffUid && staffUid.isNotBlank()
-        if (status != "ACTIVE" && !isRetryBySameClaimant) {
-            recordLookupOutcome(false, context)
-            throw IllegalStateException("This pairing code has already been redeemed or expired.")
-        }
+        val claimed = try {
+            db.runTransaction { tx ->
+                val snapshot = tx.get(docRef)
+                if (!snapshot.exists()) {
+                    throw PairingValidationException(
+                        IllegalArgumentException("Invalid pairing code. Please verify the $PAIRING_CODE_LENGTH-digit code on the Admin device.")
+                    )
+                }
 
-        if (now >= expiresAt) {
-            recordLookupOutcome(false, context)
-            throw IllegalStateException("This pairing code expired after 10 minutes. Please ask the store admin to generate a new code.")
-        }
+                val status = snapshot.safeString("status")
+                val expiresAt = snapshot.safeLong("expiresAt", 0L) ?: 0L
+                val claimedByUid = snapshot.safeString("claimedByUid")
+                val txNow = System.currentTimeMillis()
 
-        val adminUid = snapshot.safeString("adminUid")
-        if (adminUid.isBlank()) {
+                val isRetryBySameClaimant = status == "CLAIMED" && claimedByUid == staffUid && staffUid.isNotBlank()
+                if (status != "ACTIVE" && !isRetryBySameClaimant) {
+                    throw PairingValidationException(
+                        IllegalStateException("This pairing code has already been redeemed or expired.")
+                    )
+                }
+
+                if (txNow >= expiresAt) {
+                    throw PairingValidationException(
+                        IllegalStateException("This pairing code expired after 10 minutes. Please ask the store admin to generate a new code.")
+                    )
+                }
+
+                val adminUid = snapshot.safeString("adminUid")
+                if (adminUid.isBlank()) {
+                    throw PairingValidationException(
+                        IllegalStateException("Invalid pairing token: missing store owner account.")
+                    )
+                }
+
+                // Atomically claim token in Firestore so concurrent staff devices cannot overwrite each other.
+                if (!isRetryBySameClaimant) {
+                    val updates = mapOf(
+                        "status" to "CLAIMED",
+                        "claimedByUid" to staffUid,
+                        "claimedByName" to staffName.ifBlank { "Staff Device" },
+                        "claimedByEmail" to staffEmail,
+                        "claimedAt" to txNow
+                    )
+                    tx.update(docRef, updates)
+                }
+
+                ClaimedTokenSnapshot(
+                    adminUid = adminUid,
+                    storeName = snapshot.safeString("storeName", "KhataWise Store").ifBlank { "KhataWise Store" },
+                    storeAddress = snapshot.safeString("storeAddress"),
+                    storePhone = snapshot.safeString("storePhone"),
+                    assignedRole = snapshot.safeString("assignedRole", "CASHIER").ifBlank { "CASHIER" },
+                    createdAt = snapshot.safeLong("createdAt") ?: txNow,
+                    expiresAt = expiresAt
+                )
+            }.await()
+        } catch (validationErr: PairingValidationException) {
             recordLookupOutcome(false, context)
-            throw IllegalStateException("Invalid pairing token: missing store owner account.")
+            throw validationErr.causeError
         }
 
         recordLookupOutcome(true, context)
-        val storeName = snapshot.safeString("storeName", "KhataWise Store").ifBlank { "KhataWise Store" }
-        val assignedRole = snapshot.safeString("assignedRole", "CASHIER").ifBlank { "CASHIER" }
-
-        // Claim token in Firestore if not already claimed by this same staff user on an earlier interrupted attempt (N20)
-        if (!isRetryBySameClaimant) {
-            val updates = mapOf(
-                "status" to "CLAIMED",
-                "claimedByUid" to staffUid,
-                "claimedByName" to staffName.ifBlank { "Staff Device" },
-                "claimedByEmail" to staffEmail,
-                "claimedAt" to now
-            )
-            docRef.update(updates).await()
-        }
 
         // Record staff member under store with pairingCode proof required by Firestore rules (N1, N14, N18, N19).
         // New self-paired staff start as PENDING / isApproved = false until approved by the store admin.
@@ -380,7 +417,7 @@ class PairingRepository(private val context: Context) {
             "name" to staffName.ifBlank { "Staff Device" },
             "email" to staffEmail,
             "deviceInfo" to deviceInfo,
-            "role" to assignedRole,
+            "role" to claimed.assignedRole,
             "pairingCode" to cleanCode,
             "isActive" to true,
             "isApproved" to false,
@@ -389,7 +426,7 @@ class PairingRepository(private val context: Context) {
             "lastActiveAt" to now,
             "updatedAt" to now
         )
-        db.collection("users").document(adminUid).collection("staff").document(staffUid).set(staffDoc).await()
+        db.collection("users").document(claimed.adminUid).collection("staff").document(staffUid).set(staffDoc).await()
 
         // Consume the pairing token so it can never be reused to re-create or restore a staff document later (N18, N27)
         val usedPayload = mapOf(
@@ -404,14 +441,14 @@ class PairingRepository(private val context: Context) {
 
         DevicePairingToken(
             code = cleanCode,
-            adminUid = adminUid,
-            storeName = storeName,
-            storeAddress = snapshot.safeString("storeAddress"),
-            storePhone = snapshot.safeString("storePhone"),
-            assignedRole = assignedRole,
+            adminUid = claimed.adminUid,
+            storeName = claimed.storeName,
+            storeAddress = claimed.storeAddress,
+            storePhone = claimed.storePhone,
+            assignedRole = claimed.assignedRole,
             status = "USED",
-            createdAt = snapshot.safeLong("createdAt") ?: now,
-            expiresAt = expiresAt,
+            createdAt = claimed.createdAt,
+            expiresAt = claimed.expiresAt,
             claimedByUid = staffUid,
             claimedByName = staffName,
             claimedAt = now

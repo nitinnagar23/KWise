@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -132,6 +134,8 @@ fun CollectionsScreen(
 
     var customerForSetPromise by remember { mutableStateOf<Customer?>(null) }
     var customerForCollect by remember { mutableStateOf<Customer?>(null) }
+    var remindQueueCustomers by remember { mutableStateOf<List<Customer>?>(null) }
+    var showPromiseCustomerPicker by remember { mutableStateOf(false) }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -141,12 +145,11 @@ fun CollectionsScreen(
         }
     }
 
-    val dayMs = 24L * 60L * 60L * 1000L
     val startOfToday = remember(nowMillis / 60_000L) {
         ShopAnalytics.getStartOfTodayMillis(nowMillis)
     }
     val endOfToday = remember(startOfToday) {
-        startOfToday + dayMs - 1L
+        ShopAnalytics.getEndOfDayMillis(startOfToday)
     }
 
     val promiseMetaMap = remember(customers, metaRefreshTick) {
@@ -171,9 +174,10 @@ fun CollectionsScreen(
             .sortedByDescending { it.totalUdhari }
     }
 
-    val upcomingCustomers = remember(udhariCustomers, endOfToday) {
+    val upcomingCustomers = remember(udhariCustomers, startOfToday, endOfToday) {
+        val next7DaysEnd = ShopAnalytics.getEndOfDayMillis(ShopAnalytics.addCalendarDays(startOfToday, 7))
         udhariCustomers
-            .filter { it.promiseDate != null && it.promiseDate!! > endOfToday }
+            .filter { it.promiseDate != null && it.promiseDate!! > endOfToday && it.promiseDate!! <= next7DaysEnd }
             .sortedBy { it.promiseDate ?: Long.MAX_VALUE }
     }
 
@@ -224,36 +228,41 @@ fun CollectionsScreen(
         }
         if (primaryPhone.isNotBlank()) {
             val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$primaryPhone"))
-            try {
-                context.startActivity(intent)
-            } catch (_: Exception) {}
+            com.example.util.safeStartActivity(context, intent, "No phone app available")
         } else {
             Toast.makeText(context, noPhoneToastMsg, Toast.LENGTH_SHORT).show()
         }
     }
 
     fun sendWhatsAppReminder(customer: Customer) {
-        val msg = ShopAnalytics.buildSmartHindiUdhariReminder(
-            customer = customer,
-            shopName = settings?.shopName ?: "KhataWise Store",
-            shopUpiId = settings?.shopUpiId ?: ""
+        val extraPrefs = com.example.ui.settings.SettingsExtraPrefsStore(context)
+        val isHindi = settings?.language == "hi"
+        val isOverdue = customer.promiseDate != null && customer.promiseDate!! < startOfToday
+        val templateId = if (isOverdue) "overdue_notice" else "due_reminder"
+        val amtFormatted = CurrencyUtils.formatInr(customer.totalUdhari)
+        val promiseDateFormatted = customer.promiseDate?.let {
+            SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(it))
+        } ?: if (isHindi) "आज" else "today"
+        val rendered = com.example.ui.settings.renderReminderMessageFromTemplate(
+            extraPrefs = extraPrefs,
+            templateId = templateId,
+            isHindi = isHindi,
+            customerName = customer.name,
+            amountFormatted = amtFormatted,
+            promiseDateFormatted = promiseDateFormatted,
+            balanceFormatted = amtFormatted,
+            shopName = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+            shopUpi = settings?.shopUpiId.orEmpty()
         )
         val primaryPhone = customer.phone.ifBlank {
             customer.getTaggedPhones().firstOrNull()?.number ?: ""
         }
-        val phoneDigits = primaryPhone.filter { it.isDigit() }
-        val formattedPhone = if (phoneDigits.length == 10) "91$phoneDigits" else phoneDigits
-        val uriStr = if (formattedPhone.isNotBlank()) {
-            "https://api.whatsapp.com/send?phone=$formattedPhone&text=${Uri.encode(msg)}"
-        } else {
-            "https://api.whatsapp.com/send?text=${Uri.encode(msg)}"
-        }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriStr))
-        try {
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(context, whatsappUnavailableMsg, Toast.LENGTH_SHORT).show()
-        }
+        com.example.ui.settings.sendRenderedCustomerReminder(
+            context = context,
+            phone = primaryPhone,
+            renderedMessage = rendered,
+            channel = extraPrefs.reminderChannel
+        )
     }
 
     fun remindAllInList(list: List<Customer>) {
@@ -261,10 +270,11 @@ fun CollectionsScreen(
             Toast.makeText(context, remindAllEmptyMsg, Toast.LENGTH_SHORT).show()
             return
         }
-        val firstWithPhone = list.firstOrNull {
-            it.phone.isNotBlank() || it.getTaggedPhones().isNotEmpty()
-        } ?: list.first()
-        sendWhatsAppReminder(firstWithPhone)
+        if (list.size == 1) {
+            sendWhatsAppReminder(list.first())
+        } else {
+            remindQueueCustomers = list
+        }
     }
 
     Column(
@@ -322,14 +332,22 @@ fun CollectionsScreen(
 
             Surface(
                 onClick = {
-                    val candidate = when (selectedTab) {
-                        CollectionsTab.NO_DATE -> noDateCustomers.firstOrNull()
-                        CollectionsTab.PENDING -> pendingCustomers.firstOrNull()
-                        CollectionsTab.TODAY -> todayCustomers.firstOrNull()
-                        CollectionsTab.UPCOMING -> upcomingCustomers.firstOrNull()
-                    } ?: udhariCustomers.firstOrNull()
-                    if (candidate != null) {
-                        customerForSetPromise = candidate
+                    val tabCandidates = when (selectedTab) {
+                        CollectionsTab.NO_DATE -> noDateCustomers
+                        CollectionsTab.PENDING -> pendingCustomers
+                        CollectionsTab.TODAY -> todayCustomers
+                        CollectionsTab.UPCOMING -> upcomingCustomers
+                    }.ifEmpty { udhariCustomers }
+                    when {
+                        tabCandidates.isEmpty() -> {
+                            Toast.makeText(context, remindAllEmptyMsg, Toast.LENGTH_SHORT).show()
+                        }
+                        tabCandidates.size == 1 -> {
+                            customerForSetPromise = tabCandidates.first()
+                        }
+                        else -> {
+                            showPromiseCustomerPicker = true
+                        }
                     }
                 },
                 shape = RoundedCornerShape(13.dp),
@@ -461,7 +479,7 @@ fun CollectionsScreen(
                         val shortDateFmt = SimpleDateFormat("d MMM", Locale.ENGLISH)
                         items(pendingCustomers, key = { it.id }) { customer ->
                             val pDate = customer.promiseDate ?: startOfToday
-                            val daysLate = (((startOfToday - pDate) / dayMs).toInt()).coerceAtLeast(1)
+                            val daysLate = ShopAnalytics.calendarDaysBetween(pDate, startOfToday).coerceAtLeast(1)
                             val meta = promiseMetaMap[customer.id] ?: CustomerPromiseMeta()
                             val hadPartialPayment = !hasAnyPaymentByCustomer[customer.id].isNullOrEmpty()
                             val promiseCaption = buildString {
@@ -576,12 +594,12 @@ fun CollectionsScreen(
                         val headerDateFmt = SimpleDateFormat("EEE d MMM", Locale.ENGLISH)
                         val shortDateFmt = SimpleDateFormat("d MMM", Locale.ENGLISH)
                         val groupedUpcoming = upcomingCustomers.groupBy { c ->
-                            val pDate = c.promiseDate ?: (startOfToday + dayMs)
-                            ((pDate - startOfToday) / dayMs).toInt().coerceAtLeast(1)
+                            val pDate = c.promiseDate ?: ShopAnalytics.addCalendarDays(startOfToday, 1)
+                            ShopAnalytics.calendarDaysBetween(startOfToday, pDate).coerceAtLeast(1)
                         }
 
                         groupedUpcoming.forEach { (daysAhead, groupCustomers) ->
-                            val sampleDate = groupCustomers.first().promiseDate ?: (startOfToday + daysAhead * dayMs)
+                            val sampleDate = groupCustomers.first().promiseDate ?: ShopAnalytics.addCalendarDays(startOfToday, daysAhead)
                             val formattedHeaderDate = headerDateFmt.format(Date(sampleDate)).uppercase(Locale.ENGLISH)
                             val sectionHeader = if (daysAhead == 1) {
                                 "TOMORROW · $formattedHeaderDate"
@@ -712,12 +730,12 @@ fun CollectionsScreen(
         val statusSubtitle = when {
             pDate == null -> "No date set"
             pDate < startOfToday -> {
-                val late = (((startOfToday - pDate) / dayMs).toInt()).coerceAtLeast(1)
+                val late = ShopAnalytics.calendarDaysBetween(pDate, startOfToday).coerceAtLeast(1)
                 "Overdue $late ${if (late == 1) "day" else "days"}"
             }
             pDate in startOfToday..endOfToday -> "Due today"
             else -> {
-                val ahead = (((pDate - startOfToday) / dayMs).toInt()).coerceAtLeast(1)
+                val ahead = ShopAnalytics.calendarDaysBetween(startOfToday, pDate).coerceAtLeast(1)
                 "Due in $ahead ${if (ahead == 1) "day" else "days"}"
             }
         }
@@ -729,29 +747,180 @@ fun CollectionsScreen(
             statusSubtitle = statusSubtitle,
             onDismiss = { customerForSetPromise = null },
             onSavePromise = { selectedMillis, promisedAmt, note, whatsappReminder ->
-                CollectionsPromisePrefs.save(
-                    context = context,
-                    customerId = target.id,
-                    meta = CustomerPromiseMeta(
-                        promisedAmount = promisedAmt,
-                        note = note,
-                        whatsappReminder = whatsappReminder
-                    )
-                )
-                metaRefreshTick++
-
                 val updatedCustomer = target.copy(
                     promiseDate = selectedMillis,
                     updatedAt = System.currentTimeMillis(),
                     syncStatus = SyncStatus.PENDING
                 )
                 scope.launch {
-                    repository.saveCustomer(updatedCustomer)
                     try {
-                        ReminderScheduler.scheduleCustomerReminder(context, updatedCustomer)
-                    } catch (_: Throwable) {}
-                    Toast.makeText(context, promiseSavedMsg, Toast.LENGTH_SHORT).show()
-                    customerForSetPromise = null
+                        repository.saveCustomer(updatedCustomer, actorRole = currentUser?.role)
+                        CollectionsPromisePrefs.save(
+                            context = context,
+                            customerId = target.id,
+                            meta = CustomerPromiseMeta(
+                                promisedAmount = promisedAmt,
+                                note = note,
+                                whatsappReminder = whatsappReminder
+                            )
+                        )
+                        metaRefreshTick++
+                        try {
+                            ReminderScheduler.scheduleCustomerReminder(context, updatedCustomer)
+                        } catch (_: Throwable) {}
+                        Toast.makeText(context, promiseSavedMsg, Toast.LENGTH_SHORT).show()
+                        customerForSetPromise = null
+                    } catch (e: Throwable) {
+                        Toast.makeText(context, e.message ?: "Unable to save promise date", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    // Remind All Queue Dialog
+    remindQueueCustomers?.let { queue ->
+        var sentIds by remember(queue) { mutableStateOf<Set<String>>(emptySet()) }
+        AlertDialog(
+            onDismissRequest = { remindQueueCustomers = null },
+            containerColor = FlatDarkCard,
+            title = {
+                Text(
+                    text = tr("Send reminders (${sentIds.size}/${queue.size})", "रिमाइंडर भेजें (${sentIds.size}/${queue.size})"),
+                    fontWeight = FontWeight.Bold,
+                    color = FlatTextPrimary
+                )
+            },
+            text = {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.height(300.dp)
+                ) {
+                    items(queue, key = { it.id }) { cust ->
+                        val isSent = sentIds.contains(cust.id)
+                        Surface(
+                            onClick = {
+                                sendWhatsAppReminder(cust)
+                                sentIds = sentIds + cust.id
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = FlatDarkBg,
+                            border = BorderStroke(1.dp, FlatDarkBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cust.name,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = FlatTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = CurrencyUtils.formatInr(cust.totalUdhari),
+                                        fontSize = 12.sp,
+                                        color = FlatTextSecondary
+                                    )
+                                }
+                                Text(
+                                    text = if (isSent) tr("Sent ✓", "भेजा गया ✓") else tr("WhatsApp ›", "व्हाट्सएप ›"),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSent) FlatTextSecondary else ColBrandGreen
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { remindQueueCustomers = null }) {
+                    Text(tr("Done", "हो गया"), color = ColBrandGreen, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    // Calendar Customer Picker Dialog
+    if (showPromiseCustomerPicker) {
+        val pickerList = when (selectedTab) {
+            CollectionsTab.NO_DATE -> noDateCustomers
+            CollectionsTab.PENDING -> pendingCustomers
+            CollectionsTab.TODAY -> todayCustomers
+            CollectionsTab.UPCOMING -> upcomingCustomers
+        }.ifEmpty { udhariCustomers }
+        AlertDialog(
+            onDismissRequest = { showPromiseCustomerPicker = false },
+            containerColor = FlatDarkCard,
+            title = {
+                Text(
+                    text = tr("Select customer for promise date", "वादा तारीख़ के लिए ग्राहक चुनें"),
+                    fontWeight = FontWeight.Bold,
+                    color = FlatTextPrimary
+                )
+            },
+            text = {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.height(300.dp)
+                ) {
+                    items(pickerList, key = { it.id }) { cust ->
+                        Surface(
+                            onClick = {
+                                showPromiseCustomerPicker = false
+                                customerForSetPromise = cust
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = FlatDarkBg,
+                            border = BorderStroke(1.dp, FlatDarkBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cust.name,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = FlatTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (cust.village.isNotBlank()) {
+                                        Text(
+                                            text = cust.village,
+                                            fontSize = 12.sp,
+                                            color = FlatTextSecondary
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = CurrencyUtils.formatInr(cust.totalUdhari),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ColBrandGreen
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPromiseCustomerPicker = false }) {
+                    Text(tr("Cancel", "रद्द करें"), color = FlatTextSecondary)
                 }
             }
         )
@@ -760,8 +929,22 @@ fun CollectionsScreen(
     // Collect Payment Dialog
     if (customerForCollect != null) {
         val target = customerForCollect!!
+        val savedUpiAccounts = remember(settings?.upiAccountsJson, settings?.shopUpiId, settings?.shopName) {
+            com.example.upi.UpiQrLogic.resolveEffectiveAccounts(
+                upiAccountsJson = settings?.upiAccountsJson,
+                legacyShopUpiId = settings?.shopUpiId,
+                shopName = settings?.shopName
+            )
+        }
         CollectPaymentDialog(
             customer = target,
+            savedUpiAccounts = savedUpiAccounts,
+            defaultPayeeNameHint = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+            onSaveUpiAccounts = { updatedAccounts ->
+                scope.launch {
+                    repository.saveUpiAccounts(updatedAccounts)
+                }
+            },
             onDismiss = { customerForCollect = null },
             onConfirmCollect = { amount, note, customDateMillis ->
                 scope.launch {

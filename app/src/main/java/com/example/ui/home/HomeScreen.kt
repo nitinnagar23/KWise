@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.AlertDialog
@@ -139,6 +140,7 @@ fun HomeScreen(
     onNavigateToBills: () -> Unit = onNavigateToSettings,
     onNavigateToCollections: () -> Unit = onNavigateToLedger,
     onNavigateToStaff: () -> Unit = onNavigateToSettings,
+    onNavigateToQuickQr: (() -> Unit)? = null,
     onSelectCustomer: (String) -> Unit = { onNavigateToCustomers() }
 ) {
     val context = LocalContext.current
@@ -153,6 +155,14 @@ fun HomeScreen(
 
     val isLightTheme = MaterialTheme.colorScheme.background.red > 0.5f
     val isHindi = settings?.language == "hi"
+    var showQuickQrDialog by remember { mutableStateOf(false) }
+    val savedUpiAccounts = remember(settings?.upiAccountsJson, settings?.shopUpiId, settings?.shopName) {
+        com.example.upi.UpiQrLogic.resolveEffectiveAccounts(
+            upiAccountsJson = settings?.upiAccountsJson,
+            legacyShopUpiId = settings?.shopUpiId,
+            shopName = settings?.shopName
+        )
+    }
 
     val canEditTodaySales = can(currentUser?.role, Permission.EDIT_TODAY_SALES)
     val canAccessInventory = can(currentUser?.role, Permission.ACCESS_INVENTORY)
@@ -188,6 +198,10 @@ fun HomeScreen(
         auditLogs.filter { it.actionType == "EDIT" }.map { it.saleId }.toSet()
     }
     val billNoMap = remember(sales) { buildConsolidatedBillNoMap(sales) }
+    val todayGroupedBills = remember(activeSales, startOfToday) {
+        com.example.model.groupSalesIntoBills(activeSales, descending = true)
+            .filter { it.date >= startOfToday }
+    }
     val timeFormat = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
 
     var showQuickCollectDialog by remember { mutableStateOf(false) }
@@ -208,6 +222,7 @@ fun HomeScreen(
     if (showGlobalSearch) {
         GlobalSearchScreen(
             repository = repository,
+            currentUser = currentUser,
             onCancel = { showGlobalSearch = false },
             onSelectCustomer = { custId ->
                 showGlobalSearch = false
@@ -381,12 +396,12 @@ fun HomeScreen(
         }
 
         // -------------------------------------------------------------
-        // 2. QUICK ACTION PILLS: Today's Rates (Wheat Gold) & Customers (Raised)
+        // 2. QUICK ACTION PILLS: Today's Rates & QR Code
         // -------------------------------------------------------------
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
                     modifier = Modifier
@@ -401,11 +416,11 @@ fun HomeScreen(
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
                         Text(
                             text = tr("Today's Rates", "आज का भाव"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
                             fontWeight = FontWeight.SemiBold,
                             color = KwGoldText,
                             maxLines = 1,
@@ -420,19 +435,30 @@ fun HomeScreen(
                         .weight(1f)
                         .height(54.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onNavigateToCustomers() }
-                        .testTag("header_khata_button"),
+                        .clickable {
+                            if (onNavigateToQuickQr != null) onNavigateToQuickQr()
+                            else showQuickQrDialog = true
+                        }
+                        .testTag("header_quick_qr_button"),
                     shape = RoundedCornerShape(16.dp),
                     color = KwRaised,
                     border = BorderStroke(1.dp, FlatDarkBorder)
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Default.QrCode2,
+                            contentDescription = null,
+                            tint = KwPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = tr("Customers", "ग्राहक"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
+                            text = tr("QR Code", "QR कोड"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
                             fontWeight = FontWeight.SemiBold,
                             color = FlatTextPrimary,
                             maxLines = 1,
@@ -516,7 +542,6 @@ fun HomeScreen(
         // -------------------------------------------------------------
         // 6. TODAY'S SALES LIST (Unified BillSummaryCard + UnifiedBillInspectorOverlay)
         // -------------------------------------------------------------
-        val todayGroupedBills = com.example.model.groupSalesIntoBills(todaySales, descending = true)
         if (todayGroupedBills.isEmpty()) {
             item {
                 com.example.ui.components.EmptyBillsTodayStateCard(
@@ -525,7 +550,9 @@ fun HomeScreen(
             }
         } else {
             items(todayGroupedBills, key = { "today_sale_${it.id}" }) { bill ->
-                val shortNo = bill.billNumber.ifBlank { billNoMap[bill.id] ?: bill.id.takeLast(4).uppercase() }
+                val shortNo = bill.primarySale.billNumber.ifBlank {
+                    billNoMap[bill.id] ?: bill.billNumber.ifBlank { bill.id.takeLast(4).uppercase() }
+                }
                 val isEdited = bill.isEdited || bill.items.any { editedSaleIds.contains(it.id) }
                 Box(modifier = Modifier.testTag("edit_today_sale_${bill.id}")) {
                     BillSummaryCard(
@@ -548,6 +575,19 @@ fun HomeScreen(
             customers = customers,
             initialCustomer = null,
             allowCustomerChange = true,
+            savedUpiAccounts = savedUpiAccounts,
+            defaultPayeeNameHint = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+            onSaveUpiAccounts = { updatedAccounts ->
+                if (updatedAccounts != savedUpiAccounts) {
+                    scope.launch {
+                        try {
+                            repository.saveUpiAccounts(updatedAccounts, actor = currentUser)
+                        } catch (e: SecurityException) {
+                            Toast.makeText(context, e.message ?: "Only Admin can update shop UPI accounts", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
             onDismiss = { showQuickCollectDialog = false },
             onConfirmPayment = { cust, amt, note, customDateMillis ->
                 scope.launch {
@@ -567,6 +607,26 @@ fun HomeScreen(
                     ).show()
                 }
             }
+        )
+    }
+
+    if (showQuickQrDialog) {
+        com.example.ui.upi.QuickQrDialog(
+            accounts = savedUpiAccounts,
+            defaultPayeeNameHint = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+            onSaveAccounts = { updatedAccounts, newDefaultId ->
+                com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, newDefaultId)
+                if (updatedAccounts != savedUpiAccounts) {
+                    scope.launch {
+                        try {
+                            repository.saveUpiAccounts(updatedAccounts, actor = currentUser)
+                        } catch (e: SecurityException) {
+                            Toast.makeText(context, e.message ?: "Only Admin can update shop UPI accounts", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
+            onDismiss = { showQuickQrDialog = false }
         )
     }
 }

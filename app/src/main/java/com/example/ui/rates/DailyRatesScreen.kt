@@ -1118,12 +1118,7 @@ private fun EditRateFullScreen(
                                 parsed1Kg
                             }
 
-                            val updatedStockKg = if (isInStock) {
-                                val existingStock = product?.currentStockKg ?: BigDecimal.ZERO
-                                if (existingStock > BigDecimal.ZERO) existingStock else parsedBagKg.multiply(BigDecimal("10"))
-                            } else {
-                                BigDecimal.ZERO
-                            }
+                            val updatedStockKg = product?.currentStockKg ?: BigDecimal.ZERO
 
                             val savedProduct = (product ?: Product(id = targetId, feedName = cleanName)).copy(
                                 feedName = cleanName,

@@ -45,6 +45,20 @@ object BiometricAuthManager {
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL
             }
 
+            val canAuth = BiometricManager.from(activity).canAuthenticate(authenticators)
+            if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+                val msg = when (canAuth) {
+                    BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                        "No fingerprint or device lock screen is set up on this phone. Use your PIN instead."
+                    BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE,
+                    BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
+                        "Biometric hardware is unavailable on this device. Use your PIN instead."
+                    else -> "Biometric authentication unavailable"
+                }
+                onError(msg)
+                return
+            }
+
             val promptInfo = BiometricPrompt.PromptInfo.Builder()
                 .setTitle(title)
                 .setSubtitle(subtitle)

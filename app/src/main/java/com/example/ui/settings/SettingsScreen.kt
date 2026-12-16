@@ -143,6 +143,7 @@ fun SettingsScreen(
     onNavigateToCustomers: () -> Unit = {},
     onNavigateToCashbook: () -> Unit = {},
     onNavigateToReports: () -> Unit = {},
+    onNavigateToAllReports: () -> Unit = {},
     onNavigateToSupplierLedger: () -> Unit = {},
     onNavigateToBills: () -> Unit = {},
     onNavigateToInventory: () -> Unit = {},
@@ -150,16 +151,40 @@ fun SettingsScreen(
     onNavigateToStaffManagement: () -> Unit = {},
     onSelectCustomer: (String) -> Unit = { onNavigateToCustomers() },
     onOpenSetupWizard: (Int) -> Unit = {},
-    onOpenWelcomeTour: () -> Unit = {}
+    onOpenWelcomeTour: () -> Unit = {},
+    initialOpenGstSettings: Boolean = false,
+    onConsumedInitialGstSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val extraPrefs = remember(context) { SettingsExtraPrefsStore(context) }
+    val callerPopupSupported = remember { com.example.callerpopup.CallerPopupPermissionsHelper.isSupportedDevice() }
+    val callerPopupPrefs = remember(context) { com.example.callerpopup.CallerPopupPreferences.getInstance(context) }
+    val callerPopupConfig by callerPopupPrefs.configFlow.collectAsState()
+    val settingsLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var hasOverlayPermForBanner by remember {
+        mutableStateOf(
+            callerPopupSupported && com.example.callerpopup.CallerPopupPermissionsHelper.hasOverlayPermission(context)
+        )
+    }
+    androidx.compose.runtime.DisposableEffect(settingsLifecycleOwner, callerPopupSupported) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && callerPopupSupported) {
+                hasOverlayPermForBanner = com.example.callerpopup.CallerPopupPermissionsHelper.hasOverlayPermission(context)
+            }
+        }
+        settingsLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val settings by repository.settingsFlow.collectAsState(initial = null)
     val customers by repository.allCustomers.collectAsState(initial = emptyList())
     val products by repository.allProducts.collectAsState(initial = emptyList())
     val sales by repository.allSales.collectAsState(initial = emptyList())
+    val payments by repository.allPayments.collectAsState(initial = emptyList())
+    val purchases by repository.allPurchases.collectAsState(initial = emptyList())
+    val purchaseInvoices by repository.allPurchaseInvoices.collectAsState(initial = emptyList())
+    val supplierPayments by repository.allSupplierPayments.collectAsState(initial = emptyList())
 
     val syncState by com.example.PashuAaharApp.instance.firestoreSyncEngine.syncState.collectAsState()
     val isSyncing = syncState is FirestoreSyncState.Syncing
@@ -182,11 +207,21 @@ fun SettingsScreen(
     var currentSubScreen by remember { mutableStateOf(SettingsSubScreen.MAIN) }
     var selectedTemplateForEdit by remember { mutableStateOf(DEFAULT_MESSAGE_TEMPLATES.first()) }
 
+    androidx.compose.runtime.LaunchedEffect(initialOpenGstSettings) {
+        if (initialOpenGstSettings) {
+            currentSubScreen = SettingsSubScreen.UPI_GST
+            onConsumedInitialGstSettings()
+        }
+    }
+
     // Search & Modal Dialog States
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showSignOutConfirmDialog by remember { mutableStateOf(false) }
+    var showResetShopSensitiveGate by remember { mutableStateOf(false) }
     var showResetShopConfirmDialog by remember { mutableStateOf(false) }
+    val securityPrefs = remember { com.example.security.AppSecurityPreferences.getInstance(context) }
+    val securityConfig by securityPrefs.configFlow.collectAsState()
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showHelpSupportDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -223,16 +258,28 @@ fun SettingsScreen(
         }
         val lowFromAnalytics = reorderAlerts.map { it.product.id }.toSet()
         val lowFromStock = products.filter { p ->
-            !p.isDeleted && p.currentStockKg <= p.kgPerBag.multiply(BigDecimal("3"))
+            !p.isDeleted && com.example.ui.inventory.isProductLowStock(context, p)
         }.map { it.id }.toSet()
         (lowFromAnalytics + lowFromStock).size
     }
 
-    val pendingSyncCount = remember(customers, products, sales) {
+    val pendingSyncCount = remember(
+        customers,
+        products,
+        sales,
+        payments,
+        purchases,
+        purchaseInvoices,
+        supplierPayments
+    ) {
         val unsyncedCust = customers.count { it.syncStatus != com.example.model.SyncStatus.SYNCED }
         val unsyncedProd = products.count { it.syncStatus != com.example.model.SyncStatus.SYNCED }
         val unsyncedSale = sales.count { it.syncStatus != com.example.model.SyncStatus.SYNCED }
-        unsyncedCust + unsyncedProd + unsyncedSale
+        val unsyncedPay = payments.count { it.syncStatus != com.example.model.SyncStatus.SYNCED }
+        val unsyncedPurch = purchases.count { it.syncStatus != com.example.model.SyncStatus.SYNCED }
+        val unsyncedInv = purchaseInvoices.count { it.syncStatus != com.example.model.SyncStatus.SYNCED }
+        val unsyncedSupPay = supplierPayments.count { it.syncStatus != com.example.model.SyncStatus.SYNCED }
+        unsyncedCust + unsyncedProd + unsyncedSale + unsyncedPay + unsyncedPurch + unsyncedInv + unsyncedSupPay
     }
 
     val unreadNotificationsCount = remember(customers, products, sales, settings, syncState, currentSubScreen) {
@@ -247,7 +294,8 @@ fun SettingsScreen(
             onNavigateToCollections = {},
             onNavigateToInventory = {},
             onDismissNotification = {},
-            onBackupNow = {}
+            onBackupNow = {},
+            context = context
         )
         val readIds = extraPrefs.readNotificationIds
         items.count { it.id !in readIds && it.unreadDotColor != Color.Transparent }
@@ -281,6 +329,7 @@ fun SettingsScreen(
         SettingsSubScreen.GLOBAL_SEARCH -> {
             GlobalSearchScreen(
                 repository = repository,
+                currentUser = currentUser,
                 onCancel = { currentSubScreen = SettingsSubScreen.MAIN },
                 onSelectCustomer = { custId ->
                     currentSubScreen = SettingsSubScreen.MAIN
@@ -350,14 +399,50 @@ fun SettingsScreen(
             return
         }
 
+        SettingsSubScreen.UPI_IDS -> {
+            val savedAccounts = remember(settings?.upiAccountsJson, settings?.shopUpiId, settings?.shopName) {
+                com.example.upi.UpiQrLogic.resolveEffectiveAccounts(
+                    upiAccountsJson = settings?.upiAccountsJson,
+                    legacyShopUpiId = settings?.shopUpiId,
+                    shopName = settings?.shopName
+                )
+            }
+            var deviceDefaultId by remember(context, savedAccounts) {
+                mutableStateOf(com.example.upi.UpiDevicePrefs.getDefaultUpiAccountId(context))
+            }
+            com.example.ui.upi.UpiIdsListScreen(
+                accounts = savedAccounts,
+                deviceDefaultId = deviceDefaultId,
+                defaultPayeeNameHint = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+                isQrScreenOpen = false,
+                onSetDeviceDefault = { newDefaultId ->
+                    com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, newDefaultId)
+                    deviceDefaultId = newDefaultId
+                },
+                onSaveAccounts = { updatedAccounts, newDefaultId ->
+                    com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, newDefaultId)
+                    deviceDefaultId = newDefaultId
+                    if (updatedAccounts != savedAccounts) {
+                        scope.launch {
+                            try {
+                                repository.saveUpiAccounts(updatedAccounts, actor = currentUser)
+                            } catch (e: SecurityException) {
+                                Toast.makeText(context, e.message ?: "Only Admin can update shop UPI accounts", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                },
+                onBack = { currentSubScreen = SettingsSubScreen.MAIN }
+            )
+            return
+        }
+
         SettingsSubScreen.UPI_GST -> {
             UpiAndGstSubScreen(
                 settings = settings,
                 extraPrefs = extraPrefs,
                 onBack = { currentSubScreen = SettingsSubScreen.MAIN },
-                onSaveUpiAndGst = { upiId, showPayNowQr, extraUpis, hasGstin, gstin, legalName, stateName, defaultHsn, registrationType, pricesIncludeGst, showGstSplit ->
-                    extraPrefs.showPayNowQrOnBills = showPayNowQr
-                    extraPrefs.extraUpiIdsCsv = extraUpis.joinToString(",")
+                onSaveGst = { hasGstin, gstin, legalName, stateName, defaultHsn, registrationType, pricesIncludeGst, showGstSplit ->
                     extraPrefs.hasGstin = hasGstin
                     extraPrefs.legalName = legalName
                     extraPrefs.gstState = stateName
@@ -374,12 +459,12 @@ fun SettingsScreen(
                             shopAddress = settings?.shopAddress.orEmpty(),
                             shopPhone = settings?.shopPhone.orEmpty(),
                             shopGstin = gstin,
-                            shopUpiId = upiId,
+                            shopUpiId = settings?.shopUpiId.orEmpty(),
                             watchThreshold = watch,
                             criticalThreshold = critical,
                             performedByRole = currentUser?.role
                         )
-                        val msg = if (isHindi) "UPI और GST विवरण सेव हो गया" else "UPI & GST details saved"
+                        val msg = if (isHindi) "GST विवरण सेव हो गया" else "GST details saved"
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         currentSubScreen = SettingsSubScreen.MAIN
                     }
@@ -410,15 +495,63 @@ fun SettingsScreen(
                 extraPrefs = extraPrefs,
                 onBack = { currentSubScreen = SettingsSubScreen.MAIN },
                 onSyncNow = performSyncNow,
-                onTriggerBackupNow = {
-                    performSyncNow()
-                    val msg = if (isHindi) "Google Drive बैकअप पूरा हुआ" else "Backed up to Google Drive"
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                onTriggerBackupNow = { onBackupCompleted ->
+                    scope.launch {
+                        runCatching {
+                            val file = com.example.util.BackupExportUtil.saveLocalBackupSnapshot(
+                                context = context,
+                                shopName = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+                                customers = customers,
+                                products = products,
+                                sales = sales,
+                                payments = payments
+                            )
+                            val nowMillis = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+                            onBackupCompleted(nowMillis)
+                            val msg = if (isHindi) "बैकअप सेव हो गया और क्लाउड सिंक शुरू हुआ" else "Backup saved & cloud sync started"
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            performSyncNow()
+                        }.onFailure { err ->
+                            val msg = if (isHindi) {
+                                "बैकअप विफल: ${err.message ?: "अज्ञात त्रुटि"}"
+                            } else {
+                                "Backup failed: ${err.message ?: "Unknown error"}"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 },
-                onRestoreSnapshot = { snap ->
-                    performSyncNow()
-                    val msg = if (isHindi) "${snap.title} से डेटा रीस्टोर किया गया" else "Restored snapshot from ${snap.title}"
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                onRestoreSnapshot = { entry ->
+                    scope.launch {
+                        val path = entry.filePath
+                        if (!path.isNullOrBlank()) {
+                            runCatching {
+                                val file = java.io.File(path)
+                                val count = repository.restoreFromBackupJson(
+                                    jsonText = file.readText(),
+                                    actor = currentUser,
+                                    performedByRole = currentUser?.role
+                                )
+                                val msg = if (isHindi) {
+                                    "बैकअप से $count रिकॉर्ड पुनर्स्थापित हुए"
+                                } else {
+                                    "Restored $count records from backup"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                val msg = if (isHindi) {
+                                    "बैकअप रीस्टोर विफल: ${err.message ?: "त्रुटि"}"
+                                } else {
+                                    "Restore failed: ${err.message ?: "Error"}"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            performSyncNow()
+                            val msg = if (isHindi) "क्लाउड से ताज़ा डेटा सिंक किया जा रहा है" else "Refreshing latest cloud data..."
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             )
             return
@@ -447,20 +580,27 @@ fun SettingsScreen(
         SettingsSubScreen.APP_LOCK_SECURITY -> {
             AppLockAndSecuritySubScreen(
                 extraPrefs = extraPrefs,
+                currentUser = currentUser,
                 onBack = { currentSubScreen = SettingsSubScreen.MAIN },
                 onSaveSecurity = {
                     val msg = if (isHindi) "सुरक्षा सेटिंग्स सेव हो गईं" else "Security settings saved"
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     currentSubScreen = SettingsSubScreen.MAIN
                 },
-                onChangePin = { newPin: String ->
+                onChangeMyLoginPin = { currentPin, newPin, confirmPin ->
                     val uid = currentUser?.id
-                    if (!uid.isNullOrBlank()) {
-                        scope.launch {
-                            try {
-                                repository.updateUserPin(uid, newPin)
-                            } catch (_: Throwable) {}
-                        }
+                    if (uid.isNullOrBlank()) {
+                        com.example.security.PinChangeValidationResult.Error(
+                            com.example.security.PinValidationError.UNAUTHORIZED_RESET
+                        )
+                    } else {
+                        repository.updateUserPinVerified(
+                            actorUser = currentUser,
+                            targetUserId = uid,
+                            currentPinInput = currentPin,
+                            newPin = newPin,
+                            confirmPin = confirmPin
+                        )
                     }
                 }
             )
@@ -479,7 +619,27 @@ fun SettingsScreen(
                 onOpenRemindersSettings = { currentSubScreen = SettingsSubScreen.REMINDERS },
                 onNavigateToCollections = onNavigateToCollections,
                 onNavigateToInventory = onNavigateToInventory,
-                onBackupNow = performSyncNow
+                onBackupNow = { onBackupCompleted ->
+                    scope.launch {
+                        runCatching {
+                            val file = com.example.util.BackupExportUtil.saveLocalBackupSnapshot(
+                                context = context,
+                                shopName = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+                                customers = customers,
+                                products = products,
+                                sales = sales,
+                                payments = payments
+                            )
+                            onBackupCompleted(file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis())
+                            val msg = if (isHindi) "बैकअप सेव हो गया" else "Backup saved"
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            performSyncNow()
+                        }.onFailure { err ->
+                            val msg = if (isHindi) "बैकअप विफल: ${err.message ?: "त्रुटि"}" else "Backup failed: ${err.message ?: "Error"}"
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             )
             return
         }
@@ -512,7 +672,42 @@ fun SettingsScreen(
             return
         }
 
+        SettingsSubScreen.CALLER_POPUP_SETTINGS -> {
+            CallerPopupSettingsScreen(
+                onBack = { currentSubScreen = SettingsSubScreen.MAIN },
+                onOpenSetup = { currentSubScreen = SettingsSubScreen.CALLER_POPUP_SETUP }
+            )
+            return
+        }
+
+        SettingsSubScreen.CALLER_POPUP_SETUP -> {
+            CallerPopupSetupScreen(
+                onBack = { currentSubScreen = SettingsSubScreen.CALLER_POPUP_SETTINGS }
+            )
+            return
+        }
+
         SettingsSubScreen.MAIN -> Unit
+    }
+
+    if (showResetShopSensitiveGate) {
+        com.example.ui.security.SensitiveAreaLockGate(
+            area = com.example.security.SensitiveArea.RESET_SHOP_DATA,
+            actorRole = currentUser?.role,
+            alwaysRequireVerification = true,
+            onBack = { showResetShopSensitiveGate = false },
+            onVerified = {
+                showResetShopSensitiveGate = false
+                showResetShopConfirmDialog = true
+            }
+        ) {
+            // Unlocked immediately if lock was turned off concurrently
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                showResetShopSensitiveGate = false
+                showResetShopConfirmDialog = true
+            }
+        }
+        return
     }
 
     val role = currentUser?.role
@@ -554,7 +749,7 @@ fun SettingsScreen(
                     icon = Icons.Default.ContactPhone,
                     iconTint = greenIconTint,
                     iconBgColor = greenIconBg,
-                    badge = if (dueCollectionsCount > 0) "$dueCollectionsCount due" else null,
+                    badge = if (dueCollectionsCount > 0) tr("$dueCollectionsCount due", "$dueCollectionsCount देय") else null,
                     badgeStyle = HubBadgeStyle.URGENT_RED,
                     onClick = onNavigateToCollections
                 )
@@ -578,7 +773,7 @@ fun SettingsScreen(
                 SettingsHubTile(
                     id = "reports",
                     title = tr("Reports", "रिपोर्ट"),
-                    subtitle = tr("Profit & GST", "मुनाफा और GST"),
+                    subtitle = tr("Insights, PDF & CSV", "रिपोर्ट, PDF और CSV"),
                     icon = Icons.Default.Assessment,
                     iconTint = greenIconTint,
                     iconBgColor = greenIconBg,
@@ -595,7 +790,7 @@ fun SettingsScreen(
                     icon = Icons.Default.Inventory,
                     iconTint = greenIconTint,
                     iconBgColor = greenIconBg,
-                    badge = if (lowStockCount > 0) "$lowStockCount low" else null,
+                    badge = if (lowStockCount > 0) tr("$lowStockCount low", "$lowStockCount कम") else null,
                     badgeStyle = HubBadgeStyle.WARNING_AMBER,
                     onClick = onNavigateToInventory
                 )
@@ -858,7 +1053,8 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    val ownerDisplayName = currentUser?.name?.trim()?.takeIf { it.isNotEmpty() } ?: "Nitin Nagar"
+                    val ownerDisplayName = currentUser?.name?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: tr("Store Owner", "दुकान मालिक")
                     val roleBadgeText = when (currentUser?.role) {
                         Role.ADMINISTRATOR -> tr("Admin", "एडमिन")
                         Role.MANAGER -> tr("Manager", "मैनेजर")
@@ -936,6 +1132,26 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(18.dp))
+
+        if (com.example.callerpopup.CallerPopupLogic.shouldShowPermissionLostBanner(
+                config = callerPopupConfig,
+                isAndroid10Plus = callerPopupSupported,
+                hasOverlayPermission = hasOverlayPermForBanner
+            )
+        ) {
+            CallerPopupPermissionLostBanner(
+                onOpenSettings = {
+                    try {
+                        context.startActivity(
+                            com.example.callerpopup.CallerPopupPermissionsHelper.createOverlaySettingsIntent(context)
+                        )
+                    } catch (_: Throwable) {
+                        com.example.callerpopup.CallerPopupPermissionsHelper.openAppDetailsSettings(context)
+                    }
+                }
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+        }
 
         // -------------------------------------------------------------
         // 2. SHOP HUB (2×4 Grid of 8 Horizontal Cards)
@@ -1076,12 +1292,25 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = FlatDarkBorder, modifier = Modifier.padding(horizontal = 14.dp))
 
-                    // Row 2: UPI & GST
+                    // Row 2: UPI IDs (multi-UPI + per-device default)
                     SettingsMenuRow(
                         icon = Icons.Default.QrCode2,
                         iconTint = greenIconTint,
                         iconBg = greenIconBg,
-                        title = tr("UPI & GST", "UPI और GST"),
+                        title = tr("UPI IDs", "UPI आईडी"),
+                        subtitle = null,
+                        testTag = "row_upi_ids",
+                        onClick = { currentSubScreen = SettingsSubScreen.UPI_IDS }
+                    )
+
+                    HorizontalDivider(color = FlatDarkBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                    // Row 3: GST
+                    SettingsMenuRow(
+                        icon = Icons.Default.Receipt,
+                        iconTint = greenIconTint,
+                        iconBg = greenIconBg,
+                        title = tr("GST", "GST"),
                         subtitle = null,
                         testTag = "row_upi_gst_details",
                         onClick = { currentSubScreen = SettingsSubScreen.UPI_GST }
@@ -1089,7 +1318,7 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = FlatDarkBorder, modifier = Modifier.padding(horizontal = 14.dp))
 
-                    // Row 3: Bill & PDF
+                    // Row 4: Bill & PDF
                     SettingsMenuRow(
                         icon = Icons.Default.Description,
                         iconTint = greenIconTint,
@@ -1100,6 +1329,26 @@ fun SettingsScreen(
                         onClick = { currentSubScreen = SettingsSubScreen.BILL_PDF }
                     )
                 }
+            }
+        } else {
+            // Staff devices can also choose their own per-device default UPI ID
+            Spacer(modifier = Modifier.height(18.dp))
+            SectionHeaderLabel(text = tr("PAYMENTS", "भुगतान"))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = FlatDarkCard),
+                border = BorderStroke(1.dp, FlatDarkBorder)
+            ) {
+                SettingsMenuRow(
+                    icon = Icons.Default.QrCode2,
+                    iconTint = greenIconTint,
+                    iconBg = greenIconBg,
+                    title = tr("UPI IDs", "UPI आईडी"),
+                    subtitle = null,
+                    testTag = "row_upi_ids",
+                    onClick = { currentSubScreen = SettingsSubScreen.UPI_IDS }
+                )
             }
         }
 
@@ -1118,7 +1367,7 @@ fun SettingsScreen(
                     SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(lastSyncTime))
                 }"
             } else {
-                tr("Synced just now", "अभी सिंक हुआ")
+                tr("Not synced yet", "अभी तक सिंक नहीं हुआ")
             }
         }
 
@@ -1189,10 +1438,16 @@ fun SettingsScreen(
                         color = greenIconBg
                     ) {
                         Text(
-                            text = if (isSyncing) tr("Syncing", "सिंक हो रहा") else tr("Synced", "सिंक है"),
+                            text = when {
+                                isSyncing -> tr("Syncing", "सिंक हो रहा")
+                                syncState is FirestoreSyncState.Error -> tr("Sync error", "सिंक त्रुटि")
+                                pendingSyncCount > 0 -> tr("$pendingSyncCount pending", "$pendingSyncCount बाकी")
+                                lastSyncTime == 0L -> tr("Local", "लोकल")
+                                else -> tr("Synced", "सिंक है")
+                            },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = greenIconTint,
+                            color = if (syncState is FirestoreSyncState.Error) CRedUdhari else greenIconTint,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
@@ -1302,9 +1557,24 @@ fun SettingsScreen(
                     }
                 }
 
+                if (callerPopupSupported) {
+                    HorizontalDivider(color = FlatDarkBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                    // Row 3: Caller popup (Android 10+ only)
+                    SettingsMenuRow(
+                        icon = Icons.Default.ContactPhone,
+                        iconTint = greenIconTint,
+                        iconBg = greenIconBg,
+                        title = tr("Caller popup", "कॉलर पॉपअप"),
+                        subtitle = null,
+                        testTag = "row_caller_popup",
+                        onClick = { currentSubScreen = SettingsSubScreen.CALLER_POPUP_SETTINGS }
+                    )
+                }
+
                 HorizontalDivider(color = FlatDarkBorder, modifier = Modifier.padding(horizontal = 14.dp))
 
-                // Row 3: App lock & security
+                // Row 4: App lock & security
                 SettingsMenuRow(
                     icon = Icons.Default.Lock,
                     iconTint = greenIconTint,
@@ -1402,7 +1672,19 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .height(48.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { showResetShopConfirmDialog = true }
+                    .clickable {
+                        val requireSensitivePin = com.example.security.AppSecurityLogic.shouldRequireSensitiveUnlock(
+                            config = securityConfig,
+                            area = com.example.security.SensitiveArea.RESET_SHOP_DATA,
+                            isSensitiveUnlocked = false,
+                            actorRole = currentUser?.role
+                        )
+                        if (requireSensitivePin) {
+                            showResetShopSensitiveGate = true
+                        } else {
+                            showResetShopConfirmDialog = true
+                        }
+                    }
                     .testTag("btn_reset_shop_data"),
                 shape = RoundedCornerShape(16.dp),
                 color = FlatDarkCard,
@@ -1571,7 +1853,10 @@ fun SettingsScreen(
             containerColor = FlatDarkCard,
             title = {
                 Text(
-                    "KhataWise · Version 1.0",
+                    com.example.util.AppVersionLogic.formatDisplayLabel(
+                        com.example.BuildConfig.VERSION_NAME,
+                        com.example.BuildConfig.VERSION_CODE
+                    ),
                     color = FlatTextPrimary,
                     fontWeight = FontWeight.Bold
                 )
@@ -1605,9 +1890,20 @@ fun SettingsScreen(
             onSyncAndLogout = {
                 showSignOutConfirmDialog = false
                 scope.launch {
-                    try {
+                    val syncResult = try {
                         com.example.PashuAaharApp.instance.firestoreSyncEngine.syncNow()
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        FirestoreSyncState.Error(e.localizedMessage ?: "Sync failed")
+                    }
+                    if (syncResult is FirestoreSyncState.Error) {
+                        val errMsg = if (isHindi) {
+                            "सिंक विफल रहा: ${syncResult.message}। स्थानीय डेटा सुरक्षित रखने के लिए लॉग आउट रोका गया।"
+                        } else {
+                            "Sync failed: ${syncResult.message}. Logout cancelled to protect unsynced data."
+                        }
+                        Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
                     repository.clearAllLocalDataAndSignOut()
                     val msg = if (isHindi) "सिंक और लॉग आउट हो गया।" else "Synced & logged out."
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
@@ -1636,7 +1932,7 @@ fun SettingsScreen(
                 showResetShopConfirmDialog = false
                 scope.launch {
                     repository.clearAllLocalDataAndSignOut()
-                    val msg = if (isHindi) "दुकान का डेटा रीसेट हो गया।" else "All shop data reset."
+                    val msg = if (isHindi) "इस डिवाइस का स्थानीय दुकान डेटा रीसेट हो गया।" else "Local shop data on this device has been cleared."
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     onSwitchUser()
                 }

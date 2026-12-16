@@ -38,9 +38,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
@@ -114,7 +114,9 @@ fun ReportsScreen(
     repository: CattleFeedRepository,
     currentUser: User?,
     onBack: (() -> Unit)? = null,
-    onNavigateToCollections: (() -> Unit)? = null
+    onNavigateToCollections: (() -> Unit)? = null,
+    onOpenAllReports: (() -> Unit)? = null,
+    onOpenGstSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -164,10 +166,11 @@ fun ReportsScreen(
     val productMap = remember(products) { products.associateBy { it.id } }
     val customerMap = remember(customers) { customers.associateBy { it.id } }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 -> Overview, 1 -> Profit View, 2 -> Customers
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 -> Overview, 1 -> Profit View, 2 -> Customers, 3 -> All reports
     var selectedPeriod by remember { mutableStateOf(ReportPeriod.MONTH) }
     var showExportAndBackupScreen by remember { mutableStateOf(false) }
     var activeExtraReport by remember { mutableStateOf<String?>(null) } // "GST", "STOCK", "EXPENSE"
+    var activeAllReport by remember { mutableStateOf<AllReportTarget?>(null) }
 
     var customStartMillis by remember {
         mutableLongStateOf(
@@ -533,6 +536,11 @@ fun ReportsScreen(
         return
     }
 
+    val extraPrefs = remember(context) { com.example.ui.settings.SettingsExtraPrefsStore(context) }
+    val shopHeader = remember(appSettings, extraPrefs) {
+        com.example.reports.ReportExportBuilders.buildShopHeader(appSettings, extraPrefs)
+    }
+
     when (activeExtraReport) {
         "GST" -> {
             GstReportScreen(
@@ -542,7 +550,11 @@ fun ReportsScreen(
                 filteredPurchases = filteredPurchases,
                 productsMap = productMap,
                 onBack = { activeExtraReport = null },
-                onSelectCustomDate = { showCustomDateDialog = true }
+                onSelectCustomDate = { showCustomDateDialog = true },
+                shopHeader = shopHeader,
+                onOpenGstSettings = onOpenGstSettings,
+                allSales = sales,
+                allPurchases = purchases
             )
             return
         }
@@ -551,7 +563,8 @@ fun ReportsScreen(
                 products = products,
                 purchases = rawPurchases,
                 invoices = purchases,
-                onBack = { activeExtraReport = null }
+                onBack = { activeExtraReport = null },
+                shopHeader = shopHeader
             )
             return
         }
@@ -564,10 +577,25 @@ fun ReportsScreen(
                 filterEndTime = filterEndTime,
                 onBack = { activeExtraReport = null },
                 onOpenStockReport = { activeExtraReport = "STOCK" },
-                onSelectCustomDate = { showCustomDateDialog = true }
+                onSelectCustomDate = { showCustomDateDialog = true },
+                shopHeader = shopHeader,
+                allPurchases = purchases,
+                allSales = sales
             )
             return
         }
+    }
+
+    val selectedAllReport = activeAllReport
+    if (selectedAllReport != null) {
+        AllReportsScreen(
+            repository = repository,
+            currentUser = currentUser,
+            onBack = { activeAllReport = null },
+            onOpenGstSettings = onOpenGstSettings,
+            initialReport = selectedAllReport
+        )
+        return
     }
 
     if (onBack != null) {
@@ -610,25 +638,60 @@ fun ReportsScreen(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = tr("Reports & Insights", "रिपोर्ट और विश्लेषण"),
+                    text = tr("Reports", "रिपोर्ट"),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.3).sp,
                     color = FlatTextPrimary
                 )
                 Text(
-                    text = tr("Profit, GST & export", "मुनाफा, GST और एक्सपोर्ट"),
+                    text = tr("Insights, PDF & CSV", "विश्लेषण, PDF और CSV"),
                     fontSize = 13.sp,
                     color = FlatTextSecondary
                 )
             }
+
+            val securityConfig by remember { com.example.security.AppSecurityPreferences.getInstance(context) }
+                .configFlow.collectAsState()
+            if (securityConfig.sensitiveLockEnabled &&
+                securityConfig.lockReports &&
+                (securityConfig.sensitivePinHash.isNotBlank() || securityConfig.sensitiveBiometricEnabled)
+            ) {
+                Surface(
+                    onClick = { com.example.KhataWiseApp.setSensitiveUnlocked(false) },
+                    shape = RoundedCornerShape(50),
+                    color = FlatDarkCard,
+                    border = BorderStroke(1.dp, FlatDarkBorder),
+                    modifier = Modifier.testTag("reports_lock_now_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Lock Reports",
+                            tint = RepGreen,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = tr("Lock", "लॉक"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = FlatTextPrimary
+                        )
+                    }
+                }
+            }
         }
 
-        // 3-Tab Row: Overview | Profit View | Customers
+        // 4-Tab Row: Overview | Profit view | Customers | All reports
         val tabs = listOf(
             Triple(0, tr("Overview", "सारांश"), "reports_tab_overview"),
-            Triple(1, tr("Profit view", "मुनाफा रिपोर्ट"), "reports_tab_profit"),
-            Triple(2, tr("Customers", "ग्राहक"), "reports_tab_insights")
+            Triple(1, tr("Profit view", "मुनाफा"), "reports_tab_profit"),
+            Triple(2, tr("Customers", "ग्राहक"), "reports_tab_insights"),
+            Triple(3, tr("All reports", "सभी रिपोर्ट"), "reports_tab_all_reports")
         )
 
         val pagerState = rememberPagerState(
@@ -644,8 +707,9 @@ fun ReportsScreen(
 
         val activeTab = pagerState.currentPage.coerceIn(0, tabs.size - 1)
 
-        TabRow(
+        ScrollableTabRow(
             selectedTabIndex = activeTab,
+            edgePadding = 12.dp,
             containerColor = FlatDarkBg,
             contentColor = RepGreen,
             indicator = { tabPositions ->
@@ -694,6 +758,16 @@ fun ReportsScreen(
                 .weight(1f),
             beyondViewportPageCount = 1
         ) { page ->
+            if (page == 3) {
+                AllReportsScreen(
+                    repository = repository,
+                    currentUser = currentUser,
+                    onBack = {},
+                    onOpenGstSettings = onOpenGstSettings,
+                    embeddedCatalogOnly = true,
+                    onSelectEmbeddedReport = { target -> activeAllReport = target }
+                )
+            } else {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -806,6 +880,7 @@ fun ReportsScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
             }
+            }
         }
     }
 }
@@ -853,8 +928,7 @@ private fun ReportsOverviewTab(
 
     val backupDateFormat = remember { SimpleDateFormat("d MMM, hh:mm a", Locale.getDefault()) }
     val effectiveBackupMillis = remember(lastSyncTimeMillis) {
-        if (lastSyncTimeMillis > 0L) lastSyncTimeMillis
-        else System.currentTimeMillis() - 5L * 24L * 60L * 60L * 1000L
+        if (lastSyncTimeMillis > 0L) lastSyncTimeMillis else 0L
     }
 
     Column(
@@ -1165,28 +1239,34 @@ private fun ReportsOverviewTab(
                         .fillMaxWidth()
                         .height(12.dp)
                         .clip(RoundedCornerShape(50))
+                        .background(FlatDarkBorder)
                 ) {
-                    val w1 = cashPct.coerceAtLeast(10).toFloat()
-                    val w2 = upiPct.coerceAtLeast(8).toFloat()
-                    val w3 = udhariPct.coerceAtLeast(8).toFloat()
-                    Box(
-                        modifier = Modifier
-                            .weight(w1)
-                            .fillMaxHeight()
-                            .background(RepGreen)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(w2)
-                            .fillMaxHeight()
-                            .background(RepBlue)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(w3)
-                            .fillMaxHeight()
-                            .background(RepRed)
-                    )
+                    if (paymentModesSum > BigDecimal.ZERO) {
+                        if (cashPct > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(cashPct.toFloat())
+                                    .fillMaxHeight()
+                                    .background(RepGreen)
+                            )
+                        }
+                        if (upiPct > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(upiPct.toFloat())
+                                    .fillMaxHeight()
+                                    .background(RepBlue)
+                            )
+                        }
+                        if (udhariPct > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(udhariPct.toFloat())
+                                    .fillMaxHeight()
+                                    .background(RepRed)
+                            )
+                        }
+                    }
                 }
 
                 // 3-Column Legend: Cash | UPI | Udhari
@@ -1274,7 +1354,11 @@ private fun ReportsOverviewTab(
                         color = FlatTextPrimary
                     )
                     Text(
-                        text = "Last backup ${backupDateFormat.format(Date(effectiveBackupMillis))}",
+                        text = if (effectiveBackupMillis > 0L) {
+                            "Last backup ${backupDateFormat.format(Date(effectiveBackupMillis))}"
+                        } else {
+                            tr("No backup yet", "अभी कोई बैकअप नहीं")
+                        },
                         fontSize = 12.5.sp,
                         color = FlatTextSecondary
                     )
@@ -1393,10 +1477,9 @@ private fun RevenueVsGrossProfitChartCard(
             }
         } else {
             val now = System.currentTimeMillis()
-            val dayMs = 24L * 60L * 60L * 1000L
             (4 downTo 0).map { offset ->
                 Triple(
-                    shortDayFormat.format(Date(now - offset * dayMs)),
+                    shortDayFormat.format(Date(ShopAnalytics.addCalendarDays(now, -offset))),
                     BigDecimal.ZERO,
                     BigDecimal.ZERO
                 )
@@ -1426,9 +1509,13 @@ private fun RevenueVsGrossProfitChartCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val maxRev = chartPoints.maxOfOrNull { it.second.toFloat() }?.coerceAtLeast(1f) ?: 1f
-            val maxProfit = chartPoints.maxOfOrNull { it.third.toFloat() }?.coerceAtLeast(1f) ?: 1f
+            val maxScale = remember(chartPoints) {
+                val maxRev = chartPoints.maxOfOrNull { it.second.toFloat() } ?: 0f
+                val maxProfit = chartPoints.maxOfOrNull { it.third.toFloat() } ?: 0f
+                maxOf(maxRev, maxProfit, 1f)
+            }
 
+            // §9.2: Single unified Revenue + Gross Profit chart on one shared Y-axis scale
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1437,27 +1524,29 @@ private fun RevenueVsGrossProfitChartCard(
             ) {
                 val count = chartPoints.size.coerceAtLeast(1)
                 val slotWidth = size.width / count
-                val barWidth = (slotWidth * 0.56f).coerceAtMost(44.dp.toPx())
-                val maxBarHeight = size.height * 0.85f
+                val barWidth = (slotWidth * 0.52f).coerceAtMost(42.dp.toPx())
+                val maxBarHeight = size.height * 0.88f
 
                 val linePoints = mutableListOf<Offset>()
 
                 chartPoints.forEachIndexed { idx, (_, rev, profit) ->
                     val centerX = slotWidth * idx + slotWidth / 2f
-                    val revRatio = if (rev > BigDecimal.ZERO) (rev.toFloat() / maxRev).coerceIn(0.22f, 1f) else 0.25f
+                    val revRatio = if (rev > BigDecimal.ZERO) (rev.toFloat() / maxScale).coerceIn(0.08f, 1f) else 0f
                     val barHeight = maxBarHeight * revRatio
                     val barTop = size.height - barHeight
 
-                    drawRoundRect(
-                        color = RepBarBlue,
-                        topLeft = Offset(centerX - barWidth / 2f, barTop),
-                        size = Size(barWidth, barHeight),
-                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                    )
+                    if (barHeight > 0f) {
+                        drawRoundRect(
+                            color = RepBarBlue,
+                            topLeft = Offset(centerX - barWidth / 2f, barTop),
+                            size = Size(barWidth, barHeight),
+                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                        )
+                    }
 
-                    val profitRatio = if (profit > BigDecimal.ZERO) (profit.toFloat() / maxProfit).coerceIn(0.35f, 0.95f) else 0.4f
-                    val lineY = size.height - (maxBarHeight * profitRatio) - 6.dp.toPx()
-                    linePoints.add(Offset(centerX, lineY.coerceIn(10.dp.toPx(), size.height - 16.dp.toPx())))
+                    val profitRatio = if (profit > BigDecimal.ZERO) (profit.toFloat() / maxScale).coerceIn(0.04f, 0.96f) else 0f
+                    val lineY = (size.height - maxBarHeight * profitRatio).coerceIn(10.dp.toPx(), size.height - 8.dp.toPx())
+                    linePoints.add(Offset(centerX, lineY))
                 }
 
                 if (linePoints.size >= 2) {
@@ -1471,7 +1560,7 @@ private fun RevenueVsGrossProfitChartCard(
                         path = path,
                         color = RepGreen,
                         style = Stroke(
-                            width = 3.dp.toPx(),
+                            width = 2.5.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
@@ -1481,14 +1570,14 @@ private fun RevenueVsGrossProfitChartCard(
                 linePoints.forEach { pt ->
                     drawCircle(
                         color = Color.White,
-                        radius = 5.5.dp.toPx(),
+                        radius = 4.5.dp.toPx(),
                         center = pt
                     )
                     drawCircle(
                         color = RepGreen,
-                        radius = 5.5.dp.toPx(),
+                        radius = 4.5.dp.toPx(),
                         center = pt,
-                        style = Stroke(width = 2.5.dp.toPx())
+                        style = Stroke(width = 2.dp.toPx())
                     )
                 }
             }

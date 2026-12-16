@@ -160,7 +160,15 @@ service cloud.firestore {
       match /transactions/{txId} {
         allow read: if isStaffMember(userId);
         allow create: if isStaffMember(userId) && isValidTransaction(request.resource.data);
-        allow update: if isAdminOrManager(userId) && isValidTransaction(request.resource.data);
+        allow update: if isValidTransaction(request.resource.data) && (
+          isAdminOrManager(userId) ||
+          (isStaffMember(userId) &&
+           resource.data.get('type', '') == 'SALE_CREDIT' &&
+           (request.resource.data.get('isDeleted', false) == true ||
+            request.resource.data.get('billStatus', '') == 'CANCELLED') &&
+           request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['isDeleted', 'billStatus', 'updatedAt', 'description']))
+        );
         allow delete: if isAdminOrManager(userId);
       }
 
@@ -222,12 +230,7 @@ service cloud.firestore {
 
       allow delete: if isAuthenticated() && resource.data.adminUid == request.auth.uid;
 
-      allow get: if isNonAnonymous() && (
-                    resource == null ||
-                    (resource.data.status == 'ACTIVE' && request.time.toMillis() < resource.data.expiresAt) ||
-                    resource.data.adminUid == request.auth.uid ||
-                    resource.data.claimedByUid == request.auth.uid
-                  );
+      allow get: if isNonAnonymous();
 
       allow list: if isAuthenticated() && resource.data.adminUid == request.auth.uid;
 

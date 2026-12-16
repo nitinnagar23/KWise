@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -287,6 +289,7 @@ fun QuickAddCustomerDialog(
     val dupBannerText = if (isDark) Color(0xFFF5BE4F) else Color(0xFFB45309)
 
     var name by remember { mutableStateOf("") }
+    var relationPrefix by remember { mutableStateOf("S/o") }
     var fatherName by remember { mutableStateOf("") }
     val phoneEntries = remember {
         mutableStateListOf(TaggedMobileNumber(number = "", tag = "Self"))
@@ -405,11 +408,16 @@ fun QuickAddCustomerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 14.dp, vertical = 18.dp),
             shape = RoundedCornerShape(24.dp),
             color = FlatDarkCard,
@@ -511,8 +519,13 @@ fun QuickAddCustomerDialog(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            val quickGuardianLabel = when (relationPrefix) {
+                                "W/o" -> tr("Husband's name", "पति का नाम")
+                                "C/o" -> tr("Care of (C/o)", "केयर ऑफ (C/o)")
+                                else -> tr("Father's name", "पिता का नाम")
+                            }
                             Text(
-                                text = tr("Father's name", "पिता का नाम"),
+                                text = quickGuardianLabel,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = FlatTextSecondary,
@@ -524,7 +537,7 @@ fun QuickAddCustomerDialog(
                                 onValueChange = { fatherName = it },
                                 placeholder = {
                                     Text(
-                                        tr("Father's name", "पिता का नाम"),
+                                        quickGuardianLabel,
                                         color = FlatTextMuted,
                                         fontSize = 14.sp,
                                         maxLines = 1,
@@ -545,6 +558,38 @@ fun QuickAddCustomerDialog(
                                     .fillMaxWidth()
                                     .testTag("add_customer_father_input")
                             )
+                        }
+                    }
+
+                    // Compact relation prefix selector (S/o, W/o, D/o, C/o)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tr("Relation:", "संबंध:"),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = FlatTextSecondary
+                        )
+                        com.example.ui.components.RELATION_PREFIX_OPTIONS.forEach { prefix ->
+                            val selected = relationPrefix == prefix
+                            Surface(
+                                onClick = { relationPrefix = prefix },
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) DialogBrandGreen else FlatDarkBg,
+                                border = if (selected) null else BorderStroke(1.dp, FlatDarkBorder),
+                                modifier = Modifier.testTag("quick_add_relation_prefix_$prefix")
+                            ) {
+                                Text(
+                                    text = prefix,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) Color.White else FlatTextPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
 
@@ -600,7 +645,8 @@ fun QuickAddCustomerDialog(
 
                                     DropdownMenu(
                                         expanded = tagExpanded,
-                                        onDismissRequest = { tagExpanded = false }
+                                        onDismissRequest = { tagExpanded = false },
+                                        containerColor = FlatDarkCard
                                     ) {
                                         availableTags.forEach { tagOption ->
                                             DropdownMenuItem(
@@ -1053,7 +1099,7 @@ fun QuickAddCustomerDialog(
 
                     Button(
                         onClick = {
-                            val trimmedName = name.trim()
+                            val trimmedName = com.example.ui.components.normalizeDisplayName(name)
                             if (trimmedName.isBlank()) return@Button
                             val validPhones = phoneEntries
                                 .map { it.copy(number = it.number.trim()) }
@@ -1067,15 +1113,16 @@ fun QuickAddCustomerDialog(
                                 notes = notesInput.trim()
                             )
 
-                            val normalizedVillage = village.trim().replace(Regex("\\s+"), " ")
+                            val normalizedVillage = com.example.ui.components.normalizeDisplayName(village)
                             val canonicalVillage = savedVillageEntries
                                 .firstOrNull { it.first.equals(normalizedVillage, ignoreCase = true) }
                                 ?.first ?: normalizedVillage
+                            val encodedGuardian = com.example.ui.components.encodeRelationName(relationPrefix, fatherName)
 
                             onCustomerAdded(
                                 Customer(
                                     name = trimmedName,
-                                    fatherName = fatherName.trim(),
+                                    fatherName = encodedGuardian,
                                     phone = primaryPhone,
                                     phonesJson = metaJson,
                                     village = canonicalVillage,

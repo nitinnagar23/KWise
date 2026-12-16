@@ -339,12 +339,10 @@ fun StaffManagementScreen(
     }
 
     fun generateFreshPairingCode(showToast: Boolean) {
-        val randomPin = PairingRepository.generateSecurePairingCode()
-        generatedLocalCode = randomPin
-        pairingRemainingSeconds = 600L
         scope.launch {
             val adminUid = resolveAuthenticatedAdminUid()
             if (adminUid == null) {
+                pairingRemainingSeconds = 0L
                 if (showToast) {
                     Toast.makeText(
                         context,
@@ -355,17 +353,21 @@ fun StaffManagementScreen(
                 return@launch
             }
             try {
-                activePairingToken = pairingRepo.generatePairingCode(
+                val token = pairingRepo.generatePairingCode(
                     adminUid = adminUid,
                     storeName = shopName,
                     storeAddress = shopAddress,
                     storePhone = shopPhone,
                     assignedRole = pairingAssignedRole
                 )
+                activePairingToken = token
+                generatedLocalCode = token.code
+                pairingRemainingSeconds = ((token.expiresAt - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
                 if (showToast) {
                     Toast.makeText(context, "New 10-minute pairing code generated", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
+                pairingRemainingSeconds = 0L
                 if (showToast) {
                     Toast.makeText(
                         context,
@@ -430,18 +432,54 @@ fun StaffManagementScreen(
     )
 
     // Full-screen Staff details & approval view
+    var staffPinError by remember(selectedStaffForDetails?.id) { mutableStateOf<String?>(null) }
     val detailTarget = selectedStaffForDetails
     if (detailTarget != null) {
+        val currentPinReqMsg = tr("Please enter your current (last) 4-digit PIN first.", "कृपया पहले अपना वर्तमान (पिछला) 4-अंकीय पिन दर्ज करें।")
+        val currentPinWrongMsg = tr("Current (last) PIN is incorrect.", "वर्तमान (पिछला) पिन गलत है।")
+        val unauthorizedResetMsg = tr("Only Admin can reset a Manager or Staff PIN without the old PIN.", "केवल एडमिन ही पुराने पिन के बिना मैनेजर या स्टाफ का पिन रीसेट कर सकता है।")
+        val invalidPinMsg = tr("Please enter a valid 4-digit PIN.", "कृपया 4 अंकों का मान्य पिन दर्ज करें।")
+
         StaffDetailsApprovalScreen(
             staff = detailTarget,
-            onSaveAndApprove = { customName, newRole, newPin, _, isActiveFlag ->
+            currentUser = currentUser,
+            pinErrorMessage = staffPinError,
+            onSaveAndApprove = { customName, newRole, currentPinInput, newPin, _, isActiveFlag ->
                 scope.launch {
                     val existingDbUser = allUsers.find { it.id == detailTarget.id }
                     val userId = existingDbUser?.id ?: detailTarget.id.ifBlank { UUID.randomUUID().toString() }
-                    val newPinHash = when {
-                        newPin.length == 4 -> SecurityUtils.hashPin(newPin)
-                        existingDbUser != null -> existingDbUser.pinHash
-                        else -> ""
+
+                    val newPinHash = if (newPin.isNotBlank()) {
+                        val validation = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            com.example.security.AppSecurityLogic.validateUserPinChange(
+                                actorRole = currentUser?.role,
+                                actorId = currentUser?.id.orEmpty(),
+                                targetUserId = userId,
+                                targetRole = existingDbUser?.role ?: detailTarget.role,
+                                targetExistingPinHash = existingDbUser?.pinHash.orEmpty(),
+                                currentPinInput = currentPinInput,
+                                newPin = newPin,
+                                confirmPin = newPin,
+                                verifyPinFn = { plain, hash -> SecurityUtils.verifyPin(plain, hash) }
+                            )
+                        }
+                        if (validation is com.example.security.PinChangeValidationResult.Error) {
+                            staffPinError = when (validation.reason) {
+                                com.example.security.PinValidationError.CURRENT_PIN_REQUIRED -> currentPinReqMsg
+                                com.example.security.PinValidationError.CURRENT_PIN_INCORRECT -> currentPinWrongMsg
+                                com.example.security.PinValidationError.UNAUTHORIZED_RESET -> unauthorizedResetMsg
+                                else -> invalidPinMsg
+                            }
+                            return@launch
+                        }
+                        staffPinError = null
+                        SecurityUtils.resetLockout(userId, context)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            SecurityUtils.hashPin(newPin)
+                        }
+                    } else {
+                        staffPinError = null
+                        existingDbUser?.pinHash.orEmpty()
                     }
 
                     // Keep track of original registered name if custom name was set
@@ -970,7 +1008,14 @@ fun StaffManagementScreen(
                         selectedRole = pairingAssignedRole,
                         remainingSeconds = pairingRemainingSeconds,
                         pairedDevices = pairedDevices,
-                        onSelectRole = { role -> pairingAssignedRole = role },
+                        onSelectRole = { role ->
+                            if (pairingAssignedRole != role) {
+                                pairingAssignedRole = role
+                                if (activePairingToken != null) {
+                                    generateFreshPairingCode(showToast = false)
+                                }
+                            }
+                        },
                         onGenerateNewCode = {
                             generateFreshPairingCode(showToast = true)
                         },
@@ -1129,6 +1174,10 @@ fun StaffManagementScreen(
                             addStaffError = requiredNameErr
                             return@Button
                         }
+                        if (newStaffPin.isNotEmpty() && newStaffPin.length != 4) {
+                            addStaffError = "PIN must be 4 digits or left blank"
+                            return@Button
+                        }
                         scope.launch {
                             val user = User(
                                 id = UUID.randomUUID().toString(),
@@ -1136,7 +1185,7 @@ fun StaffManagementScreen(
                                 email = "",
                                 deviceInfo = "",
                                 role = newStaffRole,
-                                pinHash = if (newStaffPin.isNotEmpty()) SecurityUtils.hashPin(newStaffPin) else "",
+                                pinHash = if (newStaffPin.length == 4) SecurityUtils.hashPin(newStaffPin) else "",
                                 isActive = true,
                                 isDeleted = false,
                                 syncStatus = SyncStatus.PENDING

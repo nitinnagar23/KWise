@@ -58,6 +58,14 @@ import com.example.model.Product
 import com.example.model.PurchaseEntry
 import com.example.model.PurchaseInvoice
 import com.example.model.SaleEntry
+import com.example.reports.ReportCsvSpec
+import com.example.reports.ReportExportBuilders
+import com.example.reports.ReportPdfSpec
+import com.example.reports.ReportShopHeaderInfo
+import com.example.reports.ReportsDataEngine
+import com.example.reports.PdfColumnAlign
+import com.example.reports.PdfColumnSpec
+import com.example.reports.PdfSummaryBox
 import com.example.ui.cashbook.CashbookEntry
 import com.example.ui.cashbook.CashbookManualPrefs
 import com.example.ui.cashbook.ExpenseCategoryStore
@@ -76,6 +84,7 @@ import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
 import com.example.util.CurrencyUtils
 import com.example.util.tr
+import androidx.compose.material3.MaterialTheme
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
@@ -98,6 +107,53 @@ enum class ExtraReportPeriod(val labelEn: String, val labelHi: String) {
     CUSTOM("Custom", "कस्टम")
 }
 
+private fun resolveExtraReportRange(
+    period: ExtraReportPeriod,
+    fallbackStart: Long,
+    fallbackEnd: Long,
+    fallbackLabel: String
+): Triple<Long, Long, String> {
+    if (period == ExtraReportPeriod.CUSTOM) {
+        return Triple(fallbackStart, fallbackEnd, fallbackLabel)
+    }
+    val fmt = SimpleDateFormat("d MMM yyyy", Locale.ENGLISH)
+    val startCal = java.util.Calendar.getInstance()
+    val endCal = java.util.Calendar.getInstance()
+    when (period) {
+        ExtraReportPeriod.THIS_MONTH -> {
+            startCal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        ExtraReportPeriod.LAST_MONTH -> {
+            startCal.add(java.util.Calendar.MONTH, -1)
+            startCal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+            endCal.timeInMillis = startCal.timeInMillis
+            endCal.set(java.util.Calendar.DAY_OF_MONTH, endCal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH))
+        }
+        ExtraReportPeriod.THIS_QUARTER -> {
+            val qStartMonth = (startCal.get(java.util.Calendar.MONTH) / 3) * 3
+            startCal.set(java.util.Calendar.MONTH, qStartMonth)
+            startCal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        ExtraReportPeriod.THIS_YEAR -> {
+            startCal.set(java.util.Calendar.MONTH, java.util.Calendar.JANUARY)
+            startCal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        ExtraReportPeriod.CUSTOM -> Unit
+    }
+    startCal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+    startCal.set(java.util.Calendar.MINUTE, 0)
+    startCal.set(java.util.Calendar.SECOND, 0)
+    startCal.set(java.util.Calendar.MILLISECOND, 0)
+
+    endCal.set(java.util.Calendar.HOUR_OF_DAY, 23)
+    endCal.set(java.util.Calendar.MINUTE, 59)
+    endCal.set(java.util.Calendar.SECOND, 59)
+    endCal.set(java.util.Calendar.MILLISECOND, 999)
+
+    val label = "${fmt.format(Date(startCal.timeInMillis))} – ${fmt.format(Date(endCal.timeInMillis))}"
+    return Triple(startCal.timeInMillis, endCal.timeInMillis, label)
+}
+
 // ============================================================================
 // PAGE 13: GST report screen
 // ============================================================================
@@ -109,32 +165,54 @@ fun GstReportScreen(
     filteredPurchases: List<PurchaseInvoice>,
     productsMap: Map<String, Product>,
     onBack: () -> Unit,
-    onSelectCustomDate: () -> Unit
+    onSelectCustomDate: () -> Unit,
+    shopHeader: ReportShopHeaderInfo = ReportShopHeaderInfo("KhataWise Store", "", ""),
+    onOpenGstSettings: (() -> Unit)? = null,
+    allSales: List<SaleEntry>? = null,
+    allPurchases: List<PurchaseInvoice>? = null
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val exportController = rememberReportExportController()
 
     var selectedPeriod by remember { mutableStateOf(ExtraReportPeriod.THIS_MONTH) }
 
-    val groupedBills = remember(filteredSales) {
+    val (rangeStart, rangeEnd, activePeriodText) = remember(selectedPeriod, periodDateRangeText) {
+        resolveExtraReportRange(selectedPeriod, 0L, Long.MAX_VALUE, periodDateRangeText)
+    }
+
+    val effectiveSales = remember(selectedPeriod, filteredSales, allSales, rangeStart, rangeEnd) {
+        val base = if (selectedPeriod == ExtraReportPeriod.CUSTOM || allSales == null) {
+            filteredSales
+        } else {
+            allSales.filter { !it.isDeleted && it.billStatus != "CANCELLED" && it.date in rangeStart..rangeEnd }
+        }
+        base.filter { !it.isDeleted && it.billStatus != "CANCELLED" }
+    }
+
+    val effectivePurchases = remember(selectedPeriod, filteredPurchases, allPurchases, rangeStart, rangeEnd) {
+        if (selectedPeriod == ExtraReportPeriod.CUSTOM || allPurchases == null) {
+            filteredPurchases.filter { !it.isDeleted }
+        } else {
+            allPurchases.filter { !it.isDeleted && it.date in rangeStart..rangeEnd }
+        }
+    }
+
+    val groupedBills = remember(effectiveSales) {
         com.example.model.groupSalesIntoBills(
-            filteredSales.filter { !it.isDeleted && it.billStatus != "CANCELLED" },
+            effectiveSales,
             descending = true
         )
     }
 
     // Partition sales into 5% HSN 2309 (branded/bagged feed) vs Nil rated (loose/unbranded)
-    val (taxable2309, nilRatedAmount) = remember(filteredSales, productsMap) {
+    val (taxable2309, nilRatedAmount) = remember(effectiveSales, productsMap) {
         var hsn2309 = BigDecimal.ZERO
         var nilRated = BigDecimal.ZERO
-        filteredSales.forEach { sale ->
+        effectiveSales.forEach { sale ->
             val rev = sale.totalSalePrice.max(BigDecimal.ZERO)
             val prod = productsMap[sale.productId]
-            val pName = prod?.feedName ?: ""
-            val isNil = prod?.isLooseOnly == true ||
-                pName.contains("Gud", ignoreCase = true) ||
-                pName.contains("Salt", ignoreCase = true)
-            if (isNil) {
+            if (ReportExportBuilders.isNilRatedFeedProduct(prod)) {
                 nilRated = nilRated.add(rev)
             } else {
                 hsn2309 = hsn2309.add(rev)
@@ -158,43 +236,57 @@ fun GstReportScreen(
         cgstCollected.add(sgstCollected)
     }
 
-    val inputTaxOnPurchases = remember(filteredPurchases) {
-        val totalPurchaseVal = filteredPurchases.fold(BigDecimal.ZERO) { acc, inv ->
-            acc.add(inv.totalInvoiceCost)
-        }
-        totalPurchaseVal.multiply(BigDecimal("0.038")).setScale(0, RoundingMode.HALF_UP)
-    }
+    // Purchase GST breakup is not separately entered on purchase invoices; do not fabricate a 3.8% credit
+    val inputTaxOnPurchases = BigDecimal.ZERO
 
     val netGstPayable = remember(totalGstCollected, inputTaxOnPurchases) {
         totalGstCollected.subtract(inputTaxOnPurchases).max(BigDecimal.ZERO)
     }
 
+    val isGstinConfigured = gstinNumber.trim().isNotBlank()
     val effectiveGstin = gstinNumber.trim().ifBlank { "Not configured" }
 
     Scaffold(
         containerColor = FlatDarkBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            ExportBottomBar(
-                onExportCsv = {
-                    sharePlainReport(
+            ReportFixedBottomExportBar(
+                leftLabel = "Excel / CSV",
+                rightLabel = "PDF",
+                enabled = effectiveSales.isNotEmpty() || effectivePurchases.isNotEmpty(),
+                controller = exportController,
+                onLeftClick = {
+                    exportController.exportCsv(
                         context = context,
-                        title = "GST Report ($periodDateRangeText)",
-                        body = buildString {
-                            appendLine("GSTIN: $effectiveGstin")
-                            appendLine("Taxable Sales: ${CurrencyUtils.formatInr(totalTaxableSales)} (${groupedBills.size} bills)")
-                            appendLine("GST Collected: ${CurrencyUtils.formatInr(totalGstCollected)} (CGST ${CurrencyUtils.formatInr(cgstCollected)}, SGST ${CurrencyUtils.formatInr(sgstCollected)})")
-                            appendLine("Input Tax on Purchases: ${CurrencyUtils.formatInr(inputTaxOnPurchases)} (${filteredPurchases.size} supplier bills)")
-                            appendLine("Net GST Payable: ${CurrencyUtils.formatInr(netGstPayable)}")
-                        }
-                    )
+                        subject = "GST report ($activePeriodText)"
+                    ) {
+                        Result.success(
+                            ReportExportBuilders.buildGstReportCsv(
+                                gstin = gstinNumber,
+                                periodDateRangeText = activePeriodText,
+                                filteredSales = effectiveSales,
+                                filteredPurchases = effectivePurchases,
+                                productsMap = productsMap
+                            )
+                        )
+                    }
                 },
-                onExportPdf = {
-                    sharePlainReport(
+                onRightClick = {
+                    exportController.exportPdf(
                         context = context,
-                        title = "GST Report PDF ($periodDateRangeText)",
-                        body = "GST Report ($effectiveGstin) — Net GST Payable: ${CurrencyUtils.formatInr(netGstPayable)}"
-                    )
+                        subject = "GST report ($activePeriodText)"
+                    ) {
+                        Result.success(
+                            ReportExportBuilders.buildGstReportPdf(
+                                shop = shopHeader,
+                                gstin = gstinNumber,
+                                periodDateRangeText = activePeriodText,
+                                filteredSales = effectiveSales,
+                                filteredPurchases = effectivePurchases,
+                                productsMap = productsMap
+                            )
+                        )
+                    }
                 }
             )
         }
@@ -218,7 +310,7 @@ fun GstReportScreen(
                         color = FlatDarkCard,
                         border = BorderStroke(1.dp, FlatDarkBorder),
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(44.dp)
                             .testTag("gst_report_back_btn")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -231,18 +323,36 @@ fun GstReportScreen(
                         }
                     }
 
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = tr("GST report", "GST रिपोर्ट"),
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             color = FlatTextPrimary
                         )
-                        Text(
-                            text = "GSTR-1 & 3B summary · GSTIN $effectiveGstin",
-                            fontSize = 12.5.sp,
-                            color = FlatTextSecondary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "GSTR-1 & 3B · GSTIN $effectiveGstin",
+                                fontSize = 12.5.sp,
+                                color = FlatTextSecondary
+                            )
+                            if (!isGstinConfigured && onOpenGstSettings != null) {
+                                Text(
+                                    text = tr("Set up →", "सेटअप करें →"),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RepExtraGreen,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onOpenGstSettings() }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("gst_setup_settings_link")
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -283,7 +393,7 @@ fun GstReportScreen(
             // 3. Date range subtitle
             item {
                 Text(
-                    text = periodDateRangeText,
+                    text = activePeriodText,
                     fontSize = 13.sp,
                     color = FlatTextSecondary
                 )
@@ -319,7 +429,7 @@ fun GstReportScreen(
                                 color = FlatTextPrimary
                             )
                             Text(
-                                text = "${groupedBills.size} bills",
+                                text = ReportsDataEngine.formatBillCount(groupedBills.size),
                                 fontSize = 12.5.sp,
                                 color = FlatTextSecondary
                             )
@@ -391,8 +501,8 @@ fun GstReportScreen(
                                 color = FlatTextPrimary
                             )
                             Text(
-                                text = "${filteredPurchases.size} supplier bills",
-                                fontSize = 12.5.sp,
+                                text = tr("Not recorded (${effectivePurchases.size} bills)", "दर्ज नहीं (${effectivePurchases.size} बिल)"),
+                                fontSize = 12.sp,
                                 color = FlatTextSecondary
                             )
                         }
@@ -655,10 +765,12 @@ fun StockReportScreen(
     products: List<Product>,
     purchases: List<PurchaseEntry>,
     invoices: List<PurchaseInvoice>,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    shopHeader: ReportShopHeaderInfo = ReportShopHeaderInfo("KhataWise Store", "", "")
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val exportController = rememberReportExportController()
 
     var selectedFilter by remember { mutableStateOf(InventoryFilter.ALL) }
 
@@ -748,25 +860,37 @@ fun StockReportScreen(
         containerColor = FlatDarkBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            ExportBottomBar(
-                onExportCsv = {
-                    sharePlainReport(
+            ReportFixedBottomExportBar(
+                leftLabel = "Excel / CSV",
+                rightLabel = "PDF",
+                enabled = filteredProducts.isNotEmpty(),
+                controller = exportController,
+                onLeftClick = {
+                    exportController.exportCsv(
                         context = context,
-                        title = "Stock Valuation Report",
-                        body = buildString {
-                            appendLine("Items: ${products.size}")
-                            appendLine("Cost Value: ${CurrencyUtils.formatInr(totalCostValue)}")
-                            appendLine("Selling Value: ${CurrencyUtils.formatInr(totalSellingValue)}")
-                            appendLine("Potential Profit: ${CurrencyUtils.formatInr(potentialProfit)} ($marginPct% margin)")
-                        }
-                    )
+                        subject = "Stock report"
+                    ) {
+                        Result.success(
+                            ReportExportBuilders.buildStockReportCsv(
+                                products = filteredProducts,
+                                metaMap = metaMap
+                            )
+                        )
+                    }
                 },
-                onExportPdf = {
-                    sharePlainReport(
+                onRightClick = {
+                    exportController.exportPdf(
                         context = context,
-                        title = "Stock Report PDF",
-                        body = "Stock Report — Cost: ${CurrencyUtils.formatInr(totalCostValue)} | Selling: ${CurrencyUtils.formatInr(totalSellingValue)}"
-                    )
+                        subject = "Stock report"
+                    ) {
+                        Result.success(
+                            ReportExportBuilders.buildStockReportPdf(
+                                shop = shopHeader,
+                                products = filteredProducts,
+                                metaMap = metaMap
+                            )
+                        )
+                    }
                 }
             )
         }
@@ -977,7 +1101,7 @@ fun StockReportScreen(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = FlatTextSecondary,
-                                modifier = Modifier.weight(1.4f)
+                                modifier = Modifier.weight(1.35f)
                             )
                             Text(
                                 text = "STOCK",
@@ -993,7 +1117,7 @@ fun StockReportScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = FlatTextSecondary,
                                 textAlign = TextAlign.End,
-                                modifier = Modifier.weight(0.85f)
+                                modifier = Modifier.weight(0.95f)
                             )
                             Text(
                                 text = "SELL",
@@ -1001,7 +1125,7 @@ fun StockReportScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = FlatTextSecondary,
                                 textAlign = TextAlign.End,
-                                modifier = Modifier.weight(0.85f)
+                                modifier = Modifier.weight(0.95f)
                             )
                         }
 
@@ -1069,28 +1193,38 @@ fun StockReportScreen(
                                         .padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1.4f)) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1.35f)
+                                            .padding(end = 6.dp)
+                                    ) {
                                         Text(
                                             text = formatProductCardTitle(prod),
                                             fontSize = 14.sp,
+                                            lineHeight = 18.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = FlatTextPrimary,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = rateSub,
                                             fontSize = 11.5.sp,
-                                            color = FlatTextSecondary
+                                            color = FlatTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
 
                                     Text(
                                         text = formatProductQuantityLabel(prod),
-                                        fontSize = 13.sp,
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = stockColor,
                                         textAlign = TextAlign.End,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                         modifier = Modifier.weight(0.75f)
                                     )
 
@@ -1100,7 +1234,10 @@ fun StockReportScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = FlatTextPrimary,
                                         textAlign = TextAlign.End,
-                                        modifier = Modifier.weight(0.85f)
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        modifier = Modifier.weight(0.95f)
                                     )
 
                                     Text(
@@ -1109,7 +1246,10 @@ fun StockReportScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = FlatTextPrimary,
                                         textAlign = TextAlign.End,
-                                        modifier = Modifier.weight(0.85f)
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        modifier = Modifier.weight(0.95f)
                                     )
                                 }
                             }
@@ -1125,32 +1265,43 @@ fun StockReportScreen(
                                 if (isEmpty()) append("0 bags")
                             }
 
+                            // §9.3: Pack count sits on its own line under Total so Cost/Selling totals never clip
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = tr("Total", "कुल"),
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FlatTextPrimary,
-                                    modifier = Modifier.weight(1.2f)
-                                )
-                                Text(
-                                    text = totalStockLabel,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FlatTextSecondary,
-                                    textAlign = TextAlign.End,
-                                    modifier = Modifier.weight(0.95f)
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1.6f)
+                                        .padding(end = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = tr("Total", "कुल"),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlatTextPrimary
+                                    )
+                                    Text(
+                                        text = totalStockLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = FlatTextSecondary,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+                                    )
+                                }
                                 Text(
                                     text = CurrencyUtils.formatInr(sumFilteredCost),
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = FlatTextPrimary,
                                     textAlign = TextAlign.End,
-                                    modifier = Modifier.weight(0.85f)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                    modifier = Modifier.weight(1.2f)
                                 )
                                 Text(
                                     text = CurrencyUtils.formatInr(sumFilteredSell),
@@ -1158,7 +1309,10 @@ fun StockReportScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = RepExtraGreen,
                                     textAlign = TextAlign.End,
-                                    modifier = Modifier.weight(0.85f)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                    modifier = Modifier.weight(1.2f)
                                 )
                             }
                         }
@@ -1191,16 +1345,41 @@ fun ExpenseReportScreen(
     filterEndTime: Long,
     onBack: () -> Unit,
     onOpenStockReport: () -> Unit,
-    onSelectCustomDate: () -> Unit
+    onSelectCustomDate: () -> Unit,
+    shopHeader: ReportShopHeaderInfo = ReportShopHeaderInfo("KhataWise Store", "", ""),
+    allPurchases: List<PurchaseInvoice>? = null,
+    allSales: List<SaleEntry>? = null
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val exportController = rememberReportExportController()
 
     var selectedPeriod by remember { mutableStateOf(ExtraReportPeriod.THIS_MONTH) }
 
-    val manualEntries = remember(filterStartTime, filterEndTime) {
+    val (activeStart, activeEnd, activePeriodText) = remember(selectedPeriod, filterStartTime, filterEndTime, periodDateRangeText) {
+        resolveExtraReportRange(selectedPeriod, filterStartTime, filterEndTime, periodDateRangeText)
+    }
+
+    val effectivePurchases = remember(selectedPeriod, filteredPurchases, allPurchases, activeStart, activeEnd) {
+        if (selectedPeriod == ExtraReportPeriod.CUSTOM || allPurchases == null) {
+            filteredPurchases.filter { !it.isDeleted }
+        } else {
+            allPurchases.filter { !it.isDeleted && it.date in activeStart..activeEnd }
+        }
+    }
+
+    val effectiveRevenue = remember(selectedPeriod, totalRevenue, allSales, activeStart, activeEnd) {
+        if (selectedPeriod == ExtraReportPeriod.CUSTOM || allSales == null) {
+            totalRevenue
+        } else {
+            allSales.filter { !it.isDeleted && it.billStatus != "CANCELLED" && it.date in activeStart..activeEnd }
+                .fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalSalePrice.max(BigDecimal.ZERO)) }
+        }
+    }
+
+    val manualEntries = remember(activeStart, activeEnd) {
         CashbookManualPrefs.loadManualEntries(context)
-            .filter { !it.isCashIn && it.isExpense && it.date in filterStartTime..filterEndTime }
+            .filter { !it.isCashIn && it.isExpense && it.date in activeStart..activeEnd }
     }
 
     val categories = remember {
@@ -1208,12 +1387,12 @@ fun ExpenseReportScreen(
     }
 
     // Build combined expense entries from manual cashbook expenses + purchase invoice freight/hamali
-    val allExpenseEntries = remember(manualEntries, filteredPurchases) {
+    val allExpenseEntries = remember(manualEntries, effectivePurchases) {
         val list = mutableListOf<CashbookEntry>()
         list.addAll(manualEntries)
 
         val dateFmt = SimpleDateFormat("d MMM", Locale.ENGLISH)
-        filteredPurchases.forEach { inv ->
+        effectivePurchases.forEach { inv ->
             if (inv.gaadiKiraya > BigDecimal.ZERO) {
                 list.add(
                     CashbookEntry(
@@ -1260,9 +1439,9 @@ fun ExpenseReportScreen(
         nonStockLossEntries.fold(BigDecimal.ZERO) { acc, e -> acc.add(e.amount) }
     }
 
-    val pctOfSales = remember(totalExpenses, totalRevenue) {
-        if (totalRevenue > BigDecimal.ZERO) {
-            totalExpenses.multiply(BigDecimal(100)).divide(totalRevenue, 1, RoundingMode.HALF_UP)
+    val pctOfSales = remember(totalExpenses, effectiveRevenue) {
+        if (effectiveRevenue > BigDecimal.ZERO) {
+            totalExpenses.multiply(BigDecimal(100)).divide(effectiveRevenue, 1, RoundingMode.HALF_UP)
         } else {
             BigDecimal.ZERO
         }
@@ -1277,16 +1456,40 @@ fun ExpenseReportScreen(
 
     val categoryBreakdowns = remember(nonStockLossEntries, categories, totalExpenses) {
         val regularCats = categories.filter { !it.isSystem }
-        regularCats.map { cat ->
-            val amt = nonStockLossEntries.filter { e ->
+        val matchedIds = mutableSetOf<String>()
+        val breakdowns = regularCats.map { cat ->
+            val matching = nonStockLossEntries.filter { e ->
                 e.title.equals(cat.name, ignoreCase = true) ||
                     (cat.name.startsWith("Labour") && e.title.startsWith("Labour", ignoreCase = true))
-            }.fold(BigDecimal.ZERO) { acc, e -> acc.add(e.amount) }
+            }
+            matching.forEach { matchedIds.add(it.id) }
+            val amt = matching.fold(BigDecimal.ZERO) { acc, e -> acc.add(e.amount) }
             val pct = if (totalExpenses > BigDecimal.ZERO) {
                 amt.multiply(BigDecimal(100)).divide(totalExpenses, 0, RoundingMode.HALF_UP).toInt()
             } else 0
             CategoryBreakdown(cat.name, cat.colorHex, amt, pct)
-        }.sortedByDescending { it.amount }
+        }.toMutableList()
+
+        // Ensure unmatched / custom / "Other" expenses are included so BY CATEGORY sums to 100%
+        val unmatched = nonStockLossEntries.filter { it.id !in matchedIds }
+        if (unmatched.isNotEmpty()) {
+            val otherAmt = unmatched.fold(BigDecimal.ZERO) { acc, e -> acc.add(e.amount) }
+            val existingOtherIdx = breakdowns.indexOfFirst { it.name.equals("Other", ignoreCase = true) }
+            if (existingOtherIdx >= 0) {
+                val cur = breakdowns[existingOtherIdx]
+                val combined = cur.amount.add(otherAmt)
+                val pct = if (totalExpenses > BigDecimal.ZERO) {
+                    combined.multiply(BigDecimal(100)).divide(totalExpenses, 0, RoundingMode.HALF_UP).toInt()
+                } else 0
+                breakdowns[existingOtherIdx] = cur.copy(amount = combined, pct = pct)
+            } else {
+                val pct = if (totalExpenses > BigDecimal.ZERO) {
+                    otherAmt.multiply(BigDecimal(100)).divide(totalExpenses, 0, RoundingMode.HALF_UP).toInt()
+                } else 0
+                breakdowns.add(CategoryBreakdown("Other", 0xFF64748B, otherAmt, pct))
+            }
+        }
+        breakdowns.sortedByDescending { it.amount }
     }
 
     val biggestCategory = categoryBreakdowns.firstOrNull { it.amount > BigDecimal.ZERO }
@@ -1296,25 +1499,70 @@ fun ExpenseReportScreen(
         containerColor = FlatDarkBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            ExportBottomBar(
-                onExportCsv = {
-                    sharePlainReport(
+            ReportFixedBottomExportBar(
+                leftLabel = "Excel / CSV",
+                rightLabel = "PDF",
+                enabled = nonStockLossEntries.isNotEmpty(),
+                controller = exportController,
+                onLeftClick = {
+                    exportController.exportCsv(
                         context = context,
-                        title = "Expense Report ($periodDateRangeText)",
-                        body = buildString {
-                            appendLine("Total Expenses: ${CurrencyUtils.formatInr(totalExpenses)} ($pctOfSales% of sales)")
-                            categoryBreakdowns.forEach { cb ->
-                                appendLine("${cb.name}: ${CurrencyUtils.formatInr(cb.amount)} (${cb.pct}%)")
-                            }
-                        }
-                    )
+                        subject = "Expense report ($activePeriodText)"
+                    ) {
+                        val dateTag = ReportsDataEngine.sanitizeFileToken(activePeriodText.replace("–", "-"), "Report")
+                        val fileName = ReportsDataEngine.buildReportFileName("Expenses", dateTag, "csv")
+                        Result.success(
+                            ReportCsvSpec(
+                                fileName = fileName,
+                                headers = listOf("Date", "Category", "Details", "Amount"),
+                                rows = nonStockLossEntries.map { e ->
+                                    listOf(
+                                        ReportsDataEngine.formatDateDisplay(e.date),
+                                        e.title,
+                                        e.subtitle,
+                                        ReportsDataEngine.formatPlainCsvAmount(e.amount)
+                                    )
+                                },
+                                totalRow = listOf("Total", "", "", ReportsDataEngine.formatPlainCsvAmount(totalExpenses))
+                            )
+                        )
+                    }
                 },
-                onExportPdf = {
-                    sharePlainReport(
+                onRightClick = {
+                    exportController.exportPdf(
                         context = context,
-                        title = "Expense Report PDF ($periodDateRangeText)",
-                        body = "Expense Report — Total: ${CurrencyUtils.formatInr(totalExpenses)}"
-                    )
+                        subject = "Expense report ($activePeriodText)"
+                    ) {
+                        val dateTag = ReportsDataEngine.sanitizeFileToken(activePeriodText.replace("–", "-"), "Report")
+                        val fileName = ReportsDataEngine.buildReportFileName("Expenses", dateTag, "pdf")
+                        Result.success(
+                            ReportPdfSpec(
+                                fileName = fileName,
+                                shop = shopHeader,
+                                reportTitle = "Expense report",
+                                periodText = activePeriodText,
+                                summaryBoxes = listOf(
+                                    PdfSummaryBox("Total expenses", CurrencyUtils.formatInr(totalExpenses), "$pctOfSales% of sales"),
+                                    PdfSummaryBox("Biggest", biggestCategory?.name ?: "—", biggestCategory?.let { "${CurrencyUtils.formatInr(it.amount)} · ${it.pct}%" } ?: "")
+                                ),
+                                columns = listOf(
+                                    PdfColumnSpec("Date", 1.15f, PdfColumnAlign.LEFT),
+                                    PdfColumnSpec("Category", 1.75f, PdfColumnAlign.LEFT),
+                                    PdfColumnSpec("Details", 2.2f, PdfColumnAlign.LEFT),
+                                    PdfColumnSpec("Amount", 1.1f, PdfColumnAlign.RIGHT, boldValues = true)
+                                ),
+                                rows = nonStockLossEntries.map { e ->
+                                    listOf(
+                                        ReportsDataEngine.formatDateDisplay(e.date),
+                                        e.title,
+                                        e.subtitle,
+                                        CurrencyUtils.formatInr(e.amount)
+                                    )
+                                },
+                                totalRow = listOf("Total", "", "${nonStockLossEntries.size} entries", CurrencyUtils.formatInr(totalExpenses))
+                            )
+                        )
+                    }
                 }
             )
         }
@@ -1403,7 +1651,7 @@ fun ExpenseReportScreen(
             // 3. Date Range Text
             item {
                 Text(
-                    text = periodDateRangeText,
+                    text = activePeriodText,
                     fontSize = 13.sp,
                     color = FlatTextSecondary
                 )
@@ -1752,9 +2000,9 @@ private fun sharePlainReport(context: Context, title: String, body: String) {
         putExtra(Intent.EXTRA_SUBJECT, title)
         putExtra(Intent.EXTRA_TEXT, "$title\n\n$body")
     }
-    try {
-        context.startActivity(Intent.createChooser(sendIntent, title))
-    } catch (_: Exception) {
-        Toast.makeText(context, title, Toast.LENGTH_SHORT).show()
-    }
+    com.example.util.safeStartActivity(
+        context,
+        Intent.createChooser(sendIntent, title),
+        "No app found to share report"
+    )
 }

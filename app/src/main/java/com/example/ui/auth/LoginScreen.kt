@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -101,7 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 @Composable
 fun LoginScreen(
     repository: CattleFeedRepository,
-    onLoginSuccess: () -> Unit,
+    onLoginSuccess: (launchSetupWizard: Boolean) -> Unit,
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -162,6 +165,12 @@ fun LoginScreen(
     var newOwnerName by remember { mutableStateOf("") }
     var newAdminPin by remember { mutableStateOf("") }
 
+    // Fresh Admin Login shop selection / registration flow state
+    var freshAdminUser by remember { mutableStateOf<FirebaseUser?>(null) }
+    var freshAdminStep by remember { mutableStateOf<AdminFreshLoginStep>(AdminFreshLoginStep.Checking) }
+    var isCompletingAdminChoice by remember { mutableStateOf(false) }
+    var freshAdminError by remember { mutableStateOf<String?>(null) }
+
     var isHandlingPostAuth by remember { mutableStateOf(false) }
 
     val enterAllEightDigitsMsg = tr(
@@ -173,16 +182,36 @@ fun LoginScreen(
         isPairingMode = false
         pairingErrorMessage = null
     }
-    BackHandler(enabled = !isPairingMode && onBack != null && !showPinUnlockDialog) {
+    BackHandler(enabled = !isPairingMode && onBack != null && !showPinUnlockDialog && freshAdminUser == null) {
         onBack?.invoke()
     }
 
-    fun handleGoogleAuthSuccess(firebaseUser: FirebaseUser) {
-        if (isHandlingPostAuth) return
-        isHandlingPostAuth = true
-        isAuthenticating = true
-        authError = null
-        statusMessage = "Opening store register..."
+    fun startFreshAdminShopLookup(firebaseUser: FirebaseUser) {
+        val lookupUid = firebaseUser.uid
+        freshAdminUser = firebaseUser
+        freshAdminStep = AdminFreshLoginStep.Checking
+        freshAdminError = null
+        isCompletingAdminChoice = false
+        isAuthenticating = false
+        isHandlingPostAuth = false
+        statusMessage = null
+
+        scope.launch {
+            val outcome = com.example.PashuAaharApp.instance.firestoreSyncEngine.lookupRegisteredShopsForAdmin(
+                adminUid = lookupUid,
+                accountEmail = firebaseUser.email.orEmpty(),
+                accountDisplayName = firebaseUser.displayName.orEmpty()
+            )
+            if (freshAdminUser?.uid == lookupUid) {
+                freshAdminStep = AdminFreshLoginLogic.stepFromLookupOutcome(outcome)
+            }
+        }
+    }
+
+    fun openConfirmedRegisteredShop(firebaseUser: FirebaseUser, shop: RegisteredShopInfo) {
+        if (isCompletingAdminChoice) return
+        isCompletingAdminChoice = true
+        freshAdminError = null
 
         scope.launch {
             try {
@@ -190,11 +219,10 @@ fun LoginScreen(
                     val existingLocalUsers = repository.getActiveUsersList()
                     val matchedUser = existingLocalUsers.find {
                         it.id == firebaseUser.uid ||
-                            (!firebaseUser.email.isNullOrBlank() && it.email.equals(firebaseUser.email, ignoreCase = true)) ||
-                            (!firebaseUser.displayName.isNullOrBlank() && it.name.equals(firebaseUser.displayName, ignoreCase = true))
+                            (!firebaseUser.email.isNullOrBlank() && it.email.equals(firebaseUser.email, ignoreCase = true))
                     }
-
-                    val resolvedName = matchedUser?.name?.takeIf { it.isNotBlank() }
+                    val resolvedName = shop.ownerName.takeIf { it.isNotBlank() }
+                        ?: matchedUser?.name?.takeIf { it.isNotBlank() }
                         ?: firebaseUser.displayName?.takeIf { it.isNotBlank() }
                         ?: firebaseUser.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
                         ?: "Store Admin"
@@ -202,10 +230,10 @@ fun LoginScreen(
                     val adminUser = User(
                         id = firebaseUser.uid,
                         name = resolvedName,
-                        email = firebaseUser.email ?: (matchedUser?.email ?: ""),
-                        phone = firebaseUser.phoneNumber ?: (matchedUser?.phone ?: ""),
+                        email = firebaseUser.email ?: shop.accountEmail,
+                        phone = firebaseUser.phoneNumber ?: shop.shopPhone,
                         deviceInfo = deviceModelName,
-                        role = matchedUser?.role ?: Role.ADMINISTRATOR,
+                        role = Role.ADMINISTRATOR,
                         pinHash = matchedUser?.pinHash ?: "",
                         isActive = true,
                         isDeleted = false,
@@ -214,20 +242,130 @@ fun LoginScreen(
 
                     val persisted = repository.insertUser(adminUser)
                     repository.setActiveUser(persisted.id)
+                    repository.updateStoreProfile(
+                        shopName = shop.shopName,
+                        shopAddress = shop.shopAddress,
+                        shopPhone = shop.shopPhone,
+                        shopGstin = shop.shopGstin,
+                        shopUpiId = shop.shopUpiId,
+                        watchThreshold = java.math.BigDecimal.valueOf(shop.watchThreshold),
+                        criticalThreshold = java.math.BigDecimal.valueOf(shop.criticalThreshold),
+                        actor = persisted,
+                        performedByRole = Role.ADMINISTRATOR
+                    )
+                    com.example.ui.onboarding.OnboardingPreferences.setSetupCompleted(context, true)
 
-                    com.example.PashuAaharApp.instance.firestoreSyncEngine.startRealtimeListeners(firebaseUser.uid)
-                    com.example.PashuAaharApp.instance.firestoreSyncEngine.triggerSync()
+                    val syncEngine = com.example.PashuAaharApp.instance.firestoreSyncEngine
+                    syncEngine.startRealtimeListeners(firebaseUser.uid)
+                    syncEngine.triggerSync()
 
                     persisted
                 }
 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Welcome, ${savedUser.name}!", Toast.LENGTH_SHORT).show()
-                    onLoginSuccess()
+                    Toast.makeText(context, "Opened ${shop.shopName}", Toast.LENGTH_SHORT).show()
+                    freshAdminUser = null
+                    isCompletingAdminChoice = false
+                    onLoginSuccess(false)
+                }
+            } catch (e: Exception) {
+                freshAdminError = e.localizedMessage ?: "Failed to open registered shop."
+                isCompletingAdminChoice = false
+            }
+        }
+    }
+
+    fun startRegisterNewShopForAdmin(firebaseUser: FirebaseUser) {
+        if (isCompletingAdminChoice) return
+        isCompletingAdminChoice = true
+        freshAdminError = null
+
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                    com.example.PashuAaharApp.instance.firestoreSyncEngine.stopRealtimeListeners()
+                    com.example.ui.onboarding.OnboardingPreferences.clearAll(context)
+                    repository.resetLocalShopProfileForNewRegistration()
+
+                    val resolvedName = firebaseUser.displayName?.takeIf { it.isNotBlank() }
+                        ?: firebaseUser.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                        ?: "Store Admin"
+
+                    val adminUser = User(
+                        id = firebaseUser.uid,
+                        name = resolvedName,
+                        email = firebaseUser.email.orEmpty(),
+                        phone = firebaseUser.phoneNumber.orEmpty(),
+                        deviceInfo = deviceModelName,
+                        role = Role.ADMINISTRATOR,
+                        pinHash = "",
+                        isActive = true,
+                        isDeleted = false,
+                        syncStatus = SyncStatus.SYNCED
+                    )
+
+                    val persisted = repository.insertUser(adminUser)
+                    repository.setActiveUser(persisted.id)
+                }
+
+                withContext(Dispatchers.Main) {
+                    freshAdminUser = null
+                    isCompletingAdminChoice = false
+                    onLoginSuccess(true)
+                }
+            } catch (e: Exception) {
+                freshAdminError = e.localizedMessage ?: "Failed to start new shop registration."
+                isCompletingAdminChoice = false
+            }
+        }
+    }
+
+    fun switchGoogleAccountFromFreshLogin() {
+        com.example.PashuAaharApp.instance.firestoreSyncEngine.stopRealtimeListeners()
+        GoogleAuthManager.signOut(
+            context = context,
+            credentialManager = credentialManager,
+            onSignOutComplete = {
+                freshAdminUser = null
+                freshAdminError = null
+                freshAdminStep = AdminFreshLoginStep.Checking
+                isCompletingAdminChoice = false
+                isAuthenticating = false
+                isHandlingPostAuth = false
+            },
+            scope = scope
+        )
+    }
+
+    fun handleGoogleAuthSuccess(firebaseUser: FirebaseUser) {
+        if (isHandlingPostAuth) return
+        isHandlingPostAuth = true
+        isAuthenticating = true
+        authError = null
+        statusMessage = "Checking your Admin ID..."
+
+        scope.launch {
+            try {
+                val localActive = withContext(Dispatchers.IO) { repository.getActiveUser() }
+                val isSameActiveAdminAlreadyConfigured = localActive != null &&
+                    localActive.id == firebaseUser.uid &&
+                    com.example.ui.onboarding.OnboardingPreferences.isSetupCompleted(context)
+
+                if (isSameActiveAdminAlreadyConfigured) {
+                    withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                        com.example.PashuAaharApp.instance.firestoreSyncEngine.startRealtimeListeners(firebaseUser.uid)
+                        com.example.PashuAaharApp.instance.firestoreSyncEngine.triggerSync()
+                    }
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "Welcome, ${localActive.name}!", Toast.LENGTH_SHORT).show()
+                        onLoginSuccess(false)
+                    }
+                } else {
+                    // Fresh Admin Login: look up registered shops in Firestore and show options
+                    startFreshAdminShopLookup(firebaseUser)
                 }
             } catch (e: Exception) {
                 authError = "Sign-in error: ${e.message}"
-            } finally {
                 isHandlingPostAuth = false
                 isAuthenticating = false
                 statusMessage = null
@@ -238,14 +376,54 @@ fun LoginScreen(
     LaunchedEffect(Unit) {
         if (onBack != null) return@LaunchedEffect
         val localActive = repository.getActiveUser()
+        // If a persisted local session already exists, MainViewModel.sessionState handles it directly
+        // without calling onLoginSuccess (which would bypass AppOpeningLockScreen).
         if (localActive != null) {
-            onLoginSuccess()
             return@LaunchedEffect
         }
         val currentUser = GoogleAuthManager.currentUser.value
         if (currentUser != null) {
-            handleGoogleAuthSuccess(currentUser)
+            startFreshAdminShopLookup(currentUser)
         }
+    }
+
+    // Fresh Admin Login flow: Shop Found (Option A Read-Only Preview + Confirm / Option B Register New)
+    // or No Shop Registered (Notice + Option A Register New)
+    val activeFreshAdmin = freshAdminUser
+    if (activeFreshAdmin != null) {
+        AdminFreshLoginScreen(
+            accountDisplayName = activeFreshAdmin.displayName.orEmpty(),
+            accountEmail = activeFreshAdmin.email.orEmpty(),
+            step = freshAdminStep,
+            isSubmitting = isCompletingAdminChoice,
+            errorMessage = freshAdminError,
+            onSelectRegisteredShop = { selected ->
+                freshAdminError = null
+                freshAdminStep = AdminFreshLoginLogic.selectShopForReadOnlyReview(freshAdminStep, selected)
+            },
+            onConfirmOpenRegisteredShop = { confirmedShop ->
+                openConfirmedRegisteredShop(activeFreshAdmin, confirmedShop)
+            },
+            onRegisterNewShop = {
+                startRegisterNewShopForAdmin(activeFreshAdmin)
+            },
+            onRetryLookup = {
+                startFreshAdminShopLookup(activeFreshAdmin)
+            },
+            onNavigateBackStep = {
+                freshAdminError = null
+                val previous = AdminFreshLoginLogic.navigateBack(freshAdminStep)
+                if (previous != null) {
+                    freshAdminStep = previous
+                } else {
+                    switchGoogleAccountFromFreshLogin()
+                }
+            },
+            onSwitchGoogleAccount = {
+                switchGoogleAccountFromFreshLogin()
+            }
+        )
+        return
     }
 
     // Screen 5: Full-screen PIN Unlock view (Login · PIN unlock.pdf)
@@ -256,7 +434,7 @@ fun LoginScreen(
             shopName = shopName,
             onUnlockSuccess = {
                 showPinUnlockDialog = false
-                onLoginSuccess()
+                onLoginSuccess(false)
             },
             onDismiss = { showPinUnlockDialog = false }
         )
@@ -314,7 +492,7 @@ fun LoginScreen(
                                 }
                                 waitingApprovalToken = null
                                 pendingShopConfirmationToken = null
-                                onLoginSuccess()
+                                onLoginSuccess(false)
                             }
                         }
                     }
@@ -360,13 +538,26 @@ fun LoginScreen(
                             approvedSnapshot.getBoolean("isActive") != false
                         if (isApproved) {
                             withContext(Dispatchers.IO) {
+                                val assignedRole = if (activeWaitingToken.assignedRole == "MANAGER") Role.MANAGER else Role.STAFF
+                                val approvedStaff = User(
+                                    id = gUser.uid,
+                                    name = gUser.displayName ?: staffDisplayName.ifBlank { "Counter Staff" },
+                                    email = gUser.email ?: staffEmail,
+                                    deviceInfo = deviceModelName,
+                                    role = assignedRole,
+                                    pinHash = "",
+                                    isActive = true,
+                                    isDeleted = false,
+                                    syncStatus = SyncStatus.SYNCED
+                                )
+                                repository.insertUser(approvedStaff)
                                 repository.setActiveUser(gUser.uid)
                                 com.example.PashuAaharApp.instance.firestoreSyncEngine.startRealtimeListeners(activeWaitingToken.adminUid)
                                 com.example.PashuAaharApp.instance.firestoreSyncEngine.triggerSync()
                             }
                             waitingApprovalToken = null
                             pendingShopConfirmationToken = null
-                            onLoginSuccess()
+                            onLoginSuccess(false)
                         } else {
                             Toast.makeText(
                                 context,
@@ -376,11 +567,11 @@ fun LoginScreen(
                         }
                     }
                 } else {
-                    waitingApprovalToken = null
-                    pendingShopConfirmationToken = null
-                    if (allUsers.isNotEmpty()) {
-                        onLoginSuccess()
-                    }
+                    Toast.makeText(
+                        context,
+                        "Sign in online and wait for store admin approval before entering the shop.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             },
             onCancelRequest = {
@@ -497,6 +688,9 @@ fun LoginScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -1241,7 +1435,7 @@ fun LoginScreen(
                             repository.setActiveUser(user.id)
 
                             showNewStoreDialog = false
-                            onLoginSuccess()
+                            onLoginSuccess(false)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -1327,27 +1521,12 @@ private suspend fun claimDeviceWithCode(
 
         result.onSuccess { token ->
             withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                val assignedRole = if (token.assignedRole == "MANAGER") Role.MANAGER else Role.STAFF
-                val staffMember = User(
-                    id = staffUser.uid,
-                    name = staffUser.displayName ?: "Counter Staff",
-                    email = email,
-                    deviceInfo = deviceInfo,
-                    role = assignedRole,
-                    pinHash = "",
-                    isActive = true,
-                    isDeleted = false,
-                    syncStatus = SyncStatus.SYNCED
-                )
-
                 repo.savePairedStore(
                     storeAdminUid = token.adminUid,
                     shopName = token.storeName,
                     shopAddress = token.storeAddress,
                     shopPhone = token.storePhone
                 )
-
-                repo.insertUser(staffMember)
             }
 
             withContext(Dispatchers.Main) {

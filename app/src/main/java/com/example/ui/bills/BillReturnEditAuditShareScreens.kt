@@ -212,10 +212,18 @@ fun BillReturnFlowScreen(
         }
     }
 
+    val existingBillMeta = remember(shortBillNo, primarySale.customerId, primarySale.id) {
+        com.example.ui.billing.BillExtraMetaStore.load(
+            context = context,
+            billNumber = shortBillNo,
+            customerId = primarySale.customerId,
+            anySaleId = primarySale.id
+        )
+    }
     var returnChargesToo by remember { mutableStateOf(false) }
     val reasonOptions = listOf("Wrong item", "Damaged", "Changed mind", "Other")
     var selectedReasonChip by remember { mutableStateOf("Wrong item") }
-    var noteInput by remember { mutableStateOf("Customer asked for 1 bag only") }
+    var noteInput by remember { mutableStateOf("") }
 
     // Compute total return value across selected items
     val itemsReturnValue = siblingItems.fold(BigDecimal.ZERO) { acc, s ->
@@ -236,8 +244,12 @@ fun BillReturnFlowScreen(
             acc
         }
     }
-    val extraChargesTotal = BigDecimal("300") // Ladaan ₹100 + Delivery ₹200 optional charges
-    val totalReturnValue = if (returnChargesToo) itemsReturnValue.add(extraChargesTotal) else itemsReturnValue
+    val extraChargesTotal = existingBillMeta?.shippingRupees?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
+    val totalReturnValue = if (returnChargesToo && extraChargesTotal > BigDecimal.ZERO) {
+        itemsReturnValue.add(extraChargesTotal)
+    } else {
+        itemsReturnValue
+    }
 
     // Step 2 states
     var settlementMode by remember { mutableStateOf(ReturnSettlementMode.REDUCE_UDHARI) }
@@ -277,9 +289,11 @@ fun BillReturnFlowScreen(
     } else {
         "${firstReturnedUnits.stripTrailingZeros().toPlainString()} kg"
     }
-    val currentStockBags = if (firstSelectedProd != null && firstSelectedProd.kgPerBag > BigDecimal.ONE) {
+    val currentStockBags = if (firstSelectedProd != null && !firstSelectedProd.isLooseOnly && firstSelectedProd.kgPerBag > BigDecimal.ONE) {
         firstSelectedProd.currentStockKg.divide(firstSelectedProd.kgPerBag, 0, RoundingMode.DOWN).toInt().coerceAtLeast(0)
-    } else 18
+    } else {
+        firstSelectedProd?.currentStockKg?.setScale(0, RoundingMode.DOWN)?.toInt()?.coerceAtLeast(0) ?: 0
+    }
     val afterStockBags = if (putBackInStock) currentStockBags + firstReturnedUnits.toInt() else currentStockBags
 
     val switchColors = SwitchDefaults.colors(
@@ -590,58 +604,52 @@ fun BillReturnFlowScreen(
                         }
                     }
 
-                    // Extra Charges & "Return charges too" Card
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = KwSurface,
-                        border = BorderStroke(1.dp, BCardBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                    // Extra Charges & "Return charges too" Card (only when actual charges exist on this bill)
+                    if (extraChargesTotal > BigDecimal.ZERO) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = KwSurface,
+                            border = BorderStroke(1.dp, BCardBorder)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("Labour · Ladaan", fontSize = 13.5.sp, color = BSubtleText)
-                                Text("₹100", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = BNavyText)
-                            }
-                            HorizontalDivider(color = kw(0xFFF1F5F9))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Delivery charge", fontSize = 13.5.sp, color = BSubtleText)
-                                Text("₹200", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = BNavyText)
-                            }
-                            HorizontalDivider(color = kw(0xFFF1F5F9))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = tr("Return charges too", "चार्ज भी वापस करें"),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = BNavyText
-                                    )
-                                    Text(
-                                        text = tr("Off keeps the charges on the bill", "बंद रखने पर चार्ज बिल में जुड़े रहेंगे"),
-                                        fontSize = 12.5.sp,
-                                        color = BSubtleText
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(tr("Extra / Delivery charges", "अतिरिक्त / डिलीवरी चार्ज"), fontSize = 13.5.sp, color = BSubtleText)
+                                    Text(CurrencyUtils.formatInr(extraChargesTotal), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = BNavyText)
+                                }
+                                HorizontalDivider(color = kw(0xFFF1F5F9))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tr("Return charges too", "चार्ज भी वापस करें"),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = BNavyText
+                                        )
+                                        Text(
+                                            text = tr("Off keeps the charges on the bill", "बंद रखने पर चार्ज बिल में जुड़े रहेंगे"),
+                                            fontSize = 12.5.sp,
+                                            color = BSubtleText
+                                        )
+                                    }
+                                    Switch(
+                                        checked = returnChargesToo,
+                                        onCheckedChange = { returnChargesToo = it },
+                                        colors = switchColors
                                     )
                                 }
-                                Switch(
-                                    checked = returnChargesToo,
-                                    onCheckedChange = { returnChargesToo = it },
-                                    colors = switchColors
-                                )
                             }
                         }
                     }
@@ -695,6 +703,7 @@ fun BillReturnFlowScreen(
                         BasicTextField(
                             value = noteInput,
                             onValueChange = { noteInput = it },
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                             textStyle = TextStyle(
                                 fontSize = 14.5.sp,
                                 color = BNavyText
@@ -1123,9 +1132,15 @@ fun BillReturnFlowScreen(
                             Text(tr("Back", "पीछे"), fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
 
+                        val signInFirstReturnMsg = tr("Please sign in first", "कृपया पहले लॉग इन करें")
+                        val unableToReturnMsg = tr("Unable to process return", "वापसी दर्ज नहीं हो सकी")
                         Button(
                             onClick = {
-                                val actor = currentUser ?: User(id = "admin", name = "Admin", role = Role.ADMINISTRATOR, pinHash = "")
+                                val actor = currentUser
+                                if (actor == null) {
+                                    Toast.makeText(context, signInFirstReturnMsg, Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
                                 val combinedReason = buildString {
                                     append(selectedReasonChip)
                                     if (noteInput.isNotBlank()) append(" — ${noteInput.trim()}")
@@ -1136,36 +1151,44 @@ fun BillReturnFlowScreen(
                                     ReturnSettlementMode.SPLIT -> "Split (Udhari −${CurrencyUtils.formatInr(udhariReductionAmount)}, Refund ${CurrencyUtils.formatInr(refundCashAmount)})"
                                 }
                                 scope.launch {
-                                    var remainingCashRefund = refundCashAmount
-                                    siblingItems.forEach { s ->
-                                        if (selectedForReturn[s.id] == true) {
-                                            val p = productMap[s.productId]
-                                            val isBag = p != null && !p.isLooseOnly && p.kgPerBag > BigDecimal.ONE && s.quantityKg >= p.kgPerBag
-                                            val units = returnUnitsMap[s.id] ?: BigDecimal.ONE
-                                            val retKg = if (isBag && p != null) units.multiply(p.kgPerBag).min(s.quantityKg) else units.min(s.quantityKg)
-                                            val itemCashRefund = remainingCashRefund.min(s.paidAmount).max(BigDecimal.ZERO)
-                                            remainingCashRefund = remainingCashRefund.subtract(itemCashRefund).max(BigDecimal.ZERO)
-                                            repository.returnSaleItems(
-                                                saleId = s.id,
-                                                returnKg = retKg,
-                                                reason = combinedReason,
-                                                performedBy = actor,
-                                                putBackInStock = putBackInStock,
-                                                settlementSummary = settlementLabel,
-                                                cashRefunded = itemCashRefund
+                                    try {
+                                        var remainingCashRefund = refundCashAmount
+                                        siblingItems.forEach { s ->
+                                            if (selectedForReturn[s.id] == true) {
+                                                val p = productMap[s.productId]
+                                                val isBag = p != null && !p.isLooseOnly && p.kgPerBag > BigDecimal.ONE && s.quantityKg >= p.kgPerBag
+                                                val units = returnUnitsMap[s.id] ?: BigDecimal.ONE
+                                                val retKg = if (isBag && p != null) units.multiply(p.kgPerBag).min(s.quantityKg) else units.min(s.quantityKg)
+                                                val itemCashRefund = remainingCashRefund.min(s.paidAmount).max(BigDecimal.ZERO)
+                                                remainingCashRefund = remainingCashRefund.subtract(itemCashRefund).max(BigDecimal.ZERO)
+                                                repository.returnSaleItems(
+                                                    saleId = s.id,
+                                                    returnKg = retKg,
+                                                    reason = combinedReason,
+                                                    performedBy = actor,
+                                                    putBackInStock = putBackInStock,
+                                                    settlementSummary = settlementLabel,
+                                                    cashRefunded = itemCashRefund
+                                                )
+                                            }
+                                        }
+                                        // Record Cashbook cash-out if money was refunded
+                                        if (refundCashAmount > BigDecimal.ZERO) {
+                                            recordCashbookRefundEntry(
+                                                context = context,
+                                                billNo = shortBillNo,
+                                                customerName = customerName,
+                                                amount = refundCashAmount
                                             )
                                         }
+                                        currentStep = 3
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            e.message ?: unableToReturnMsg,
+                                            Toast.LENGTH_LONG
+                                        ).show()
                                     }
-                                    // Record Cashbook cash-out if money was refunded
-                                    if (refundCashAmount > BigDecimal.ZERO) {
-                                        recordCashbookRefundEntry(
-                                            context = context,
-                                            billNo = shortBillNo,
-                                            customerName = customerName,
-                                            amount = refundCashAmount
-                                        )
-                                    }
-                                    currentStep = 3
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -1504,11 +1527,26 @@ fun EditBillFlowScreen(
 
     var showAddProductDialog by remember { mutableStateOf(false) }
 
-    // Extra charges (Optional)
-    var ladaanChargeText by remember { mutableStateOf("100") }
+    val existingEditMeta = remember(shortBillNo, primarySale.customerId, primarySale.id) {
+        com.example.ui.billing.BillExtraMetaStore.load(
+            context = context,
+            billNumber = shortBillNo,
+            customerId = primarySale.customerId,
+            anySaleId = primarySale.id
+        )
+    }
+    val initialExtraCharges = remember(existingEditMeta) {
+        existingEditMeta?.shippingRupees?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
+    }
+    // Extra charges (Optional, loaded from actual bill metadata)
+    var ladaanChargeText by remember { mutableStateOf("") }
     var utaarChargeText by remember { mutableStateOf("") }
     var deliveryLabelText by remember { mutableStateOf("Delivery") }
-    var deliveryChargeText by remember { mutableStateOf("200") }
+    var deliveryChargeText by remember(initialExtraCharges) {
+        mutableStateOf(
+            if (initialExtraCharges > BigDecimal.ZERO) initialExtraCharges.stripTrailingZeros().toPlainString() else ""
+        )
+    }
 
     val extraChargesTotal = remember(ladaanChargeText, utaarChargeText, deliveryChargeText) {
         val l = ladaanChargeText.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
@@ -1516,7 +1554,6 @@ fun EditBillFlowScreen(
         val d = deliveryChargeText.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
         l.add(u).add(d)
     }
-    val initialExtraCharges = remember { BigDecimal("300") }
 
     val originalItemsSubtotal = remember(siblingItems) {
         siblingItems.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalSalePrice) }
@@ -1537,7 +1574,7 @@ fun EditBillFlowScreen(
 
     val reasonChips = listOf("Quantity changed", "Rate changed", "Wrong item", "Other")
     var selectedReasonChip by remember { mutableStateOf("Quantity changed") }
-    var customReasonNote by remember { mutableStateOf("Customer asked for 1 kg extra") }
+    var customReasonNote by remember { mutableStateOf("") }
 
     val savedToast = tr("Bill updated & saved in audit log", "बिल अपडेट किया गया")
 
@@ -1852,6 +1889,7 @@ fun EditBillFlowScreen(
                                             }
                                         },
                                         singleLine = true,
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         textStyle = TextStyle(
                                             fontSize = 15.5.sp,
@@ -1938,6 +1976,7 @@ fun EditBillFlowScreen(
                                 value = ladaanChargeText,
                                 onValueChange = { if (it.isEmpty() || it.all(Char::isDigit)) ladaanChargeText = it },
                                 singleLine = true,
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 textStyle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = BNavyText),
                                 modifier = Modifier.fillMaxWidth()
@@ -1968,6 +2007,7 @@ fun EditBillFlowScreen(
                                     value = utaarChargeText,
                                     onValueChange = { if (it.isEmpty() || it.all(Char::isDigit)) utaarChargeText = it },
                                     singleLine = true,
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     textStyle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = BNavyText),
                                     modifier = Modifier.fillMaxWidth()
@@ -1993,6 +2033,7 @@ fun EditBillFlowScreen(
                         value = deliveryLabelText,
                         onValueChange = { deliveryLabelText = it },
                         singleLine = true,
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                         textStyle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = BNavyText),
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp)
                     )
@@ -2014,6 +2055,7 @@ fun EditBillFlowScreen(
                             value = deliveryChargeText,
                             onValueChange = { if (it.isEmpty() || it.all(Char::isDigit)) deliveryChargeText = it },
                             singleLine = true,
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             textStyle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = BNavyText),
                             modifier = Modifier.fillMaxWidth()
@@ -2159,6 +2201,7 @@ fun EditBillFlowScreen(
                 BasicTextField(
                     value = customReasonNote,
                     onValueChange = { customReasonNote = it },
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                     textStyle = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = BNavyText),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2193,52 +2236,77 @@ fun EditBillFlowScreen(
                     Text(tr("Cancel", "रद्द करें"), fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
 
+                val signInFirstEditMsg = tr("Please sign in first", "कृपया पहले लॉग इन करें")
+                val unableToUpdateBillMsg = tr("Unable to update bill", "बिल अपडेट नहीं हो सका")
                 Button(
                     onClick = {
-                        val actor = currentUser ?: User(id = "admin", name = "Admin", role = Role.ADMINISTRATOR, pinHash = "")
+                        val actor = currentUser
+                        if (actor == null) {
+                            Toast.makeText(context, signInFirstEditMsg, Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         val finalReason = customReasonNote.trim().ifBlank { selectedReasonChip }
                         scope.launch {
-                            editableLines.forEach { line ->
-                                val unitRate = line.unitRateText.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: line.originalUnitRate
-                                val newQtyKg = if (line.isBagUnit) {
-                                    line.currentUnits.multiply(line.product.kgPerBag)
-                                } else {
-                                    line.currentUnits
-                                }
-                                val newPricePerKg = if (line.isBagUnit && line.product.kgPerBag > BigDecimal.ZERO) {
-                                    unitRate.divide(line.product.kgPerBag, 4, RoundingMode.HALF_UP)
-                                } else {
-                                    unitRate
-                                }
+                            try {
+                                editableLines.forEach { line ->
+                                    val unitRate = line.unitRateText.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: line.originalUnitRate
+                                    val newQtyKg = if (line.isBagUnit) {
+                                        line.currentUnits.multiply(line.product.kgPerBag)
+                                    } else {
+                                        line.currentUnits
+                                    }
+                                    val newPricePerKg = if (line.isBagUnit && line.product.kgPerBag > BigDecimal.ZERO) {
+                                        unitRate.divide(line.product.kgPerBag, 4, RoundingMode.HALF_UP)
+                                    } else {
+                                        unitRate
+                                    }
 
-                                if (line.saleId != null) {
-                                    val existingSale = siblingItems.find { it.id == line.saleId }
-                                    if (existingSale != null &&
-                                        (existingSale.quantityKg.compareTo(newQtyKg) != 0 ||
-                                            existingSale.pricePerKgAtSale.compareTo(newPricePerKg) != 0)
-                                    ) {
-                                        repository.editSaleBill(
-                                            saleId = existingSale.id,
-                                            newQuantityKg = newQtyKg,
-                                            newPricePerKg = newPricePerKg,
-                                            newPaidAmount = existingSale.paidAmount,
+                                    if (line.saleId != null) {
+                                        val existingSale = siblingItems.find { it.id == line.saleId }
+                                        if (existingSale != null &&
+                                            (existingSale.quantityKg.compareTo(newQtyKg) != 0 ||
+                                                existingSale.pricePerKgAtSale.compareTo(newPricePerKg) != 0)
+                                        ) {
+                                            repository.editSaleBill(
+                                                saleId = existingSale.id,
+                                                newQuantityKg = newQtyKg,
+                                                newPricePerKg = newPricePerKg,
+                                                newPaidAmount = existingSale.paidAmount,
+                                                reason = finalReason,
+                                                performedBy = actor
+                                            )
+                                        }
+                                    } else {
+                                        repository.addLineItemToExistingBill(
+                                            anchorSale = primarySale,
+                                            productId = line.product.id,
+                                            quantityKg = newQtyKg,
+                                            pricePerKg = newPricePerKg,
                                             reason = finalReason,
                                             performedBy = actor
                                         )
                                     }
-                                } else {
-                                    repository.addLineItemToExistingBill(
-                                        anchorSale = primarySale,
-                                        productId = line.product.id,
-                                        quantityKg = newQtyKg,
-                                        pricePerKg = newPricePerKg,
-                                        reason = finalReason,
-                                        performedBy = actor
-                                    )
                                 }
+                                // Persist updated extra charges & subtotal in BillExtraMetaStore
+                                val updatedMeta = (existingEditMeta ?: com.example.ui.billing.StoredBillExtraMeta(
+                                    billNumber = shortBillNo,
+                                    customerId = primarySale.customerId,
+                                    billDateMillis = primarySale.date,
+                                    itemsSubtotal = newItemsSubtotal
+                                )).copy(
+                                    itemsSubtotal = newItemsSubtotal,
+                                    shippingRupees = extraChargesTotal
+                                )
+                                com.example.ui.billing.BillExtraMetaStore.save(context, updatedMeta)
+                                Toast.makeText(context, savedToast, Toast.LENGTH_SHORT).show()
+                                onSaved()
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    e.message ?: unableToUpdateBillMsg,
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
-                            Toast.makeText(context, savedToast, Toast.LENGTH_SHORT).show()
-                            onSaved()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -2480,7 +2548,8 @@ fun AuditLogFullScreen(
                 }
                 DropdownMenu(
                     expanded = staffMenuExpanded,
-                    onDismissRequest = { staffMenuExpanded = false }
+                    onDismissRequest = { staffMenuExpanded = false },
+                    containerColor = com.example.ui.theme.KwSurface
                 ) {
                     staffNames.forEach { name ->
                         DropdownMenuItem(
@@ -2521,7 +2590,8 @@ fun AuditLogFullScreen(
                 }
                 DropdownMenu(
                     expanded = periodMenuExpanded,
-                    onDismissRequest = { periodMenuExpanded = false }
+                    onDismissRequest = { periodMenuExpanded = false },
+                    containerColor = com.example.ui.theme.KwSurface
                 ) {
                     periodOptions.forEach { p ->
                         DropdownMenuItem(
@@ -3066,18 +3136,21 @@ private fun shareBillAsPdfOrText(
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri("Bill PDF", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (whatsappDirect) {
                 setPackage("com.whatsapp")
             }
         }
-        try {
-            context.startActivity(intent)
-        } catch (_: Exception) {
+        val launched = safeStartActivity(context, intent, "WhatsApp not available")
+        if (!launched) {
             intent.setPackage(null)
+            val chooser = Intent.createChooser(intent, "Share Bill PDF").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             safeStartActivity(
                 context,
-                Intent.createChooser(intent, "Share Bill PDF"),
+                chooser,
                 "No app found to share PDF"
             )
         }

@@ -16,10 +16,10 @@ interface UserDao {
     @Query("SELECT * FROM users WHERE id = :userId LIMIT 1")
     suspend fun getUserById(userId: String): User?
 
-    @Query("SELECT * FROM users WHERE name = :name LIMIT 1")
+    @Query("SELECT * FROM users WHERE name = :name AND isDeleted = 0 LIMIT 1")
     suspend fun getUserByName(name: String): User?
 
-    @Query("SELECT * FROM users WHERE email = :email AND email != '' LIMIT 1")
+    @Query("SELECT * FROM users WHERE email = :email AND email != '' AND isDeleted = 0 LIMIT 1")
     suspend fun getUserByEmail(email: String): User?
 
     @Query("SELECT * FROM users WHERE id = :userId LIMIT 1")
@@ -43,6 +43,6 @@ interface UserDao {
     @Query("SELECT COUNT(*) FROM users WHERE isDeleted = 0")
     suspend fun getUserCount(): Int
 
-    @Query("UPDATE users SET isDeleted = 1, isActive = 0, updatedAt = :updatedAt WHERE id = :userId")
+    @Query("UPDATE users SET isDeleted = 1, isActive = 0, updatedAt = :updatedAt, syncStatus = 'PENDING' WHERE id = :userId")
     suspend fun softDeleteUser(userId: String, updatedAt: Long = System.currentTimeMillis())
 }

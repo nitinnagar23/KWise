@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -152,6 +155,9 @@ internal fun StaffConfirmAndJoinScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             // Top Bar: Back Button + "Join this shop"
@@ -484,6 +490,8 @@ internal fun StaffWaitingForApprovalScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -627,9 +635,11 @@ internal fun StaffWaitingForApprovalScreen(
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, whatsappReminderText)
                     }
-                    try {
-                        context.startActivity(Intent.createChooser(sendIntent, "Remind Admin"))
-                    } catch (_: Exception) {}
+                    com.example.util.safeStartActivity(
+                        context,
+                        Intent.createChooser(sendIntent, "Remind Admin"),
+                        "No app found to share reminder"
+                    )
                 },
                 modifier = Modifier
                     .fillMaxWidth()

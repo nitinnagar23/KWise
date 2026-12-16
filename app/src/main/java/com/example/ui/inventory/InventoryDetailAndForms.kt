@@ -127,6 +127,8 @@ internal fun InventoryItemDetailView(
     meta: InventoryItemMeta,
     movements: List<InventoryMovementItem>,
     canManageInventory: Boolean,
+    isHiddenFromBilling: Boolean = false,
+    onToggleHiddenFromBilling: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onEditItem: () -> Unit,
     onDeleteItem: () -> Unit = {},
@@ -263,6 +265,50 @@ internal fun InventoryItemDetailView(
                                 contentDescription = tr("Delete item", "आइटम हटाएं"),
                                 tint = kw(0xFFB91C1C),
                                 modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isHiddenFromBilling) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = InvAmberBannerBg,
+                border = BorderStroke(1.dp, InvAmberBannerBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = tr(
+                            "Hidden from New Sale & Calculator",
+                            "नए बिल और कैलकुलेटर से छुपाया गया"
+                        ),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = InvAmberText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (canManageInventory) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            onClick = { onToggleHiddenFromBilling(false) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = InvBrandGreen
+                        ) {
+                            Text(
+                                text = tr("Show in billing", "बिलिंग में दिखाएं"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -446,15 +492,17 @@ internal fun InventoryItemDetailView(
                         fontWeight = FontWeight.Bold,
                         color = FlatTextPrimary
                     )
-                    Text(
-                        text = tr("Edit ›", "बदलें ›"),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = InvBrandGreen,
-                        modifier = Modifier
-                            .clickable { showEditRatesDialog = true }
-                            .testTag("detail_edit_rates_btn")
-                    )
+                    if (canManageInventory) {
+                        Text(
+                            text = tr("Edit ›", "बदलें ›"),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = InvBrandGreen,
+                            modifier = Modifier
+                                .clickable { showEditRatesDialog = true }
+                                .testTag("detail_edit_rates_btn")
+                        )
+                    }
                 }
 
                 Row(
@@ -491,100 +539,102 @@ internal fun InventoryItemDetailView(
             }
         }
 
-        // 5. Cost & supplier Card (UNMASKED per user instruction: "Also don't mask anything")
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = InvSoftSurface,
-            border = BorderStroke(1.dp, FlatDarkBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        // 5. Cost & supplier Card (Restricted to roles that can manage inventory)
+        if (canManageInventory) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = InvSoftSurface,
+                border = BorderStroke(1.dp, FlatDarkBorder)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = tr("Cost & supplier", "लागत और सप्लायर"),
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextPrimary
-                    )
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = FlatTextSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
                         Text(
-                            text = tr("Only you", "केवल आप"),
-                            fontSize = 12.5.sp,
-                            color = FlatTextSecondary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isBagged) tr("Cost / bag", "लागत / बोरी") else tr("Cost / kg", "लागत / किलो"),
-                            fontSize = 12.5.sp,
-                            color = FlatTextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = CurrencyUtils.formatInr(costPerBagOrKg),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = FlatTextPrimary,
-                            modifier = Modifier.testTag("detail_cost_value_text")
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(0.9f)) {
-                        Text(
-                            text = tr("Margin", "मुनाफा"),
-                            fontSize = 12.5.sp,
-                            color = FlatTextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = marginPercentStr,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = FlatTextPrimary,
-                            modifier = Modifier.testTag("detail_margin_value_text")
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1.2f)) {
-                        Text(
-                            text = tr("Supplier", "सप्लायर"),
-                            fontSize = 12.5.sp,
-                            color = FlatTextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = meta.supplierName.ifBlank { tr("Not set", "सेट नहीं") },
+                            text = tr("Cost & supplier", "लागत और सप्लायर"),
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = FlatTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("detail_supplier_value_text")
+                            color = FlatTextPrimary
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = FlatTextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = tr("Only you", "केवल आप"),
+                                fontSize = 12.5.sp,
+                                color = FlatTextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isBagged) tr("Cost / bag", "लागत / बोरी") else tr("Cost / kg", "लागत / किलो"),
+                                fontSize = 12.5.sp,
+                                color = FlatTextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = CurrencyUtils.formatInr(costPerBagOrKg),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = FlatTextPrimary,
+                                modifier = Modifier.testTag("detail_cost_value_text")
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(0.9f)) {
+                            Text(
+                                text = tr("Margin", "मुनाफा"),
+                                fontSize = 12.5.sp,
+                                color = FlatTextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = marginPercentStr,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = FlatTextPrimary,
+                                modifier = Modifier.testTag("detail_margin_value_text")
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1.2f)) {
+                            Text(
+                                text = tr("Supplier", "सप्लायर"),
+                                fontSize = 12.5.sp,
+                                color = FlatTextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = meta.supplierName.ifBlank { tr("Not set", "सेट नहीं") },
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = FlatTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("detail_supplier_value_text")
+                            )
+                        }
                     }
                 }
             }
@@ -973,7 +1023,13 @@ internal fun InventoryAddOrEditItemView(
     }
     var showRatesDialog by remember { mutableStateOf(false) }
 
-    val categories = listOf("Feed", "Grain", "Mineral", "Other")
+    val categories = remember(context) {
+        InventoryMetaPrefs.loadCategories(context)
+            .map { it.name.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .ifEmpty { listOf("Feed", "Grain", "Mineral", "Other") }
+    }
     val emptyNameToastMsg = tr("Please enter item name", "कृपया आइटम का नाम दर्ज करें")
 
     Scaffold(
@@ -1423,6 +1479,7 @@ internal fun InventoryAddOrEditItemView(
                         DropdownMenu(
                             expanded = supplierDropdownExpanded,
                             onDismissRequest = { supplierDropdownExpanded = false },
+                            containerColor = FlatDarkCard,
                             modifier = Modifier.background(FlatDarkCard)
                         ) {
                             supplierOptions.forEach { option ->
@@ -1566,17 +1623,15 @@ internal fun InventoryUpdateStockView(
         } else {
             product.averagePurchaseCostPerKg.setScale(0, RoundingMode.HALF_UP)
         }
-        if (raw > BigDecimal.ZERO) raw.toPlainString() else "1150"
+        if (raw > BigDecimal.ZERO) raw.toPlainString() else ""
     }
     var costPerUnitInput by remember { mutableStateOf(defaultCostPerBagOrKg) }
 
     val effectiveCostPerKg = remember(product) {
         if (product.averagePurchaseCostPerKg > BigDecimal.ZERO) {
             product.averagePurchaseCostPerKg
-        } else if (isBagged && product.kgPerBag > BigDecimal.ZERO) {
-            BigDecimal("1150").divide(product.kgPerBag, 2, RoundingMode.HALF_UP)
         } else {
-            BigDecimal("23")
+            BigDecimal.ZERO
         }
     }
 
@@ -1599,9 +1654,7 @@ internal fun InventoryUpdateStockView(
     val isCountCorrection = mode == UpdateStockMode.ADJUST && adjustReason == "Count correction"
 
     var adjustNote by remember(adjustReason) {
-        mutableStateOf(
-            if (adjustReason == "Count correction") "" else "Torn bag in godown"
-        )
+        mutableStateOf("")
     }
     var attachedPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var addToExpensesAsStockLoss by remember { mutableStateOf(true) }
@@ -1623,15 +1676,15 @@ internal fun InventoryUpdateStockView(
             "0"
         } else {
             val fullBags = systemStockKg.divideToIntegralValue(product.kgPerBag).toInt()
-            (fullBags - 1).coerceAtLeast(0).toString()
+            fullBags.coerceAtLeast(0).toString()
         }
     }
     val initialCountedKgStr = remember(product) {
         if (!isBagged) {
-            systemStockKg.subtract(BigDecimal("5")).max(BigDecimal.ZERO).stripTrailingZeros().toPlainString()
+            systemStockKg.stripTrailingZeros().toPlainString()
         } else {
             val rem = systemStockKg.remainder(product.kgPerBag)
-            if (rem > BigDecimal.ZERO) rem.stripTrailingZeros().toPlainString() else "20"
+            if (rem > BigDecimal.ZERO) rem.stripTrailingZeros().toPlainString() else "0"
         }
     }
     var countedBagsInput by remember(product.id) { mutableStateOf(initialCountedBagsStr) }
@@ -2171,6 +2224,7 @@ internal fun InventoryUpdateStockView(
                         DropdownMenu(
                             expanded = supplierDropdownExpanded,
                             onDismissRequest = { supplierDropdownExpanded = false },
+                            containerColor = FlatDarkCard,
                             modifier = Modifier.background(FlatDarkCard)
                         ) {
                             supplierOptions.forEach { sup ->

@@ -29,9 +29,18 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+sealed class SessionState {
+    data object Loading : SessionState()
+    data object SignedOut : SessionState()
+    data class SignedIn(val user: User) : SessionState()
+}
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val repository: CattleFeedRepository = (application as PashuAaharApp).repository
     private val syncEngine = (application as PashuAaharApp).firestoreSyncEngine
+
+    private val _sessionState = MutableStateFlow<SessionState>(SessionState.Loading)
+    val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()
 
     val activeUser: StateFlow<User?> = repository.activeUserFlow
         .catch { emit(null) }
@@ -108,11 +117,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            try {
+            // Resolve initial persisted session BEFORE emitting SignedOut so LoginScreen never flashes
+            val initialUser = try {
                 repository.getActiveUser()
             } catch (e: Throwable) {
                 Log.w("MainViewModel", "Error loading active user: ${e.message}")
+                null
             }
+            _sessionState.value = if (initialUser != null) {
+                SessionState.SignedIn(initialUser)
+            } else {
+                SessionState.SignedOut
+            }
+            // Mirror ongoing login / logout / user-profile changes
+            repository.activeUserFlow
+                .catch { emit(null) }
+                .collect { user ->
+                    _sessionState.value = if (user != null) {
+                        SessionState.SignedIn(user)
+                    } else {
+                        SessionState.SignedOut
+                    }
+                }
         }
         viewModelScope.launch {
             while (true) {

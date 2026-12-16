@@ -27,7 +27,10 @@ data class CustomerBillHistoryItem(
     val remainingDue: BigDecimal,
     val displayStatus: CustomerBillDisplayStatus,
     val paymentModeLabel: String,
-    val monthHeader: String
+    val monthHeader: String,
+    val payerName: String = "",
+    val payerAmount: BigDecimal = BigDecimal.ZERO,
+    val payerSubline: String? = null
 )
 
 data class CustomerRepaymentHistoryItem(
@@ -44,7 +47,9 @@ data class CustomerAccountBillsSummary(
     val totalDue: BigDecimal,
     val allCount: Int,
     val udhariCount: Int,
-    val paidCount: Int
+    val paidCount: Int,
+    val paidByPayersThisMonth: BigDecimal = BigDecimal.ZERO,
+    val hasAnyPayerBill: Boolean = false
 )
 
 data class CustomerAccountHistorySnapshot(
@@ -105,12 +110,16 @@ fun formatCustomerBillProductSummary(bill: GroupedSaleBill, primaryProduct: Prod
 
 /**
  * Formats the secondary payment line on a Customer Account bill card:
+ * - Payer bills: "Paid by Sharma Dairy" or "Sharma Dairy ₹1,000 · Cash ₹450"
  * - "Paid ₹140 · ₹700 collected later" when upfront payment + later repayments exist
  * - "₹700 collected later" when bill started as full udhari and had repayments applied later
  * - "Paid ₹1,000 · Cash" when upfront payment was recorded at billing
  * - "No upfront payment · Udhari" when ₹0 paid upfront and ₹0 collected later
  */
 fun formatCustomerBillPaymentCaption(item: CustomerBillHistoryItem): String {
+    if (!item.payerSubline.isNullOrBlank()) {
+        return item.payerSubline
+    }
     val hasUpfront = item.paidUpfront > BigDecimal.ZERO
     val hasLater = item.collectedLater > BigDecimal.ZERO
     return when {
@@ -129,7 +138,7 @@ fun formatCustomerBillPaymentCaption(item: CustomerBillHistoryItem): String {
  * Computes FIFO repayment allocation across a customer's opening udhari and credit bills.
  * Powers both:
  *  - Bills tab: exact `collectedLater`, `remainingDue`, `Cleared` vs `Udhari ₹X` pills,
- *    `All / Udhari / Paid` filter counts, and `Billed / Received / Due` summary strip.
+ *    `All / Udhari / Paid` filter counts, and `Billed / Received / Due` (or `Due / Paid by payers`) summary strip.
  *  - Repayments tab: exact `Applied to Bill #XXXX` line per payment and month grouping.
  */
 fun buildCustomerAccountHistory(
@@ -138,9 +147,14 @@ fun buildCustomerAccountHistory(
     payments: List<PaymentEntry>,
     billNoMap: Map<String, String>,
     isCustomerOverdue: Boolean,
-    locale: Locale = Locale.getDefault()
+    locale: Locale = Locale.getDefault(),
+    customersById: Map<String, Customer> = emptyMap(),
+    nowMillis: Long = System.currentTimeMillis()
 ): CustomerAccountHistorySnapshot {
     val monthFmt = SimpleDateFormat("MMMM yyyy", locale)
+    val nowCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val currentYear = nowCal.get(java.util.Calendar.YEAR)
+    val currentMonth = nowCal.get(java.util.Calendar.MONTH)
 
     val activeBillsAsc = groupedBills
         .filter { !it.isCancelled }
@@ -167,7 +181,24 @@ fun buildCustomerAccountHistory(
         collectedLaterByBillId[bill.id] = BigDecimal.ZERO
     }
 
-    var remainingOpeningUdhari = customer.getOpeningUdhari().max(BigDecimal.ZERO)
+    val rawOpening = customer.getOpeningUdhari()
+    var remainingOpeningUdhari = rawOpening.max(BigDecimal.ZERO)
+    var remainingOpeningAdvance = if (rawOpening < BigDecimal.ZERO) rawOpening.abs() else BigDecimal.ZERO
+
+    // Apply any opening advance credit (negative opening balance) FIFO across credit bills first
+    if (remainingOpeningAdvance > BigDecimal.ZERO) {
+        for (bill in activeBillsAsc) {
+            if (remainingOpeningAdvance <= BigDecimal.ZERO) break
+            val billDue = remainingByBillId[bill.id] ?: BigDecimal.ZERO
+            if (billDue > BigDecimal.ZERO) {
+                val applied = remainingOpeningAdvance.min(billDue)
+                remainingByBillId[bill.id] = billDue.subtract(applied)
+                collectedLaterByBillId[bill.id] =
+                    (collectedLaterByBillId[bill.id] ?: BigDecimal.ZERO).add(applied)
+                remainingOpeningAdvance = remainingOpeningAdvance.subtract(applied)
+            }
+        }
+    }
 
     val activePaymentsAsc = payments
         .filter { !it.isDeleted }
@@ -238,6 +269,19 @@ fun buildCustomerAccountHistory(
             collectedLater > BigDecimal.ZERO -> CustomerBillDisplayStatus.CLEARED_LATER
             else -> CustomerBillDisplayStatus.PAID_UPFRONT
         }
+        val payerName = if (bill.hasPayer) {
+            customersById[bill.payerCustomerId]?.name?.takeIf { it.isNotBlank() } ?: "Payer"
+        } else ""
+        val payerSubline = if (bill.hasPayer) {
+            com.example.ui.billing.PayerLogic.formatCustomerBillPayerSubline(
+                payerName = payerName,
+                totalSalePrice = bill.totalSalePrice,
+                payerAmount = bill.payerAmount,
+                paidAmount = bill.paidAmount,
+                udhariAmount = bill.udhariAmount,
+                paymentMode = bill.primarySale.paymentMode
+            )
+        } else null
         CustomerBillHistoryItem(
             bill = bill,
             shortBillNo = shortNo,
@@ -246,7 +290,10 @@ fun buildCustomerAccountHistory(
             remainingDue = remainingDue,
             displayStatus = status,
             paymentModeLabel = formatBillPaymentModeLabel(bill.primarySale.paymentMode),
-            monthHeader = monthFmt.format(Date(bill.date))
+            monthHeader = monthFmt.format(Date(bill.date)),
+            payerName = payerName,
+            payerAmount = bill.payerAmount,
+            payerSubline = payerSubline
         )
     }
 
@@ -263,9 +310,19 @@ fun buildCustomerAccountHistory(
 
     val totalBilled = billHistoryDesc.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.bill.totalSalePrice) }
     val totalReceived = billHistoryDesc.fold(BigDecimal.ZERO) { acc, item ->
-        acc.add(item.paidUpfront).add(item.collectedLater)
+        acc.add(item.paidUpfront).add(item.payerAmount.max(BigDecimal.ZERO)).add(item.collectedLater)
     }
     val totalDue = billHistoryDesc.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.remainingDue) }
+    val hasAnyPayerBill = billHistoryDesc.any { it.bill.hasPayer }
+    val paidByPayersThisMonth = billHistoryDesc.fold(BigDecimal.ZERO) { acc, item ->
+        if (!item.bill.hasPayer) return@fold acc
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = item.bill.date }
+        if (cal.get(java.util.Calendar.YEAR) == currentYear &&
+            cal.get(java.util.Calendar.MONTH) == currentMonth
+        ) {
+            acc.add(item.payerAmount.max(BigDecimal.ZERO))
+        } else acc
+    }
 
     val udhariCount = billHistoryDesc.count { it.remainingDue > BigDecimal.ZERO }
     val paidCount = billHistoryDesc.count { it.remainingDue <= BigDecimal.ZERO }
@@ -282,7 +339,9 @@ fun buildCustomerAccountHistory(
             totalDue = totalDue,
             allCount = billHistoryDesc.size,
             udhariCount = udhariCount,
-            paidCount = paidCount
+            paidCount = paidCount,
+            paidByPayersThisMonth = paidByPayersThisMonth,
+            hasAnyPayerBill = hasAnyPayerBill
         ),
         totalRepaymentsReceived = totalRepaymentsReceived
     )

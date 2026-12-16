@@ -348,8 +348,8 @@ fun CloseDayScreen(
     val differenceReasons = remember {
         listOf("Change given", "Missed entry", "Not sure")
     }
-    var selectedReason by remember { mutableStateOf("Missed entry") }
-    var differenceNote by remember { mutableStateOf("Tea expense not entered") }
+    var selectedReason by remember { mutableStateOf("") }
+    var differenceNote by remember { mutableStateOf("") }
     var carryForwardOpening by remember { mutableStateOf(true) }
 
     val tomorrowDateLabel = remember(dayStartMillis) {
@@ -406,8 +406,8 @@ fun CloseDayScreen(
                                 cashOut = dayCashOut,
                                 expectedCash = expectedCash.setScale(0, RoundingMode.HALF_UP),
                                 countedCash = countedCash,
-                                differenceReason = selectedReason,
-                                differenceNote = differenceNote.trim(),
+                                differenceReason = if (diffAmount.compareTo(BigDecimal.ZERO) == 0) "" else selectedReason,
+                                differenceNote = if (diffAmount.compareTo(BigDecimal.ZERO) == 0) "" else differenceNote.trim(),
                                 billsCount = billsCount,
                                 totalSales = totalSales,
                                 udhariGiven = udhariGiven,
@@ -988,9 +988,11 @@ fun DayClosedSummaryScreen(
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, summaryText)
                                 }
-                                try {
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share summary"))
-                                } catch (_: Exception) {}
+                                com.example.util.safeStartActivity(
+                                    context,
+                                    Intent.createChooser(sendIntent, "Share summary"),
+                                    "No app found to share summary"
+                                )
                             },
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, FlatDarkBorder),
@@ -1191,7 +1193,11 @@ fun DayClosedSummaryScreen(
                             labelBold = true
                         )
 
-                        val diffNoteLabel = record.differenceNote.ifBlank { record.differenceReason }
+                        val diffNoteLabel = if (diffAmount.compareTo(BigDecimal.ZERO) == 0) {
+                            ""
+                        } else {
+                            record.differenceNote.ifBlank { record.differenceReason }
+                        }
                         val diffRowLabel = if (diffNoteLabel.isNotBlank()) {
                             "Difference ($diffNoteLabel)"
                         } else {

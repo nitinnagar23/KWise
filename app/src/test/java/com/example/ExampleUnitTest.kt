@@ -627,5 +627,86 @@ class ExampleUnitTest {
         val englishStyle = baseStyle.forBilingualText("Bags")
         assertEquals(14f, englishStyle.fontSize.value, 0.01f)
     }
+
+    @Test
+    fun testLedgerCustomerFormattingAndFiltering() {
+        // Title-case normalization for Latin names while preserving Devanagari and intentional acronyms
+        assertEquals("Kajal", com.example.ui.components.normalizeDisplayName("kajal"))
+        assertEquals("Tikam Nagar", com.example.ui.components.normalizeDisplayName("  tikam   nagar "))
+        assertEquals("पार्वती देवी", com.example.ui.components.normalizeDisplayName("पार्वती देवी"))
+        assertEquals("SBI Agro", com.example.ui.components.normalizeDisplayName("SBI agro"))
+
+        // Relation prefixes (S/o, W/o, D/o, C/o) format & form round-trip
+        assertEquals("S/o Kajal", com.example.ui.components.formatRelationName("kajal"))
+        assertEquals("W/o Ramesh", com.example.ui.components.formatRelationName("w/o ramesh"))
+        assertEquals("D/o Mohan Lal", com.example.ui.components.formatRelationName("D/o mohan lal"))
+        assertEquals("C/o Gupta Store", com.example.ui.components.formatRelationName("c/o gupta store"))
+        assertEquals("W/o Ramesh · Gohra", com.example.ui.components.formatCustomerSubLine("w/o ramesh", "gohra"))
+
+        assertEquals("S/o" to "Tikam Nagar", com.example.ui.components.splitRelationPrefix("Tikam Nagar"))
+        assertEquals("W/o" to "Ramesh", com.example.ui.components.splitRelationPrefix("W/o Ramesh"))
+        assertEquals("Tikam Nagar", com.example.ui.components.encodeRelationName("S/o", "tikam nagar"))
+        assertEquals("W/o Ramesh", com.example.ui.components.encodeRelationName("W/o", "ramesh"))
+        assertEquals("D/o Mohan", com.example.ui.components.encodeRelationName("D/o", "mohan"))
+        assertEquals("C/o Sharma", com.example.ui.components.encodeRelationName("C/o", "sharma"))
+        assertEquals("", com.example.ui.components.encodeRelationName("W/o", "   "))
+
+        // Deterministic pastel avatar tints distinguish same-initial adjacent customers (Rahul vs Ramu)
+        val rahulLight = com.example.ui.components.customerAvatarColors("Rahul", isDarkTheme = false)
+        val ramuLight = com.example.ui.components.customerAvatarColors("Ramu", isDarkTheme = false)
+        assertEquals(rahulLight, com.example.ui.components.customerAvatarColors("rahul ", isDarkTheme = false))
+        assertNotEquals(rahulLight, ramuLight)
+        assertNotEquals(
+            com.example.ui.components.customerAvatarColors("Rahul", isDarkTheme = true),
+            com.example.ui.components.customerAvatarColors("Ramu", isDarkTheme = true)
+        )
+
+        // Compact ledger status badge labels (English + Hindi)
+        assertEquals("Settled", com.example.ui.ledger.formatCompactLedgerBadge(true, null, false, false, false))
+        assertEquals("चुकता", com.example.ui.ledger.formatCompactLedgerBadge(true, null, false, false, true))
+        assertEquals("Overdue 10d", com.example.ui.ledger.formatCompactLedgerBadge(false, 10, false, false, false))
+        assertEquals("Due today", com.example.ui.ledger.formatCompactLedgerBadge(false, 0, false, false, false))
+        assertEquals("Due 3d", com.example.ui.ledger.formatCompactLedgerBadge(false, -3, false, false, false))
+        assertEquals("Over limit", com.example.ui.ledger.formatCompactLedgerBadge(false, null, true, false, false))
+        assertEquals("Overdue", com.example.ui.ledger.formatCompactLedgerBadge(false, null, false, true, false))
+        assertEquals("Due", com.example.ui.ledger.formatCompactLedgerBadge(false, null, false, false, false))
+
+        // Overdue filter logic matches summary pill criteria
+        val todayStart = com.example.util.ShopAnalytics.getStartOfTodayMillis(System.currentTimeMillis())
+        val twoDaysAgo = todayStart - 2L * 24L * 60L * 60L * 1000L
+        val tomorrow = todayStart + 2L * 24L * 60L * 60L * 1000L
+        val criticalThreshold = java.math.BigDecimal("5000")
+
+        val settledWithPastPromise = com.example.model.Customer(
+            name = "Parvati",
+            totalUdhari = java.math.BigDecimal.ZERO,
+            promiseDate = twoDaysAgo
+        )
+        val overduePromiseCust = com.example.model.Customer(
+            name = "Yogesh",
+            totalUdhari = java.math.BigDecimal("600"),
+            promiseDate = twoDaysAgo
+        )
+        val regularDueCust = com.example.model.Customer(
+            name = "Rahul",
+            totalUdhari = java.math.BigDecimal("600"),
+            promiseDate = tomorrow
+        )
+        val overLimitCust = com.example.model.Customer(
+            name = "Ramu",
+            totalUdhari = java.math.BigDecimal("2500"),
+            creditLimit = java.math.BigDecimal("2000")
+        )
+        val criticalCust = com.example.model.Customer(
+            name = "Mahesh",
+            totalUdhari = java.math.BigDecimal("5500")
+        )
+
+        assertFalse(com.example.ui.ledger.isCustomerOverdueForLedger(settledWithPastPromise, criticalThreshold, todayStart))
+        assertTrue(com.example.ui.ledger.isCustomerOverdueForLedger(overduePromiseCust, criticalThreshold, todayStart))
+        assertFalse(com.example.ui.ledger.isCustomerOverdueForLedger(regularDueCust, criticalThreshold, todayStart))
+        assertTrue(com.example.ui.ledger.isCustomerOverdueForLedger(overLimitCust, criticalThreshold, todayStart))
+        assertTrue(com.example.ui.ledger.isCustomerOverdueForLedger(criticalCust, criticalThreshold, todayStart))
+    }
 }
 

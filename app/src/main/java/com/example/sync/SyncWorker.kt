@@ -12,6 +12,13 @@ class SyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        val extraPrefs = com.example.ui.settings.SettingsExtraPrefsStore(applicationContext)
+        if (!extraPrefs.autoSync) {
+            return Result.success()
+        }
+        if (extraPrefs.syncWifiOnly && !com.example.data.repository.isWifiOrUnmeteredConnected(applicationContext)) {
+            return Result.retry()
+        }
         val firestoreEngine = PashuAaharApp.instance.firestoreSyncEngine
         return when (firestoreEngine.syncNow()) {
             is FirestoreSyncState.Success -> Result.success()

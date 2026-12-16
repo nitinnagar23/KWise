@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -139,6 +140,8 @@ fun BillingScreen(
     billingViewModel: BillingViewModel = viewModel(),
     initialCartLines: List<BillCartLine>? = null,
     onInitialCartConsumed: () -> Unit = {},
+    initialCustomerId: String? = null,
+    onInitialCustomerConsumed: () -> Unit = {},
     onBillSavedSuccess: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -150,6 +153,10 @@ fun BillingScreen(
     val allSales by repository.allSales.collectAsState(initial = emptyList())
     val allPayments by repository.allPayments.collectAsState(initial = emptyList())
     val settings by repository.settingsFlow.collectAsState(initial = null)
+    val hiddenFromBillingIds by com.example.ui.inventory.InventoryMetaPrefs.hiddenFromBillingFlow.collectAsState()
+    LaunchedEffect(context) {
+        com.example.ui.inventory.InventoryMetaPrefs.getHiddenFromBillingIds(context)
+    }
 
     val selectedCustomer by billingViewModel.selectedCustomer.collectAsState()
     val isWalkInCash by billingViewModel.isWalkInCashCustomer.collectAsState()
@@ -161,6 +168,9 @@ fun BillingScreen(
     val billDiscountMode by billingViewModel.billDiscountMode.collectAsState()
     val billDiscountStr by billingViewModel.billDiscountStr.collectAsState()
     val paymentType by billingViewModel.paymentType.collectAsState()
+    val selectedPayer by billingViewModel.selectedPayer.collectAsState()
+    val payerAmountStr by billingViewModel.payerAmountStr.collectAsState()
+    val payerRestMode by billingViewModel.payerRestMode.collectAsState()
     val privateNotes by billingViewModel.privateNotes.collectAsState()
     val notePhotoUri by billingViewModel.notePhotoUri.collectAsState()
     val generatedBill by billingViewModel.generatedBill.collectAsState()
@@ -168,7 +178,7 @@ fun BillingScreen(
     val lastSavedCustomerId by billingViewModel.lastSavedCustomerId.collectAsState()
     val cartLines = billingViewModel.cartLines
 
-    // Hydrate Bill items card when launched from Calculator -> Convert to Sale (§8)
+    // Hydrate Bill items card when launched from Calculator -> Convert to Sale (§8) or Inventory Quick Add
     LaunchedEffect(initialCartLines) {
         if (!initialCartLines.isNullOrEmpty()) {
             billingViewModel.resetBillForNewEntry()
@@ -177,8 +187,18 @@ fun BillingScreen(
         }
     }
 
+    // Pre-select customer when launched from Customer Detail -> New Bill
+    LaunchedEffect(initialCustomerId, customers) {
+        val targetId = initialCustomerId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val matched = customers.firstOrNull { !it.isDeleted && it.id == targetId } ?: return@LaunchedEffect
+        billingViewModel.selectCustomer(matched)
+        onInitialCustomerConsumed()
+    }
+
     var screenMode by remember { mutableStateOf(NewSaleBillScreenMode.COMPOSE_BILL) }
     var showSelectCustomerSheet by remember { mutableStateOf(false) }
+    var showSelectPayerSheet by remember { mutableStateOf(false) }
+    var activePayerLimitWarning by remember { mutableStateOf<PayerLimitWarning?>(null) }
     var showAddItemsSheet by remember { mutableStateOf(false) }
     var editLineTarget by remember { mutableStateOf<EditLineTarget?>(null) }
     var showDiscardSheet by remember { mutableStateOf(false) }
@@ -212,13 +232,44 @@ fun BillingScreen(
 
     val canOverrideRate = can(currentUser?.role, Permission.OVERRIDE_BILL_RATE)
     val canViewFullCustomer = can(currentUser?.role, Permission.VIEW_CUSTOMER_FULL)
-    val gstEnabled = settings?.shopGstin?.isNotBlank() == true
+    val extraPrefs = remember(context) { com.example.ui.settings.SettingsExtraPrefsStore(context) }
+    val gstEnabled = extraPrefs.hasGstin && settings?.shopGstin?.isNotBlank() == true
+    val pricesIncludeGst = extraPrefs.pricesIncludeGst
+    val showGstSplitOnBills = extraPrefs.showGstSplitOnBills
     val shopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise"
     val shopUpiId = settings?.shopUpiId.orEmpty()
+    val shopAddress = settings?.shopAddress.orEmpty()
+    val shopPhone = settings?.shopPhone.orEmpty()
+    val shopGstin = settings?.shopGstin.orEmpty()
+    val savedUpiAccounts = remember(settings?.upiAccountsJson, settings?.shopUpiId, settings?.shopName) {
+        com.example.upi.UpiQrLogic.resolveEffectiveAccounts(
+            upiAccountsJson = settings?.upiAccountsJson,
+            legacyShopUpiId = settings?.shopUpiId,
+            shopName = settings?.shopName
+        )
+    }
+    var deviceDefaultUpiId by remember(context, savedUpiAccounts) {
+        mutableStateOf(com.example.upi.UpiDevicePrefs.getDefaultUpiAccountId(context))
+    }
+    var billUpiOverrideId by remember { mutableStateOf<String?>(null) }
+    var showBillUpiPicker by remember { mutableStateOf(false) }
+    var billUpiPickerIsDefault by remember { mutableStateOf(false) }
+    var openQrAfterUpiPick by remember { mutableStateOf(false) }
+    var showBillAddUpiForm by remember { mutableStateOf(false) }
+    var showBillScanToPayQr by remember { mutableStateOf(false) }
+    var billScanToPayAmount by remember { mutableStateOf(BigDecimal.ZERO) }
 
-    // Active products ranked by sales frequency (most sold first, then A–Z)
-    val activeProducts = remember(products, allSales) {
-        val active = products.filter { !it.isDeleted }
+    val billUpiResolution = remember(savedUpiAccounts, deviceDefaultUpiId) {
+        com.example.upi.UpiQrLogic.resolveDeviceActiveUpiAccount(savedUpiAccounts, deviceDefaultUpiId)
+    }
+    val activeBillUpiAccount = remember(savedUpiAccounts, billUpiOverrideId, billUpiResolution) {
+        val override = billUpiOverrideId?.let { id -> savedUpiAccounts.firstOrNull { it.id == id } }
+        override ?: (billUpiResolution as? com.example.upi.ActiveUpiResolution.Ready)?.account
+    }
+
+    // Active products ranked by sales frequency (most sold first, then A–Z); excludes items hidden from billing
+    val activeProducts = remember(products, allSales, hiddenFromBillingIds) {
+        val active = products.filter { !it.isDeleted && it.id !in hiddenFromBillingIds }
         if (allSales.isEmpty()) {
             active.sortedBy { it.feedName.lowercase(Locale.ROOT) }
         } else {
@@ -247,7 +298,13 @@ fun BillingScreen(
         val id = selectedCustomer?.id ?: return@remember null
         customers.firstOrNull { it.id == id } ?: selectedCustomer
     }
+    val liveSelectedPayer = remember(selectedPayer, customers, liveSelectedCustomer?.id) {
+        val id = selectedPayer?.id ?: return@remember null
+        if (id == liveSelectedCustomer?.id) return@remember null
+        customers.firstOrNull { it.id == id } ?: selectedPayer
+    }
     val isSelectedCustomerOverdue = liveSelectedCustomer?.id?.let { overdueCustomerIds.contains(it) } == true
+    val isSelectedPayerOverdue = liveSelectedPayer?.id?.let { overdueCustomerIds.contains(it) } == true
 
     val rateConfigProvider: (Product) -> com.example.ui.rates.RateCardDisplayConfig = remember(context) {
         { prod -> loadProductRateDisplayConfig(context, prod) }
@@ -269,8 +326,39 @@ fun BillingScreen(
 
     val shippingVal = (shippingStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     val billDiscountVal = (billDiscountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+    val isPayerMode = !isWalkInCash && paymentType == BillPaymentType.PAYER
+
+    val baseBillSummary = computeBillSummary(
+        itemsSubtotal = itemsSubtotal,
+        shippingRupees = shippingVal,
+        billDiscountMode = billDiscountMode,
+        billDiscountValue = billDiscountVal,
+        gstEnabled = gstEnabled,
+        pricesIncludeGst = pricesIncludeGst,
+        receivedInput = BigDecimal.ZERO,
+        isWalkInCash = isWalkInCash,
+        customerCurrentUdhari = liveSelectedCustomer?.totalUdhari ?: BigDecimal.ZERO,
+        customerCreditLimit = liveSelectedCustomer?.creditLimit ?: BigDecimal.ZERO,
+        autoBlockAtLimit = liveSelectedCustomer?.getAutoBlockAtLimit() == true
+    )
+
+    val payerAmountVal = (payerAmountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+        .max(BigDecimal.ZERO)
+        .setScale(0, RoundingMode.HALF_UP)
+    val payerExceedsBill = isPayerMode && payerAmountVal > baseBillSummary.billAmount
+    val customerRestAmount = if (isPayerMode && !payerExceedsBill) {
+        baseBillSummary.billAmount.subtract(payerAmountVal).max(BigDecimal.ZERO)
+    } else BigDecimal.ZERO
+    val payerCustomerPaidNow = if (isPayerMode && customerRestAmount > BigDecimal.ZERO && payerRestMode != PayerRestPaymentMode.UNPAID) {
+        customerRestAmount
+    } else BigDecimal.ZERO
+    val payerCustomerUdhariDue = if (isPayerMode && customerRestAmount > BigDecimal.ZERO && payerRestMode == PayerRestPaymentMode.UNPAID) {
+        customerRestAmount
+    } else BigDecimal.ZERO
+
     val rawReceivedInput = when {
-        isWalkInCash -> itemsSubtotal.add(shippingVal)
+        isWalkInCash -> baseBillSummary.billAmount
+        isPayerMode -> baseBillSummary.billAmount.subtract(payerCustomerUdhariDue).max(BigDecimal.ZERO)
         paymentType == BillPaymentType.UNPAID -> BigDecimal.ZERO
         else -> (paidAmountStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     }
@@ -281,12 +369,20 @@ fun BillingScreen(
         billDiscountMode = billDiscountMode,
         billDiscountValue = billDiscountVal,
         gstEnabled = gstEnabled,
+        pricesIncludeGst = pricesIncludeGst,
         receivedInput = rawReceivedInput,
         isWalkInCash = isWalkInCash,
         customerCurrentUdhari = liveSelectedCustomer?.totalUdhari ?: BigDecimal.ZERO,
         customerCreditLimit = liveSelectedCustomer?.creditLimit ?: BigDecimal.ZERO,
         autoBlockAtLimit = liveSelectedCustomer?.getAutoBlockAtLimit() == true
     )
+
+    // Auto-default payer amount to full bill total if items are added while in Payer mode and field is blank
+    LaunchedEffect(isPayerMode, billSummary.billAmount) {
+        if (isPayerMode && payerAmountStr.isBlank() && billSummary.billAmount > BigDecimal.ZERO) {
+            billingViewModel.setPayerAmountStr(billSummary.billAmount.setScale(0, RoundingMode.HALF_UP).toPlainString())
+        }
+    }
 
     // Evaluate Credit Guard using v2.0 §3 rules (quiet by default, hidden when clear with no limit or ₹0 balance due!)
     val creditGuard = remember(liveSelectedCustomer, isWalkInCash, isSelectedCustomerOverdue, billSummary.balanceDue, billSummary.newUdhariTotal) {
@@ -299,8 +395,37 @@ fun BillingScreen(
         )
     }
 
-    val effectiveBillNumber = customBillNumber ?: (settings?.nextBillNumber?.toString() ?: "1001")
+    val computedNextBillNumber = remember(allSales, settings?.nextBillNumber) {
+        com.example.model.computeNextSequentialBillNumber(
+            existingSales = allSales,
+            storedNextBillNumber = settings?.nextBillNumber
+        )
+    }
+    val effectiveBillNumber = customBillNumber ?: computedNextBillNumber.toString()
     val effectiveBillDateMillis = customBillDateMillis ?: remember { System.currentTimeMillis() }
+
+    val payerLimitStatus = remember(liveSelectedPayer, liveSelectedCustomer?.id, allSales, effectiveBillDateMillis) {
+        liveSelectedPayer?.let { payer ->
+            PayerLogic.computePayerLimitStatus(
+                payer = payer,
+                targetCustomerId = liveSelectedCustomer?.id,
+                allSales = allSales,
+                nowMillis = effectiveBillDateMillis
+            )
+        }
+    }
+    val payerLimitLine = remember(liveSelectedCustomer?.name, payerLimitStatus) {
+        if (liveSelectedCustomer != null && payerLimitStatus != null) {
+            PayerLogic.formatLimitLine(liveSelectedCustomer.name, payerLimitStatus)
+        } else null
+    }
+    val isPayerSplitValid = PayerLogic.isPayerSplitValid(
+        selectedPayer = liveSelectedPayer,
+        billCustomer = liveSelectedCustomer,
+        isWalkInCash = isWalkInCash,
+        billTotal = billSummary.billAmount,
+        payerAmount = payerAmountVal
+    )
 
     val canSaveBill = canProceedToSaveBill(
         validLineCount = validLineCount,
@@ -308,8 +433,10 @@ fun BillingScreen(
         selectedCustomer = liveSelectedCustomer,
         hasZeroPriceLine = hasZeroPriceLine,
         isHardBlockedByLimit = billSummary.isHardBlockedByLimit,
-        receivedExceedsBill = billSummary.receivedExceedsBill,
-        isSaving = isSaving
+        receivedExceedsBill = !isPayerMode && billSummary.receivedExceedsBill,
+        isSaving = isSaving,
+        isPayerMode = isPayerMode,
+        isPayerSplitValid = isPayerSplitValid
     )
 
     val msgSelectCustomer = tr("Please select a customer", "कृपया ग्राहक चुनें")
@@ -378,21 +505,7 @@ fun BillingScreen(
         scope.launch {
             try {
                 val targetCustomer = if (isWalkInCash) {
-                    val existingWalkIn = customers.firstOrNull {
-                        it.name.equals("Walk-in", ignoreCase = true) ||
-                            it.name.equals("Walk-in Cash Customer", ignoreCase = true)
-                    }
-                    if (existingWalkIn != null) {
-                        existingWalkIn
-                    } else {
-                        val walkIn = Customer(
-                            name = "Walk-in",
-                            village = "Counter Cash",
-                            createdByUserId = currentUser?.id ?: ""
-                        )
-                        repository.saveCustomer(walkIn, currentUser)
-                        walkIn
-                    }
+                    repository.getOrCreateWalkInCustomer(currentUser?.id ?: "")
                 } else {
                     liveSelectedCustomer
                 }
@@ -406,17 +519,24 @@ fun BillingScreen(
                 val modeTag = when {
                     isWalkInCash && paymentType == BillPaymentType.ONLINE -> "UPI"
                     isWalkInCash -> "CASH"
+                    isPayerMode && customerRestAmount > BigDecimal.ZERO -> when (payerRestMode) {
+                        PayerRestPaymentMode.ONLINE -> "UPI"
+                        PayerRestPaymentMode.UNPAID -> "PAYER"
+                        PayerRestPaymentMode.CASH -> "CASH"
+                    }
+                    isPayerMode -> "PAYER"
                     paymentType == BillPaymentType.ONLINE -> "UPI"
                     paymentType == BillPaymentType.UNPAID -> "UDHARI"
                     else -> "CASH"
                 }
 
+                val effectivePaidToRecord = if (isPayerMode) payerCustomerPaidNow else billSummary.effectiveReceived
                 val activeDueDate = if (!isWalkInCash && billSummary.balanceDue > BigDecimal.ZERO) promiseDateMillis else null
 
                 val (createdSales, billData) = repository.recordMultiItemSale(
                     customerId = targetCustomer.id,
                     items = saleItems,
-                    paidAmount = billSummary.effectiveReceived,
+                    paidAmount = effectivePaidToRecord,
                     soldByUserId = currentUser?.id ?: "admin",
                     performedByRole = currentUser?.role,
                     paymentMode = modeTag,
@@ -426,9 +546,12 @@ fun BillingScreen(
                     billDiscountAmount = billSummary.billDiscountRupees,
                     billDiscountPercent = billSummary.billDiscountPercentApplied,
                     gstTaxAmount = billSummary.gstTaxRupees,
+                    pricesIncludeGst = billSummary.gstInclusive,
                     dueDateMillis = activeDueDate,
                     isWalkInCash = isWalkInCash,
-                    allowZeroStock = allowZeroStockAny
+                    allowZeroStock = allowZeroStockAny,
+                    payerCustomerId = if (isPayerMode) liveSelectedPayer?.id.orEmpty() else "",
+                    payerAmount = if (isPayerMode) payerAmountVal else BigDecimal.ZERO
                 )
 
                 // Save v2.0 bill metadata so Finished Bill Preview is 100% consistent when reopened from All Bills!
@@ -445,7 +568,8 @@ fun BillingScreen(
                     )
                 }
                 val billDataWithRoundOff = billData.copy(
-                    roundOffAmount = billSummary.roundOffRupees
+                    roundOffAmount = billSummary.roundOffRupees,
+                    gstInclusive = billSummary.gstInclusive
                 )
                 BillExtraMetaStore.save(
                     context = context,
@@ -458,6 +582,7 @@ fun BillingScreen(
                         billDiscountRupees = billSummary.billDiscountRupees,
                         billDiscountPercent = billSummary.billDiscountPercentApplied,
                         gstTaxRupees = billSummary.gstTaxRupees,
+                        gstInclusive = billSummary.gstInclusive,
                         paymentMethod = modeTag,
                         dueDateMillis = activeDueDate,
                         privateNotes = privateNotes.trim(),
@@ -586,7 +711,10 @@ fun BillingScreen(
             customer = liveSelectedCustomer,
             isCustomerOverdue = isSelectedCustomerOverdue,
             shopName = shopName,
-            shopUpiId = shopUpiId,
+            shopUpiId = activeBillUpiAccount?.upiId?.ifBlank { shopUpiId } ?: shopUpiId,
+            shopAddress = shopAddress,
+            shopPhone = shopPhone,
+            shopGstin = shopGstin,
             showSavedBanner = true,
             privateNotes = privateNotes.trim(),
             snackbarHostState = snackbarHostState,
@@ -641,6 +769,7 @@ fun BillingScreen(
     val headerDateFmt = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
     val promiseShortFmt = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = KwBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -793,16 +922,47 @@ fun BillingScreen(
                         }
                     }
 
-                    KwPrimaryButton(
-                        text = tr("Save & Share Bill", "बिल सेव और शेयर करें"),
-                        enabled = canSaveBill,
-                        isLoading = isSaving,
-                        strongHaptic = true,
-                        onClick = { executeSaveBill() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("submit_sale_button")
-                    )
+                    val isOnlineQrSectionActive = paymentType == BillPaymentType.ONLINE ||
+                        (isPayerMode && payerRestMode == PayerRestPaymentMode.ONLINE && customerRestAmount > BigDecimal.ZERO)
+                    val onSaveBillClick: () -> Unit = {
+                        if (isPayerMode && liveSelectedPayer != null && liveSelectedCustomer != null && payerLimitStatus != null) {
+                            val warning = PayerLogic.evaluatePayerLimitWarning(
+                                payer = liveSelectedPayer,
+                                customer = liveSelectedCustomer,
+                                newPayerAmount = payerAmountVal,
+                                status = payerLimitStatus
+                            )
+                            if (warning != null) {
+                                activePayerLimitWarning = warning
+                            } else {
+                                executeSaveBill()
+                            }
+                        } else {
+                            executeSaveBill()
+                        }
+                    }
+
+                    if (isOnlineQrSectionActive) {
+                        KwSecondaryButton(
+                            text = tr("Save & Share Bill", "बिल सेव और शेयर करें"),
+                            enabled = canSaveBill && !isSaving,
+                            onClick = onSaveBillClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("submit_sale_button")
+                        )
+                    } else {
+                        KwPrimaryButton(
+                            text = tr("Save & Share Bill", "बिल सेव और शेयर करें"),
+                            enabled = canSaveBill,
+                            isLoading = isSaving,
+                            strongHaptic = true,
+                            onClick = onSaveBillClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("submit_sale_button")
+                        )
+                    }
                 }
             }
         }
@@ -1315,11 +1475,19 @@ fun BillingScreen(
                                                 "−${CurrencyUtils.formatInr(billSummary.billDiscountRupees, false)}"
                                             )
                                         }
-                                        if (gstEnabled) {
+                                        if (gstEnabled && billSummary.gstTaxRupees > BigDecimal.ZERO) {
                                             InlineBreakdownRow(
-                                                tr("+ GST (5%)", "+ GST (5%)"),
+                                                if (billSummary.gstInclusive) tr("Incl. GST (5%)", "GST सहित (5%)") else tr("+ GST (5%)", "+ GST (5%)"),
                                                 CurrencyUtils.formatInr(billSummary.gstTaxRupees, false)
                                             )
+                                            if (showGstSplitOnBills) {
+                                                val cgst = billSummary.gstTaxRupees.divide(BigDecimal("2"), 2, RoundingMode.HALF_UP)
+                                                val sgst = billSummary.gstTaxRupees.subtract(cgst)
+                                                InlineBreakdownRow(
+                                                    tr("CGST · SGST", "CGST · SGST"),
+                                                    "${CurrencyUtils.formatInr(cgst, true)} · ${CurrencyUtils.formatInr(sgst, true)}"
+                                                )
+                                            }
                                         }
                                         if (billSummary.roundOffRupees.compareTo(BigDecimal.ZERO) != 0) {
                                             val sign = if (billSummary.roundOffRupees > BigDecimal.ZERO) "+ " else "− "
@@ -1370,7 +1538,12 @@ fun BillingScreen(
                         val payOptions = if (isWalkInCash) {
                             listOf(tr("Cash", "नकद"), tr("Online", "ऑनलाइन"))
                         } else {
-                            listOf(tr("Unpaid", "उधार"), tr("Cash", "नकद"), tr("Online", "ऑनलाइन"))
+                            listOf(
+                                tr("Unpaid", "उधार"),
+                                tr("Cash", "नकद"),
+                                tr("Online", "ऑनलाइन"),
+                                tr("Payer", "पेयर")
+                            )
                         }
                         val selectedPayIdx = if (isWalkInCash) {
                             if (paymentType == BillPaymentType.ONLINE) 1 else 0
@@ -1379,6 +1552,7 @@ fun BillingScreen(
                                 BillPaymentType.UNPAID -> 0
                                 BillPaymentType.CASH -> 1
                                 BillPaymentType.ONLINE -> 2
+                                BillPaymentType.PAYER -> 3
                             }
                         }
 
@@ -1392,14 +1566,246 @@ fun BillingScreen(
                                     when (idx) {
                                         0 -> BillPaymentType.UNPAID
                                         1 -> BillPaymentType.CASH
-                                        else -> BillPaymentType.ONLINE
+                                        2 -> BillPaymentType.ONLINE
+                                        else -> BillPaymentType.PAYER
                                     }
                                 }
                                 billingViewModel.setPaymentType(nextType, billSummary.billAmount)
+                            },
+                            optionTestTags = if (isWalkInCash) {
+                                listOf("pay_mode_cash", "pay_mode_online")
+                            } else {
+                                listOf("pay_mode_unpaid", "pay_mode_cash", "pay_mode_online", "pay_mode_payer")
                             }
                         )
 
-                        if (paymentType == BillPaymentType.UNPAID && !isWalkInCash) {
+                        if (isPayerMode) {
+                            // =========================================================
+                            // PAYER MODE (§2.2): Show ONLY Payer row, Payer pays,
+                            // Customer pays the rest (if split), Limit line, Summary.
+                            // =========================================================
+                            // 1. Payer row (reuses Select customer component + 44dp Change button)
+                            if (liveSelectedPayer == null) {
+                                Surface(
+                                    onClick = { showSelectPayerSheet = true },
+                                    shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                    color = KwRaised,
+                                    border = BorderStroke(1.dp, KwBorder),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = KwTokens.INPUT_HEIGHT_DP.dp)
+                                        .testTag("select_payer_trigger")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = null,
+                                            tint = KwTextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = tr("Select payer", "पेयर चुनें"),
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = KwTextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                    color = KwRaised.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, KwBorder),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("selected_payer_row")
+                                ) {
+                                    KwBillCustomerRow(
+                                        customer = liveSelectedPayer,
+                                        isOverdue = isSelectedPayerOverdue,
+                                        onClick = { showSelectPayerSheet = true },
+                                        changeButtonLabel = tr("Change", "बदलें")
+                                    )
+                                }
+                            }
+
+                            // 2. Payer pays amount field (defaults to full bill total)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = tr("Payer pays", "पेयर भुगतान राशि"),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwText
+                                )
+                                KwBillFocusInputBox(
+                                    value = payerAmountStr,
+                                    onValueChange = { raw ->
+                                        if (raw.isEmpty() || raw.matches(Regex("^\\d*\\.?\\d*$"))) {
+                                            billingViewModel.setPayerAmountStr(raw)
+                                        }
+                                    },
+                                    placeholder = "0",
+                                    prefixText = "₹",
+                                    keyboardType = KeyboardType.Number,
+                                    isTabular = true,
+                                    modifier = Modifier.testTag("payer_amount_input")
+                                )
+                                if (payerExceedsBill) {
+                                    Text(
+                                        text = tr("More than the bill amount.", "राशि बिल से अधिक है।"),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = KwUdhari
+                                    )
+                                }
+                            }
+
+                            // 3. Customer pays the rest (ONLY shown if payer amount < bill total)
+                            if (billSummary.billAmount > BigDecimal.ZERO && payerAmountVal < billSummary.billAmount && !payerExceedsBill) {
+                                val customerFirstName = liveSelectedCustomer?.name?.trim()?.ifBlank { tr("Customer", "ग्राहक") }
+                                    ?: tr("Customer", "ग्राहक")
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.testTag("payer_customer_rest_section")
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "$customerFirstName pays the rest · ${CurrencyUtils.formatInr(customerRestAmount, false)}",
+                                            "$customerFirstName शेष भुगतान करेंगे · ${CurrencyUtils.formatInr(customerRestAmount, false)}"
+                                        ),
+                                        style = TextStyle(
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = TabularNumsFeature
+                                        ),
+                                        color = KwText
+                                    )
+                                    KwSegmentedControl(
+                                        options = listOf(
+                                            tr("Cash", "नकद"),
+                                            tr("Online", "ऑनलाइन"),
+                                            tr("Unpaid", "उधार")
+                                        ),
+                                        selectedIndex = when (payerRestMode) {
+                                            PayerRestPaymentMode.CASH -> 0
+                                            PayerRestPaymentMode.ONLINE -> 1
+                                            PayerRestPaymentMode.UNPAID -> 2
+                                        },
+                                        onSelect = { idx ->
+                                            val mode = when (idx) {
+                                                0 -> PayerRestPaymentMode.CASH
+                                                1 -> PayerRestPaymentMode.ONLINE
+                                                else -> PayerRestPaymentMode.UNPAID
+                                            }
+                                            billingViewModel.setPayerRestMode(mode)
+                                        },
+                                        optionTestTags = listOf("payer_rest_cash", "payer_rest_online", "payer_rest_unpaid")
+                                    )
+
+                                    if (payerRestMode == PayerRestPaymentMode.ONLINE && customerRestAmount > BigDecimal.ZERO) {
+                                        com.example.ui.upi.OnlineUpiPaymentSection(
+                                            accounts = savedUpiAccounts,
+                                            selectedAccount = activeBillUpiAccount,
+                                            needsDeviceDefaultSelection = billUpiResolution is com.example.upi.ActiveUpiResolution.NeedsDeviceDefaultSelection && billUpiOverrideId == null,
+                                            amount = customerRestAmount,
+                                            onChangeUpiClick = {
+                                                billUpiPickerIsDefault = billUpiResolution is com.example.upi.ActiveUpiResolution.NeedsDeviceDefaultSelection && billUpiOverrideId == null
+                                                openQrAfterUpiPick = false
+                                                showBillUpiPicker = true
+                                            },
+                                            onAddUpiClick = { showBillAddUpiForm = true },
+                                            onShowQrClick = {
+                                                billScanToPayAmount = customerRestAmount
+                                                if (activeBillUpiAccount == null && savedUpiAccounts.isNotEmpty()) {
+                                                    billUpiPickerIsDefault = true
+                                                    openQrAfterUpiPick = true
+                                                    showBillUpiPicker = true
+                                                } else {
+                                                    showBillScanToPayQr = true
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 4. Limit line (ONLY shown if payer has a limit set, BEFORE this bill is added)
+                            if (!payerLimitLine.isNullOrBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("payer_limit_line"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Info,
+                                        contentDescription = null,
+                                        tint = KwTextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = payerLimitLine,
+                                        style = TextStyle(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            fontFeatureSettings = TabularNumsFeature
+                                        ),
+                                        color = KwTextSecondary
+                                    )
+                                }
+                            }
+
+                            // 5. Small summary at bottom: Total, Payer, Customer
+                            Surface(
+                                shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                color = KwRaised,
+                                border = BorderStroke(1.dp, KwBorder),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("payer_split_summary")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    InlineBreakdownRow(
+                                        label = tr("Total", "कुल"),
+                                        value = CurrencyUtils.formatInr(billSummary.billAmount, false),
+                                        bold = true
+                                    )
+                                    val payerLabel = liveSelectedPayer?.name?.let { "${tr("Payer", "पेयर")} ($it)" }
+                                        ?: tr("Payer", "पेयर")
+                                    InlineBreakdownRow(
+                                        label = payerLabel,
+                                        value = CurrencyUtils.formatInr(payerAmountVal.min(billSummary.billAmount), false)
+                                    )
+                                    val customerRestSuffix = if (customerRestAmount > BigDecimal.ZERO) {
+                                        val modeWord = when (payerRestMode) {
+                                            PayerRestPaymentMode.CASH -> tr("Cash", "नकद")
+                                            PayerRestPaymentMode.ONLINE -> tr("Online", "ऑनलाइन")
+                                            PayerRestPaymentMode.UNPAID -> tr("Unpaid", "उधार")
+                                        }
+                                        " · $modeWord"
+                                    } else ""
+                                    InlineBreakdownRow(
+                                        label = "${tr("Customer", "ग्राहक")}$customerRestSuffix",
+                                        value = CurrencyUtils.formatInr(customerRestAmount, false)
+                                    )
+                                }
+                            }
+                        } else if (paymentType == BillPaymentType.UNPAID && !isWalkInCash) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     text = tr("Due date · optional", "भुगतान तारीख़ · वैकल्पिक"),
@@ -1509,21 +1915,36 @@ fun BillingScreen(
                                     )
                                 }
 
-                                if (paymentType == BillPaymentType.ONLINE && shopUpiId.isNotBlank()) {
-                                    Text(
-                                        text = tr(
-                                            "UPI QR code for $shopUpiId will appear after saving.",
-                                            "सेव करने के बाद $shopUpiId का UPI QR कोड दिखेगा।"
-                                        ),
-                                        fontSize = 12.5.sp,
-                                        color = KwTextSecondary
+                                if (paymentType == BillPaymentType.ONLINE) {
+                                    val onlineQrAmount = if (isWalkInCash) billSummary.billAmount else rawReceivedInput
+                                    com.example.ui.upi.OnlineUpiPaymentSection(
+                                        accounts = savedUpiAccounts,
+                                        selectedAccount = activeBillUpiAccount,
+                                        needsDeviceDefaultSelection = billUpiResolution is com.example.upi.ActiveUpiResolution.NeedsDeviceDefaultSelection && billUpiOverrideId == null,
+                                        amount = onlineQrAmount,
+                                        onChangeUpiClick = {
+                                            billUpiPickerIsDefault = billUpiResolution is com.example.upi.ActiveUpiResolution.NeedsDeviceDefaultSelection && billUpiOverrideId == null
+                                            openQrAfterUpiPick = false
+                                            showBillUpiPicker = true
+                                        },
+                                        onAddUpiClick = { showBillAddUpiForm = true },
+                                        onShowQrClick = {
+                                            billScanToPayAmount = onlineQrAmount
+                                            if (activeBillUpiAccount == null && savedUpiAccounts.isNotEmpty()) {
+                                                billUpiPickerIsDefault = true
+                                                openQrAfterUpiPick = true
+                                                showBillUpiPicker = true
+                                            } else {
+                                                showBillScanToPayQr = true
+                                            }
+                                        }
                                     )
                                 }
                             }
                         }
 
-                        // Balance due + Credit guard (hidden when Balance due == ₹0!)
-                        if (!isWalkInCash && billSummary.balanceDue > BigDecimal.ZERO) {
+                        // Balance due + Credit guard (hidden in Payer mode and when Balance due == ₹0!)
+                        if (!isWalkInCash && !isPayerMode && billSummary.balanceDue > BigDecimal.ZERO) {
                             HorizontalDivider(thickness = 1.dp, color = KwBorder)
 
                             Row(
@@ -1756,6 +2177,76 @@ fun BillingScreen(
         )
     }
 
+    if (showSelectPayerSheet) {
+        val payerLimitsByCustomerId = remember(customers, liveSelectedCustomer?.id, allSales, effectiveBillDateMillis) {
+            customers.associate { candidate ->
+                candidate.id to PayerLogic.computeSheetLimitLeftAmount(
+                    candidate = candidate,
+                    targetCustomerId = liveSelectedCustomer?.id,
+                    allSales = allSales,
+                    nowMillis = effectiveBillDateMillis
+                )
+            }
+        }
+        SelectCustomerSheet(
+            customers = customers,
+            overdueCustomerIds = overdueCustomerIds,
+            onSelectCustomer = { payer ->
+                billingViewModel.selectPayer(payer)
+                showSelectPayerSheet = false
+            },
+            onDismiss = { showSelectPayerSheet = false },
+            showAddNewCustomer = false,
+            title = tr("Select payer", "पेयर चुनें"),
+            excludeCustomerId = liveSelectedCustomer?.id,
+            limitLeftByCustomerId = payerLimitsByCustomerId
+        )
+    }
+
+    // Payer limit warning dialog (§2.3: warns, never blocks)
+    activePayerLimitWarning?.let { warning ->
+        AlertDialog(
+            onDismissRequest = { activePayerLimitWarning = null },
+            containerColor = KwCard,
+            title = {
+                Text(
+                    text = warning.title,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = KwText
+                )
+            },
+            text = {
+                Text(
+                    text = warning.body,
+                    style = TextStyle(
+                        fontSize = 14.5.sp,
+                        lineHeight = 21.sp,
+                        fontFeatureSettings = TabularNumsFeature
+                    ),
+                    color = KwTextSecondary
+                )
+            },
+            confirmButton = {
+                KwPrimaryButton(
+                    text = tr("Change amount", "राशि बदलें"),
+                    onClick = { activePayerLimitWarning = null },
+                    modifier = Modifier.testTag("payer_limit_warning_change_btn")
+                )
+            },
+            dismissButton = {
+                KwSecondaryButton(
+                    text = tr("Continue anyway", "फिर भी जारी रखें"),
+                    onClick = {
+                        activePayerLimitWarning = null
+                        executeSaveBill()
+                    },
+                    modifier = Modifier.testTag("payer_limit_warning_continue_btn")
+                )
+            }
+        )
+    }
+
     if (showAddItemsSheet) {
         AddItemsSheet(
             products = activeProducts,
@@ -1852,6 +2343,116 @@ fun BillingScreen(
             },
             onDismiss = { showEditHeaderDialog = false }
         )
+    }
+
+    if (showBillUpiPicker && savedUpiAccounts.isNotEmpty()) {
+        com.example.ui.upi.SelectUpiAccountSheet(
+            accounts = savedUpiAccounts,
+            selectedAccountId = activeBillUpiAccount?.id,
+            deviceDefaultId = deviceDefaultUpiId,
+            isSettingDeviceDefault = billUpiPickerIsDefault,
+            onSelect = { picked ->
+                if (billUpiPickerIsDefault) {
+                    com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, picked.id)
+                    deviceDefaultUpiId = picked.id
+                }
+                billUpiOverrideId = picked.id
+                showBillUpiPicker = false
+                if (openQrAfterUpiPick) {
+                    openQrAfterUpiPick = false
+                    showBillScanToPayQr = true
+                }
+            },
+            onAddNewUpiId = {
+                showBillUpiPicker = false
+                openQrAfterUpiPick = false
+                showBillAddUpiForm = true
+            },
+            onDismiss = {
+                showBillUpiPicker = false
+                openQrAfterUpiPick = false
+            }
+        )
+    }
+
+    if (showBillAddUpiForm) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showBillAddUpiForm = false },
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            com.example.ui.upi.AddOrEditUpiIdScreen(
+                existingAccounts = savedUpiAccounts,
+                editingAccount = null,
+                isCurrentlyDefault = false,
+                defaultPayeeNameHint = shopName,
+                onSave = { label, upiId, payeeName, makeDefault ->
+                    val result = com.example.upi.UpiQrLogic.saveUpiAccount(
+                        accounts = savedUpiAccounts,
+                        currentDefaultId = deviceDefaultUpiId,
+                        editingId = null,
+                        label = label,
+                        upiId = upiId,
+                        payeeName = payeeName,
+                        makeDefault = makeDefault,
+                        nowMillis = System.currentTimeMillis(),
+                        newId = "upi_${java.util.UUID.randomUUID().toString().take(8)}"
+                    )
+                    com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, result.deviceDefaultId)
+                    deviceDefaultUpiId = result.deviceDefaultId
+                    billUpiOverrideId = result.affectedAccount?.id
+                    scope.launch { repository.saveUpiAccounts(result.accounts) }
+                    showBillAddUpiForm = false
+                },
+                onBack = { showBillAddUpiForm = false }
+            )
+        }
+    }
+
+    if (showBillScanToPayQr) {
+        val customerLabel = if (isWalkInCash) "Walk-in" else liveSelectedCustomer?.name.orEmpty()
+        val qrSubtitle = if (customerLabel.isNotBlank()) {
+            "Bill #$effectiveBillNumber · $customerLabel"
+        } else {
+            "Bill #$effectiveBillNumber"
+        }
+        com.example.ui.upi.ScanToPayQrScreen(
+            subtitle = qrSubtitle,
+            amount = billScanToPayAmount,
+            accounts = savedUpiAccounts,
+            initialAccountId = activeBillUpiAccount?.id,
+            defaultPayeeNameHint = shopName,
+            onSaveAccounts = { updatedAccounts, newDefaultId ->
+                com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, newDefaultId)
+                deviceDefaultUpiId = newDefaultId
+                scope.launch { repository.saveUpiAccounts(updatedAccounts) }
+            },
+            onPaymentReceived = {
+                showBillScanToPayQr = false
+                if (isPayerMode && liveSelectedPayer != null && liveSelectedCustomer != null && payerLimitStatus != null) {
+                    val warning = PayerLogic.evaluatePayerLimitWarning(
+                        payer = liveSelectedPayer,
+                        customer = liveSelectedCustomer,
+                        newPayerAmount = payerAmountVal,
+                        status = payerLimitStatus
+                    )
+                    if (warning != null) {
+                        activePayerLimitWarning = warning
+                    } else {
+                        executeSaveBill()
+                    }
+                } else {
+                    executeSaveBill()
+                }
+            },
+            onDismiss = {
+                // Leaving without pressing Payment received saves NOTHING!
+                showBillScanToPayQr = false
+            }
+        )
+    }
     }
 }
 

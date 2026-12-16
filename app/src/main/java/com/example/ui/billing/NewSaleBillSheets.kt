@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.Customer
 import com.example.model.Product
+import com.example.reports.SupplierProfileSummary
 import com.example.ui.components.KwDeleteConfirmSheet
 import com.example.ui.components.KwFilterChip
 import com.example.ui.components.KwMoneyState
@@ -125,7 +126,7 @@ import java.util.Locale
 // ============================================================================
 
 @Composable
-internal fun KwBillSheetDragHandle() {
+fun KwBillSheetDragHandle() {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -149,7 +150,7 @@ internal fun KwBillSheetDragHandle() {
 }
 
 @Composable
-internal fun KwBillSheetHeader(
+fun KwBillSheetHeader(
     title: String,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -195,7 +196,7 @@ internal fun KwBillSheetHeader(
 }
 
 @Composable
-internal fun KwBillFocusInputBox(
+fun KwBillFocusInputBox(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
@@ -292,7 +293,7 @@ internal fun KwBillFocusInputBox(
 }
 
 @Composable
-internal fun KwBillDashedRowButton(
+fun KwBillDashedRowButton(
     text: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
@@ -357,7 +358,9 @@ internal fun KwBillCustomerRow(
     isOverdue: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    trailingActionLabel: String? = null
+    trailingActionLabel: String? = null,
+    extraSubLine: String? = null,
+    changeButtonLabel: String? = null
 ) {
     val moneyState = resolveCustomerMoneyState(customer, isOverdue)
     val amountColor = kwAmountColorForState(moneyState)
@@ -430,6 +433,19 @@ internal fun KwBillCustomerRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (!extraSubLine.isNullOrBlank()) {
+                Text(
+                    text = extraSubLine,
+                    style = TextStyle(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = TabularNumsFeature
+                    ).forBilingualText(extraSubLine),
+                    color = KwPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (!trailingActionLabel.isNullOrBlank()) {
                 Text(
                     text = trailingActionLabel,
@@ -440,22 +456,49 @@ internal fun KwBillCustomerRow(
             }
         }
 
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = CurrencyUtils.formatInr(customer.totalUdhari),
-                style = TextStyle(
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = TabularNumsFeature
-                ),
-                color = amountColor,
-                maxLines = 1,
-                softWrap = false
-            )
-            KwStatusPill(state = moneyState, label = pillLabel)
+        if (!changeButtonLabel.isNullOrBlank()) {
+            Surface(
+                onClick = onClick,
+                shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                color = KwCard,
+                border = BorderStroke(1.dp, KwBorderStrong),
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .height(44.dp)
+                    .testTag("payer_change_btn")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                ) {
+                    Text(
+                        text = changeButtonLabel,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = CurrencyUtils.formatInr(customer.totalUdhari),
+                    style = TextStyle(
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = TabularNumsFeature
+                    ),
+                    color = amountColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                KwStatusPill(state = moneyState, label = pillLabel)
+            }
         }
     }
 }
@@ -620,17 +663,30 @@ fun SelectCustomerSheet(
     customers: List<Customer>,
     overdueCustomerIds: Set<String>,
     onSelectCustomer: (Customer) -> Unit,
-    onAddNewCustomer: () -> Unit,
-    onDismiss: () -> Unit
+    onAddNewCustomer: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    showAddNewCustomer: Boolean = onAddNewCustomer != null,
+    title: String? = null,
+    excludeCustomerId: String? = null,
+    limitLeftByCustomerId: Map<String, BigDecimal?> = emptyMap()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
     var selectedVillage by remember { mutableStateOf<String?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
 
-    val villageChips = remember(customers) { buildVillageChipCounts(customers) }
-    val filteredCustomers = remember(customers, selectedVillage, searchQuery) {
-        filterBillCustomers(customers, selectedVillage, searchQuery)
+    val eligibleCustomers = remember(customers, excludeCustomerId) {
+        customers.filter {
+            it.id != "walk_in_customer" &&
+                !it.name.equals("Walk-in", ignoreCase = true) &&
+                !it.name.equals("Walk-in Cash Customer", ignoreCase = true) &&
+                (excludeCustomerId.isNullOrBlank() || it.id != excludeCustomerId)
+        }
+    }
+
+    val villageChips = remember(eligibleCustomers) { buildVillageChipCounts(eligibleCustomers) }
+    val filteredCustomers = remember(eligibleCustomers, selectedVillage, searchQuery) {
+        filterBillCustomers(eligibleCustomers, selectedVillage, searchQuery)
     }
 
     LaunchedEffect(Unit) {
@@ -657,7 +713,7 @@ fun SelectCustomerSheet(
                 .heightIn(min = 380.dp, max = 640.dp)
         ) {
             KwBillSheetHeader(
-                title = tr("Select customer", "ग्राहक चुनें"),
+                title = title ?: tr("Select customer", "ग्राहक चुनें"),
                 onClose = onDismiss
             )
 
@@ -732,14 +788,16 @@ fun SelectCustomerSheet(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // First row: dashed + New customer
-                item(key = "add_new_customer_row") {
-                    KwBillDashedRowButton(
-                        text = tr("+ New customer", "+ नया ग्राहक"),
-                        icon = Icons.Default.PersonAdd,
-                        onClick = onAddNewCustomer,
-                        modifier = Modifier.testTag("sheet_new_customer_btn")
-                    )
+                // First row: dashed + New customer (shown in Bills; optional in Reports)
+                if (showAddNewCustomer && onAddNewCustomer != null) {
+                    item(key = "add_new_customer_row") {
+                        KwBillDashedRowButton(
+                            text = tr("+ New customer", "+ नया ग्राहक"),
+                            icon = Icons.Default.PersonAdd,
+                            onClick = onAddNewCustomer,
+                            modifier = Modifier.testTag("sheet_new_customer_btn")
+                        )
+                    }
                 }
 
                 if (filteredCustomers.isEmpty()) {
@@ -760,6 +818,13 @@ fun SelectCustomerSheet(
                     }
                 } else {
                     items(filteredCustomers, key = { it.id }) { customer ->
+                        val limitLeft = limitLeftByCustomerId[customer.id]
+                        val limitLine = limitLeft?.let {
+                            tr(
+                                "Limit left ${CurrencyUtils.formatInr(it, false)}",
+                                "शेष सीमा ${CurrencyUtils.formatInr(it, false)}"
+                            )
+                        }
                         Surface(
                             shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
                             color = KwCard,
@@ -770,12 +835,324 @@ fun SelectCustomerSheet(
                             KwBillCustomerRow(
                                 customer = customer,
                                 isOverdue = overdueCustomerIds.contains(customer.id),
-                                onClick = { onSelectCustomer(customer) }
+                                onClick = { onSelectCustomer(customer) },
+                                extraSubLine = limitLine
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Reusable Supplier Picker Bottom Sheet sharing the exact same Bills SelectCustomerSheet
+ * design, search box, village/city filter chips with counts, Wheat Gold avatar, and status pills.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SelectSupplierSheet(
+    suppliers: List<SupplierProfileSummary>,
+    onSelectSupplier: (SupplierProfileSummary) -> Unit,
+    onDismiss: () -> Unit,
+    onAddNewSupplier: (() -> Unit)? = null
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCity by remember { mutableStateOf<String?>(null) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    val cityChips = remember(suppliers) {
+        val chips = mutableListOf(
+            VillageChipCount(village = null, label = "All · ${suppliers.size}", count = suppliers.size)
+        )
+        suppliers
+            .map { it.village.trim() }
+            .filter { it.isNotEmpty() }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase(Locale.ROOT) })
+            .forEach { (city, count) ->
+                chips.add(VillageChipCount(village = city, label = "$city · $count", count = count))
+            }
+        chips
+    }
+
+    val filteredSuppliers = remember(suppliers, selectedCity, searchQuery) {
+        val cityFiltered = if (selectedCity.isNullOrBlank()) {
+            suppliers
+        } else {
+            suppliers.filter { it.village.trim().equals(selectedCity!!.trim(), ignoreCase = true) }
+        }
+        val q = searchQuery.trim()
+        val searched = if (q.isEmpty()) {
+            cityFiltered
+        } else {
+            cityFiltered.filter { s ->
+                s.name.contains(q, ignoreCase = true) ||
+                    s.village.contains(q, ignoreCase = true) ||
+                    s.phone.contains(q, ignoreCase = true)
+            }
+        }
+        searched.sortedBy { it.name.trim().lowercase(Locale.ROOT) }
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            searchFocusRequester.requestFocus()
+        } catch (_: Throwable) {}
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(
+            topStart = KwTokens.RADIUS_SHEET_DP.dp,
+            topEnd = KwTokens.RADIUS_SHEET_DP.dp
+        ),
+        containerColor = KwCard,
+        tonalElevation = 0.dp,
+        dragHandle = { KwBillSheetDragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .heightIn(min = 380.dp, max = 640.dp)
+        ) {
+            KwBillSheetHeader(
+                title = tr("Select supplier", "सप्लायर चुनें"),
+                onClose = onDismiss
+            )
+
+            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                KwBillFocusInputBox(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = tr("Search supplier, village, phone…", "सप्लायर, गाँव, फ़ोन खोजें…"),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = KwTextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    trailingContent = if (searchQuery.isNotEmpty()) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = tr("Clear search", "खोज साफ़ करें"),
+                                tint = KwTextSecondary,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clickable { searchQuery = "" }
+                            )
+                        }
+                    } else null,
+                    focusRequester = searchFocusRequester,
+                    modifier = Modifier.testTag("select_supplier_search_input")
+                )
+            }
+
+            if (cityChips.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    cityChips.forEach { chip ->
+                        KwFilterChip(
+                            label = chip.label,
+                            selected = selectedCity == chip.village,
+                            onClick = { selectedCity = chip.village }
+                        )
+                    }
+                }
+            }
+
+            val countLabel = tr(
+                "${formatCountPlural(filteredSuppliers.size, "supplier", "suppliers")} · A–Z",
+                "${filteredSuppliers.size} सप्लायर · A–Z"
+            )
+            Text(
+                text = countLabel,
+                style = TextStyle(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = TabularNumsFeature
+                ).forBilingualText(countLabel),
+                color = KwTextMuted,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onAddNewSupplier != null) {
+                    item(key = "add_new_supplier_row") {
+                        KwBillDashedRowButton(
+                            text = tr("Add new supplier", "नया सप्लायर जोड़ें"),
+                            icon = Icons.Default.Add,
+                            onClick = onAddNewSupplier,
+                            modifier = Modifier.testTag("sheet_new_supplier_btn")
+                        )
+                    }
+                }
+
+                if (filteredSuppliers.isEmpty()) {
+                    item(key = "no_matching_suppliers") {
+                        Surface(
+                            shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                            color = KwRaised,
+                            border = BorderStroke(1.dp, KwBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = tr("No matching suppliers found.", "कोई मिलता-जुलता सप्लायर नहीं मिला।"),
+                                fontSize = 14.sp,
+                                color = KwTextSecondary,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(filteredSuppliers, key = { it.key }) { supplier ->
+                        Surface(
+                            shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                            color = KwCard,
+                            border = BorderStroke(1.dp, KwBorder),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            KwBillSupplierRow(
+                                supplier = supplier,
+                                onClick = { onSelectSupplier(supplier) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KwBillSupplierRow(
+    supplier: SupplierProfileSummary,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val hasOwed = supplier.amountOwed > BigDecimal.ZERO
+    val hasAdvance = supplier.amountOwed < BigDecimal.ZERO
+    val moneyState = if (hasOwed) KwMoneyState.HAS_UDHARI else KwMoneyState.CLEAR
+    val amountColor = kwAmountColorForState(moneyState)
+    val cityPart = supplier.village.trim()
+    val balancePart = when {
+        hasOwed -> "You owe ${CurrencyUtils.formatInr(supplier.amountOwed)}"
+        hasAdvance -> "Advance ${CurrencyUtils.formatInr(supplier.amountOwed.abs())}"
+        else -> ""
+    }
+    val subLine = listOf(cityPart, balancePart)
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+        .ifBlank {
+            supplier.phone.trim().ifBlank { tr("Saved supplier", "सेव किया गया सप्लायर") }
+        }
+    val initials = remember(supplier.name) {
+        supplier.name
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercaseChar().toString() }
+            .ifBlank { "?" }
+    }
+    val pillLabel = when {
+        hasOwed -> tr("You owe", "देना है")
+        hasAdvance -> tr("Advance", "अग्रिम")
+        else -> tr("Clear", "साफ़")
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = KwTokens.LIST_ROW_MIN_HEIGHT_DP.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(KwGoldPillBg)
+                .border(1.dp, KwGoldPillBorder, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initials,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = KwGoldText
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = supplier.name,
+                style = TextStyle(
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 22.sp
+                ).forBilingualText(supplier.name),
+                color = KwText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subLine.isNotBlank()) {
+                Text(
+                    text = subLine,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Normal,
+                        lineHeight = 19.sp
+                    ).forBilingualText(subLine),
+                    color = KwTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = CurrencyUtils.formatInr(supplier.amountOwed.abs()),
+                style = TextStyle(
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = TabularNumsFeature
+                ),
+                color = amountColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            KwStatusPill(state = moneyState, label = pillLabel)
         }
     }
 }
@@ -934,8 +1311,8 @@ fun AddItemsSheet(
                     }
                 } else {
                     items(filteredProducts, key = { it.id }) { prod ->
-                        val config = remember(prod.id, prod.updatedAt) { rateConfigProvider(prod) }
-                        val defaultUnit = remember(prod.id, config) { defaultBillUnitOption(prod, config) }
+                        val config = rateConfigProvider(prod)
+                        val defaultUnit = defaultBillUnitOption(prod, config)
                         val inBillTriple = lineByProductId[prod.id]
                         val isInBill = inBillTriple != null
                         val isPriceZero = defaultUnit.ratePerUnit <= BigDecimal.ZERO
@@ -1266,7 +1643,7 @@ fun EditItemLineSheet(
         }
     }
 
-    val canEditPrice = canOverrideRate || activeOption.ratePerUnit <= BigDecimal.ZERO
+    val canEditPrice = canOverrideRate
     val parsedQty = (qtyStr.toBigDecimalOrNull() ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
     val parsedPrice = priceStr.toBigDecimalOrNull()?.max(BigDecimal.ZERO)
     val overridePrice = if (parsedPrice != null && parsedPrice.compareTo(activeOption.ratePerUnit) != 0) {
@@ -1475,6 +1852,8 @@ fun EditItemLineSheet(
                                 "आज का भाव: ${CurrencyUtils.formatInr(activeOption.ratePerUnit)} (भाव केवल एडमिन बदल सकते हैं)।"
                             )
                         }
+                    } else if (!canOverrideRate) {
+                        tr("Price not set in Today's Rates. Ask Admin or Manager to set the rate.", "आज के भाव में रेट नहीं है। एडमिन या मैनेजर से भाव सेट करवाएं।")
                     } else if (isEstimateMode) {
                         tr("Price not set in Today's Rates. Enter price for this estimate.", "आज के भाव में रेट नहीं है। इस पर्चे का भाव दर्ज करें।")
                     } else {
@@ -1604,7 +1983,7 @@ fun EditItemLineSheet(
                                 color = KwText
                             )
                             Text(
-                                text = CurrencyUtils.formatInr(breakdown.lineTotal),
+                                text = CurrencyUtils.formatInr(if (gstEnabled) breakdown.lineTotal.add(lineGst) else breakdown.lineTotal),
                                 style = TextStyle(
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1680,7 +2059,8 @@ fun EditItemLineSheet(
                                 unitPriceOverrideStr = cleanOverride,
                                 discountMode = discountMode,
                                 discountValueStr = discountStr.trim(),
-                                snapshotUnitRate = activeOption.ratePerUnit
+                                snapshotUnitRate = activeOption.ratePerUnit,
+                                exactAmountPaise = null
                             )
                             onSaveLine(updatedLine)
                         },

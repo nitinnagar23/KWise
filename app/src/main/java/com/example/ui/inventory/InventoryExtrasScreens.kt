@@ -3,7 +3,11 @@ package com.example.ui.inventory
 import com.example.ui.theme.kw
 import android.content.Context
 import android.content.Intent
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -98,6 +103,8 @@ import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
 import com.example.util.CurrencyUtils
 import com.example.util.tr
+import java.io.File
+import java.io.FileOutputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
@@ -921,15 +928,24 @@ internal fun ShareReorderListScreen(
                             ) {
                                 Button(
                                     onClick = {
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, msgText)
-                                        }
-                                        try {
-                                            context.startActivity(
-                                                Intent.createChooser(shareIntent, "Send reorder to $supplierName")
+                                        if (modeTab == 1) {
+                                            shareReorderSupplierPdf(
+                                                context = context,
+                                                supplierName = supplierName,
+                                                supplierPhone = phone,
+                                                messageBody = msgText
                                             )
-                                        } catch (_: Exception) {}
+                                        } else {
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, msgText)
+                                            }
+                                            com.example.util.safeStartActivity(
+                                                context,
+                                                Intent.createChooser(shareIntent, "Send reorder to $supplierName"),
+                                                "No app found to share reorder list"
+                                            )
+                                        }
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -942,7 +958,11 @@ internal fun ShareReorderListScreen(
                                         .testTag("send_whatsapp_$supplierName")
                                 ) {
                                     Text(
-                                        text = tr("Send on WhatsApp", "WhatsApp पर भेजें"),
+                                        text = if (modeTab == 1) {
+                                            tr("Share PDF", "PDF शेयर करें")
+                                        } else {
+                                            tr("Send on WhatsApp", "WhatsApp पर भेजें")
+                                        },
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -1039,35 +1059,31 @@ internal fun BarcodeScannerScreen(
     BackHandler { onClose() }
 
     val context = LocalContext.current
-    var flashOn by remember { mutableStateOf(false) }
-
-    // Default to Page 5 (Found state) if products exist, or allow toggling between Found and Not found (Page 6)
-    var scannedCode by remember { mutableStateOf("8901234567890") }
-    var isFoundMode by remember { mutableStateOf(true) }
+    var scannedCode by remember { mutableStateOf("") }
     var showTypeCodeDialog by remember { mutableStateOf(false) }
     var showLinkProductDialog by remember { mutableStateOf(false) }
 
-    val matchedProduct = remember(products, metaMap, scannedCode, isFoundMode) {
-        if (!isFoundMode) {
+    val matchedProduct = remember(products, metaMap, scannedCode) {
+        val code = scannedCode.trim()
+        if (code.isBlank()) {
             null
         } else {
-            products.find { metaMap[it.id]?.barcode == scannedCode }
-                ?: products.find { it.feedName.contains("Cattle Feed", ignoreCase = true) }
-                ?: products.firstOrNull()
+            products.find { metaMap[it.id]?.barcode?.trim().equals(code, ignoreCase = true) }
         }
     }
+    val isFoundMode = matchedProduct != null
 
-    val displayProductTitle = matchedProduct?.let { formatProductCardTitle(it) } ?: "Cattle Feed (50 kg)"
-    val displayStockLabel = matchedProduct?.let { formatProductQuantityLabel(it) } ?: "18 bags"
-    val displayBagRate = matchedProduct?.let { CurrencyUtils.formatInr(it.bagSellingPrice) } ?: "₹1,350"
-    val display1KgRate = matchedProduct?.let { CurrencyUtils.formatInr(it.per1KgPrice) } ?: "₹27"
+    val displayProductTitle = matchedProduct?.let { formatProductCardTitle(it) }.orEmpty()
+    val displayStockLabel = matchedProduct?.let { formatProductQuantityLabel(it) } ?: "0"
+    val displayBagRate = matchedProduct?.let { CurrencyUtils.formatInr(it.bagSellingPrice) } ?: "₹0"
+    val display1KgRate = matchedProduct?.let { CurrencyUtils.formatInr(it.per1KgPrice) } ?: "₹0"
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0D171E))
+            .background(FlatDarkBg)
     ) {
-        // 1. Dark Scanner Top Header
+        // 1. Top Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1082,7 +1098,8 @@ internal fun BarcodeScannerScreen(
                 Surface(
                     onClick = onClose,
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF1F2A33),
+                    color = FlatDarkCard,
+                    border = BorderStroke(1.dp, FlatDarkBorder),
                     modifier = Modifier
                         .size(44.dp)
                         .testTag("barcode_close_btn")
@@ -1091,135 +1108,170 @@ internal fun BarcodeScannerScreen(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = tr("Close", "बंद करें"),
-                            tint = Color.White,
+                            tint = FlatTextPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
 
-                Text(
-                    text = tr("Scan barcode", "बारकोड स्कैन करें"),
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-
-            Surface(
-                onClick = { flashOn = !flashOn },
-                shape = RoundedCornerShape(12.dp),
-                color = if (flashOn) Color(0xFF34D399).copy(alpha = 0.25f) else Color(0xFF1F2A33),
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("barcode_flash_btn")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.FlashOn,
-                        contentDescription = tr("Flash", "फ़्लैश"),
-                        tint = if (flashOn) Color(0xFF34D399) else Color.White,
-                        modifier = Modifier.size(20.dp)
+                Column {
+                    Text(
+                        text = tr("Barcode lookup", "बारकोड खोजें"),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = FlatTextPrimary
+                    )
+                    Text(
+                        text = tr(
+                            "Enter or paste a bag barcode / SKU",
+                            "बोरी का बारकोड या SKU दर्ज करें"
+                        ),
+                        fontSize = 12.5.sp,
+                        color = FlatTextSecondary
                     )
                 }
             }
         }
 
-        // 2. Camera Viewfinder Area with green corner brackets & barcode illustration
+        // 2. Honest Barcode Lookup Input Area (hardware scanner / manual entry)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clickable {
-                    // Tapping viewfinder toggles between Page 5 (Found) and Page 6 (Not found) for easy inspection
-                    isFoundMode = !isFoundMode
-                    scannedCode = if (isFoundMode) "8901234567890" else "8906012345671"
-                },
+                .padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .height(175.dp),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = FlatDarkCard,
+                border = BorderStroke(1.dp, FlatDarkBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val bracketColor = Color(0xFF34D399)
-                    val strokeW = 4.dp.toPx()
-                    val cornerLen = 36.dp.toPx()
-                    val w = size.width
-                    val h = size.height
-
-                    // Top-left bracket
-                    drawLine(bracketColor, Offset(0f, 0f), Offset(cornerLen, 0f), strokeW, StrokeCap.Round)
-                    drawLine(bracketColor, Offset(0f, 0f), Offset(0f, cornerLen), strokeW, StrokeCap.Round)
-
-                    // Top-right bracket
-                    drawLine(bracketColor, Offset(w - cornerLen, 0f), Offset(w, 0f), strokeW, StrokeCap.Round)
-                    drawLine(bracketColor, Offset(w, 0f), Offset(w, cornerLen), strokeW, StrokeCap.Round)
-
-                    // Bottom-left bracket
-                    drawLine(bracketColor, Offset(0f, h - cornerLen), Offset(0f, h), strokeW, StrokeCap.Round)
-                    drawLine(bracketColor, Offset(0f, h), Offset(cornerLen, h), strokeW, StrokeCap.Round)
-
-                    // Bottom-right bracket
-                    drawLine(bracketColor, Offset(w - cornerLen, h), Offset(w, h), strokeW, StrokeCap.Round)
-                    drawLine(bracketColor, Offset(w, h - cornerLen), Offset(w, h), strokeW, StrokeCap.Round)
-
-                    // Vertical white barcode bars in the middle
-                    val barStartX = w * 0.14f
-                    val barEndX = w * 0.86f
-                    val barTop = h * 0.25f
-                    val barBottom = h * 0.72f
-                    val pattern = listOf(4f, 2f, 5f, 2f, 3f, 5f, 2f, 4f, 6f, 2f, 3f, 5f, 3f, 2f, 6f, 3f, 4f, 2f)
-                    var curX = barStartX
-                    val step = (barEndX - barStartX) / pattern.size
-                    pattern.forEachIndexed { idx, thickness ->
-                        if (idx % 2 == 0 && curX < barEndX) {
-                            drawLine(
-                                color = Color.White,
-                                start = Offset(curX, barTop),
-                                end = Offset(curX, barBottom),
-                                strokeWidth = thickness.dp.toPx() * 0.75f
-                            )
-                        }
-                        curX += step
-                    }
-
-                    // Horizontal green laser line across the barcode
-                    drawLine(
-                        color = bracketColor,
-                        start = Offset(w * 0.10f, h * 0.50f),
-                        end = Offset(w * 0.90f, h * 0.50f),
-                        strokeWidth = 3.dp.toPx(),
-                        cap = StrokeCap.Round
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = tr("Barcode / SKU code", "बारकोड / SKU कोड"),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = FlatTextPrimary
                     )
+                    OutlinedTextField(
+                        value = scannedCode,
+                        onValueChange = { scannedCode = it },
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = tr("Type or scan with USB/Bluetooth scanner…", "कोड टाइप करें या स्कैनर से दर्ज करें…"),
+                                color = FlatTextMuted,
+                                fontSize = 14.sp
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                tint = FlatTextSecondary
+                            )
+                        },
+                        trailingIcon = {
+                            if (scannedCode.isNotBlank()) {
+                                IconButton(onClick = { scannedCode = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = tr("Clear", "साफ़ करें"),
+                                        tint = FlatTextSecondary
+                                    )
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = FlatDarkBg,
+                            unfocusedContainerColor = FlatDarkBg,
+                            focusedBorderColor = InvBrandGreen,
+                            unfocusedBorderColor = FlatDarkBorder,
+                            focusedTextColor = FlatTextPrimary,
+                            unfocusedTextColor = FlatTextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("barcode_lookup_input")
+                    )
+
+                    val savedBarcodes = remember(products, metaMap) {
+                        products.mapNotNull { p ->
+                            val code = metaMap[p.id]?.barcode?.trim().orEmpty()
+                            if (code.isNotBlank()) p to code else null
+                        }.take(5)
+                    }
+                    if (scannedCode.isBlank() && savedBarcodes.isNotEmpty()) {
+                        Text(
+                            text = tr("Linked barcodes in inventory", "इन्वेंटरी में जुड़े बारकोड"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FlatTextSecondary
+                        )
+                        savedBarcodes.forEach { (prod, code) ->
+                            Surface(
+                                onClick = { scannedCode = code },
+                                shape = RoundedCornerShape(12.dp),
+                                color = InvSoftSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = prod.feedName,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = FlatTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = code,
+                                        fontSize = 12.5.sp,
+                                        color = FlatTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    } else if (scannedCode.isBlank()) {
+                        Text(
+                            text = tr(
+                                "Type any barcode above to look up an item, add it to a bill, or link it to an inventory product.",
+                                "किसी आइटम को खोजने, बिल में जोड़ने या लिंक करने के लिए ऊपर बारकोड दर्ज करें।"
+                            ),
+                            fontSize = 13.sp,
+                            color = FlatTextSecondary
+                        )
+                    }
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = if (isFoundMode) {
-                    tr("Barcode read · tap Add to bill to continue", "बारकोड पढ़ा गया · बिल में जोड़ने के लिए टैप करें")
-                } else {
-                    tr("Point the camera at the barcode on the bag", "बोरी पर दिए गए बारकोड पर कैमरा दिखाएं")
-                },
-                fontSize = 13.5.sp,
-                color = Color(0xFFCBD5E1),
-                textAlign = TextAlign.Center
-            )
         }
 
-        // 3. Bottom Sheet Card (Page 5 Found state OR Page 6 Not found state)
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = FlatDarkCard
-        ) {
-            if (isFoundMode) {
+        // 3. Bottom Sheet Card (shown once a code is entered)
+        if (scannedCode.isNotBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = FlatDarkCard
+            ) {
+                if (isFoundMode) {
                 // ============================================================
                 // PAGE 5: FOUND BARCODE CARD
                 // ============================================================
@@ -1312,13 +1364,9 @@ internal fun BarcodeScannerScreen(
                     ) {
                         Button(
                             onClick = {
-                                if (matchedProduct != null) {
-                                    onAddToBill(matchedProduct)
-                                } else {
-                                    Toast.makeText(context, "Added to bill", Toast.LENGTH_SHORT).show()
-                                    onClose()
-                                }
+                                matchedProduct?.let { onAddToBill(it) }
                             },
+                            enabled = matchedProduct != null,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = InvBrandGreen,
@@ -1536,20 +1584,20 @@ internal fun BarcodeScannerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = tr("Scan again", "फिर से स्कैन करें"),
+                            text = tr("Enter another code", "दूसरा कोड दर्ज करें"),
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = FlatTextSecondary,
                             modifier = Modifier
                                 .clickable {
-                                    isFoundMode = true
-                                    scannedCode = "8901234567890"
+                                    showTypeCodeDialog = true
                                 }
                                 .padding(vertical = 4.dp)
                                 .testTag("scanner_scan_again_btn")
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -1582,8 +1630,6 @@ internal fun BarcodeScannerScreen(
                         val clean = typedCode.trim()
                         if (clean.isNotBlank()) {
                             scannedCode = clean
-                            val match = products.find { metaMap[it.id]?.barcode == clean }
-                            isFoundMode = match != null || clean == "8901234567890"
                         }
                         showTypeCodeDialog = false
                     },
@@ -1631,7 +1677,6 @@ internal fun BarcodeScannerScreen(
                                 onClick = {
                                     onLinkBarcodeToProduct(prod, scannedCode)
                                     showLinkProductDialog = false
-                                    isFoundMode = true
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 color = InvSoftSurface,
@@ -1836,9 +1881,11 @@ internal fun StockHistoryScreen(
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, exportText)
                             }
-                            try {
-                                context.startActivity(Intent.createChooser(shareIntent, "Export Stock History"))
-                            } catch (_: Exception) {}
+                            com.example.util.safeStartActivity(
+                                context,
+                                Intent.createChooser(shareIntent, "Export Stock History"),
+                                "No app found to export stock history"
+                            )
                         },
                         shape = RoundedCornerShape(12.dp),
                         color = FlatDarkCard,
@@ -1953,6 +2000,7 @@ internal fun StockHistoryScreen(
                         DropdownMenu(
                             expanded = itemDropdownExpanded,
                             onDismissRequest = { itemDropdownExpanded = false },
+                            containerColor = FlatDarkCard,
                             modifier = Modifier.background(FlatDarkCard)
                         ) {
                             DropdownMenuItem(
@@ -1998,6 +2046,7 @@ internal fun StockHistoryScreen(
                         DropdownMenu(
                             expanded = periodDropdownExpanded,
                             onDismissRequest = { periodDropdownExpanded = false },
+                            containerColor = FlatDarkCard,
                             modifier = Modifier.background(FlatDarkCard)
                         ) {
                             listOf(
@@ -2410,7 +2459,7 @@ internal fun InventoryCategoriesScreen(
     if (showAddOrEditSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var categoryNameInput by remember(editingCategory) {
-            mutableStateOf(editingCategory?.name ?: "Minerals & supplements")
+            mutableStateOf(editingCategory?.name ?: "")
         }
         var selectedColorHex by remember(editingCategory) {
             mutableLongStateOf(editingCategory?.colorHex ?: 0xFF7C3AEDL)
@@ -2418,13 +2467,9 @@ internal fun InventoryCategoriesScreen(
         val selectedProductIds = remember(editingCategory, products, metaMap) {
             val map = mutableStateMapOf<String, Boolean>()
             products.forEach { prod ->
-                val curCat = metaMap[prod.id]?.category ?: "Feed"
-                val shouldPreselect = if (editingCategory != null) {
+                val curCat = metaMap[prod.id]?.category ?: ""
+                val shouldPreselect = editingCategory != null &&
                     curCat.equals(editingCategory!!.name, ignoreCase = true)
-                } else {
-                    prod.feedName.contains("Mineral", ignoreCase = true) ||
-                        prod.feedName.contains("Calcium", ignoreCase = true)
-                }
                 map[prod.id] = shouldPreselect
             }
             map
@@ -2439,6 +2484,9 @@ internal fun InventoryCategoriesScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -2531,7 +2579,7 @@ internal fun InventoryCategoriesScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        products.take(8).forEachIndexed { idx, prod ->
+                        products.forEachIndexed { idx, prod ->
                             if (idx > 0) {
                                 HorizontalDivider(color = FlatDarkBorder.copy(alpha = 0.7f))
                             }
@@ -2614,9 +2662,21 @@ internal fun InventoryCategoriesScreen(
                         onClick = {
                             val cleanName = categoryNameInput.trim()
                             if (cleanName.isNotBlank()) {
-                                val existingIdx = categories.indexOfFirst {
-                                    it.id == editingCategory?.id || it.name.equals(cleanName, ignoreCase = true)
+                                val duplicateIdx = categories.indexOfFirst {
+                                    it.name.equals(cleanName, ignoreCase = true) && it.id != editingCategory?.id
                                 }
+                                if (duplicateIdx >= 0) {
+                                    Toast.makeText(
+                                        context,
+                                        "Category \"$cleanName\" already exists",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@Button
+                                }
+                                val oldName = editingCategory?.name
+                                val existingIdx = if (editingCategory != null) {
+                                    categories.indexOfFirst { it.id == editingCategory!!.id }
+                                } else -1
                                 val updatedConfig = InventoryCategoryConfig(
                                     id = editingCategory?.id ?: UUID.randomUUID().toString(),
                                     name = cleanName,
@@ -2632,6 +2692,8 @@ internal fun InventoryCategoriesScreen(
                                 selectedProductIds.forEach { (prodId, isChecked) ->
                                     if (isChecked) {
                                         InventoryMetaPrefs.updateProductCategory(context, prodId, cleanName)
+                                    } else if (oldName != null && metaMap[prodId]?.category.equals(oldName, ignoreCase = true)) {
+                                        InventoryMetaPrefs.updateProductCategory(context, prodId, "Uncategorised")
                                     }
                                 }
                                 localMetaTick++
@@ -2663,3 +2725,134 @@ internal fun InventoryCategoriesScreen(
         }
     }
 }
+
+private fun shareReorderSupplierPdf(
+    context: Context,
+    supplierName: String,
+    supplierPhone: String,
+    messageBody: String
+) {
+    val doc = PdfDocument()
+    try {
+        val pageWidth = 595
+        val pageHeight = 842
+        val marginX = 40f
+        val maxContentWidth = pageWidth - (marginX * 2)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor("#0F172A")
+            textSize = 18f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor("#475569")
+            textSize = 11.5f
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor("#1E293B")
+            textSize = 12.5f
+        }
+        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor("#CBD5E1")
+            strokeWidth = 1f
+        }
+
+        val wrappedLines = mutableListOf<String>()
+        messageBody.split("\n").forEach { rawLine ->
+            if (rawLine.isBlank()) {
+                wrappedLines.add("")
+            } else {
+                var remaining = rawLine
+                while (remaining.isNotEmpty()) {
+                    val count = bodyPaint.breakText(remaining, true, maxContentWidth, null)
+                        .coerceAtLeast(1)
+                    if (count >= remaining.length) {
+                        wrappedLines.add(remaining)
+                        break
+                    }
+                    val lastSpace = remaining.substring(0, count).lastIndexOf(' ')
+                    val cut = if (lastSpace > count / 2) lastSpace else count
+                    wrappedLines.add(remaining.substring(0, cut).trimEnd())
+                    remaining = remaining.substring(cut).trimStart()
+                }
+            }
+        }
+
+        val dateLabel = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+        var pageNum = 1
+        var lineIndex = 0
+        while (lineIndex < wrappedLines.size || pageNum == 1) {
+            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create()
+            val page = doc.startPage(pageInfo)
+            val canvas = page.canvas
+            var y = 52f
+
+            if (pageNum == 1) {
+                canvas.drawText("Purchase Reorder List", marginX, y, titlePaint)
+                y += 20f
+                val supplierLine = buildString {
+                    append("Supplier: ")
+                    append(supplierName.ifBlank { "General Supplier" })
+                    if (supplierPhone.isNotBlank()) {
+                        append("  |  ")
+                        append(supplierPhone)
+                    }
+                }
+                canvas.drawText(supplierLine, marginX, y, subPaint)
+                y += 16f
+                canvas.drawText("Generated: $dateLabel", marginX, y, subPaint)
+                y += 12f
+                canvas.drawLine(marginX, y, pageWidth - marginX, y, dividerPaint)
+                y += 24f
+            } else {
+                canvas.drawText("Purchase Reorder List (Page $pageNum)", marginX, y, subPaint)
+                y += 18f
+                canvas.drawLine(marginX, y, pageWidth - marginX, y, dividerPaint)
+                y += 22f
+            }
+
+            while (lineIndex < wrappedLines.size && y <= pageHeight - 54f) {
+                val line = wrappedLines[lineIndex]
+                if (line.isNotEmpty()) {
+                    canvas.drawText(line, marginX, y, bodyPaint)
+                }
+                y += 20f
+                lineIndex++
+            }
+
+            doc.finishPage(page)
+            pageNum++
+            if (lineIndex >= wrappedLines.size) break
+        }
+
+        val outDir = File(context.cacheDir, "bills").apply { mkdirs() }
+        val safeSupplier = supplierName
+            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            .trim('_')
+            .take(32)
+            .ifBlank { "supplier" }
+        val outFile = File(outDir, "reorder_${safeSupplier}_${System.currentTimeMillis()}.pdf")
+        FileOutputStream(outFile).use { fos ->
+            doc.writeTo(fos)
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Reorder List - $supplierName")
+            clipData = android.content.ClipData.newRawUri("Reorder List", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share reorder PDF to $supplierName").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        com.example.util.safeStartActivity(context, chooser, "No app found to share reorder PDF")
+    } catch (_: Exception) {
+        Toast.makeText(context, "Could not generate reorder PDF", Toast.LENGTH_SHORT).show()
+    } finally {
+        doc.close()
+    }
+}
+

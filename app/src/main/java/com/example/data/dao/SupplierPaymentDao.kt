@@ -35,4 +35,7 @@ interface SupplierPaymentDao {
 
     @Query("UPDATE supplier_payments SET isDeleted = 1, updatedAt = :updatedAt, syncStatus = 'PENDING' WHERE id = :paymentId")
     suspend fun softDeletePayment(paymentId: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE supplier_payments SET wholesalerName = :newName, updatedAt = :updatedAt, syncStatus = 'PENDING' WHERE isDeleted = 0 AND LOWER(TRIM(wholesalerName)) = LOWER(TRIM(:oldName))")
+    suspend fun renameWholesaler(oldName: String, newName: String, updatedAt: Long = System.currentTimeMillis())
 }

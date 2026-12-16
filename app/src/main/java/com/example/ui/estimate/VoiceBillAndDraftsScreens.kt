@@ -380,15 +380,30 @@ fun VoiceBillFlowScreen(
                                     .fillMaxWidth()
                                     .testTag("voice_tap_to_stop_btn")
                             )
+                        } else if (transcript.isNotBlank()) {
+                            KwPrimaryButton(
+                                text = tr("Check items", "सामान जांचें"),
+                                leadingIcon = Icons.Default.Check,
+                                onClick = { parseTranscriptAndMoveToReview() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("voice_tap_to_stop_btn")
+                            )
                         } else {
                             KwPrimaryButton(
-                                text = if (transcript.isNotBlank()) {
-                                    tr("Check items", "सामान जांचें")
-                                } else {
-                                    tr("Tap to stop", "रोकने के लिए टैप करें")
+                                text = tr("Tap to speak", "बोलने के लिए टैप करें"),
+                                leadingIcon = Icons.Default.Mic,
+                                onClick = {
+                                    val hasPerm = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasPerm) {
+                                        startSpeechRecognition()
+                                    } else {
+                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                                 },
-                                leadingIcon = if (transcript.isNotBlank()) Icons.Default.Check else Icons.Default.Stop,
-                                onClick = { parseTranscriptAndMoveToReview() },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("voice_tap_to_stop_btn")
@@ -812,8 +827,8 @@ fun VoiceBillFlowScreen(
                         ) {
                             Text(
                                 text = tr(
-                                    "Add ${ activeItems.size } items to bill",
-                                    "बिल में ${ activeItems.size } आइटम जोड़ें"
+                                    "Add ${resolvedItems.size} items to bill",
+                                    "बिल में ${resolvedItems.size} आइटम जोड़ें"
                                 ),
                                 fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -826,7 +841,15 @@ fun VoiceBillFlowScreen(
                         OutlinedButton(
                             onClick = {
                                 step = 1
-                                startSpeechRecognition()
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    startSpeechRecognition()
+                                } else {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1221,11 +1244,11 @@ private fun parseVoiceTranscript(
 ): Pair<Customer?, List<VoiceParsedItemCandidate>> {
     val lower = transcript.lowercase(Locale.ROOT)
 
-    // 1. Match customer name if mentioned
+    // 1. Match customer name if mentioned (do not fabricate an unrelated customer)
     val matchedCust = customers.firstOrNull { cust ->
         val firstToken = cust.name.trim().split(Regex("\\s+")).firstOrNull()?.lowercase(Locale.ROOT) ?: ""
         firstToken.length >= 3 && lower.contains(firstToken)
-    } ?: customers.firstOrNull()
+    }
 
     // 2. Number words dictionary (Hindi + English)
     val numberMap = mapOf(
@@ -1233,18 +1256,18 @@ private fun parseVoiceTranscript(
         "do" to 2, "two" to 2, "2" to 2, "दो" to 2,
         "teen" to 3, "three" to 3, "3" to 3, "तीन" to 3,
         "chaar" to 4, "char" to 4, "four" to 4, "4" to 4, "चार" to 4,
-        "paanch" to 5, "panch" to 5, "five" to 5, "5" to 5, "पांच" to 5,
-        "chhah" to 6, "che" to 6, "six" to 6, "6" to 6,
-        "saat" to 7, "seven" to 7, "7" to 7,
-        "aath" to 8, "eight" to 8, "8" to 8,
-        "nau" to 9, "nine" to 9, "9" to 9,
-        "das" to 10, "ten" to 10, "10" to 10,
-        "bees" to 20, "20" to 20,
-        "pachas" to 50, "50" to 50
+        "paanch" to 5, "panch" to 5, "five" to 5, "5" to 5, "पांच" to 5, "पाँच" to 5,
+        "chhah" to 6, "che" to 6, "six" to 6, "6" to 6, "छह" to 6,
+        "saat" to 7, "seven" to 7, "7" to 7, "सात" to 7,
+        "aath" to 8, "eight" to 8, "8" to 8, "आठ" to 8,
+        "nau" to 9, "nine" to 9, "9" to 9, "नौ" to 9,
+        "das" to 10, "ten" to 10, "10" to 10, "दस" to 10,
+        "bees" to 20, "20" to 20, "बीस" to 20,
+        "pachas" to 50, "50" to 50, "पचास" to 50
     )
 
     val clauses = transcript
-        .split(Regex("[,—\\-]|\\baur\\b|\\band\\b", RegexOption.IGNORE_CASE))
+        .split(Regex("[,—\\-]|\\baur\\b|\\band\\b|\\s+और\\s+", RegexOption.IGNORE_CASE))
         .map { it.trim() }
         .filter { it.isNotBlank() }
 
@@ -1290,16 +1313,16 @@ private fun parseVoiceTranscript(
             return@forEachIndexed
         }
 
-        // Otherwise match product by name tokens
+        // Otherwise match product strictly by name tokens or explicit feed keywords
         val matchedProd = products.firstOrNull { prod ->
             val pLower = prod.feedName.lowercase(Locale.ROOT)
             words.any { w -> w.length >= 3 && pLower.contains(w) }
         } ?: when {
             cLower.contains("cattle") || cLower.contains("feed") || cLower.contains("pashu") ->
-                products.firstOrNull { !it.isLooseOnly } ?: products.firstOrNull()
+                products.firstOrNull { !it.isLooseOnly }
             cLower.contains("chana") || cLower.contains("churi") || cLower.contains("makka") || cLower.contains("bajra") ->
-                products.firstOrNull { it.isLooseOnly } ?: products.lastOrNull()
-            else -> products.getOrNull(idx % products.size.coerceAtLeast(1))
+                products.firstOrNull { it.isLooseOnly }
+            else -> null
         }
 
         if (matchedProd != null) {
@@ -1315,21 +1338,6 @@ private fun parseVoiceTranscript(
                 )
             )
         }
-    }
-
-    if (results.isEmpty() && products.isNotEmpty()) {
-        val firstProd = products.first()
-        results.add(
-            VoiceParsedItemCandidate(
-                id = "voice_default_0",
-                rawPhrase = firstProd.feedName,
-                quantityCount = 1,
-                isBagUnit = !firstProd.isLooseOnly,
-                matchedProduct = firstProd,
-                candidateProducts = emptyList(),
-                isAmbiguous = false
-            )
-        )
     }
 
     return matchedCust to results
@@ -1861,8 +1869,8 @@ private fun DraftEstimateCard(
 
 private fun formatRelativeDraftDate(timestamp: Long): String {
     val now = System.currentTimeMillis()
+    val startToday = com.example.util.ShopAnalytics.getStartOfTodayMillis(now)
     val oneDay = 24L * 60L * 60L * 1000L
-    val startToday = now - (now % oneDay)
     val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
     val dayFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
     return when {

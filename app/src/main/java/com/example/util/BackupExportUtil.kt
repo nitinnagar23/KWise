@@ -1,5 +1,7 @@
 package com.example.util
 
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -7,6 +9,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.example.model.Customer
 import com.example.model.PaymentEntry
@@ -18,11 +25,13 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.math.BigDecimal
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 object BackupExportUtil {
+    private const val TAG = "KhataWiseBackupExport"
 
     private const val STALE_EXPORT_MAX_AGE_MS = 60L * 60L * 1000L // 1 hour
 
@@ -31,7 +40,7 @@ object BackupExportUtil {
      */
     fun purgeStaleExports(context: Context, maxAgeMs: Long = STALE_EXPORT_MAX_AGE_MS) {
         val cutoff = System.currentTimeMillis() - maxAgeMs
-        listOf("bills", "statements", "templates").forEach { sub ->
+        listOf("bills", "statements", "templates", "images", "reports").forEach { sub ->
             val dir = File(context.cacheDir, sub)
             if (dir.exists() && dir.isDirectory) {
                 dir.listFiles()?.forEach { f ->
@@ -91,6 +100,7 @@ object BackupExportUtil {
         var totalGrossMargin = BigDecimal.ZERO
 
         val sb = StringBuilder()
+        sb.append('\uFEFF') // UTF-8 BOM so Hindi names open cleanly in Excel
         sb.appendLine("KHATAWISE - GST & ACCOUNTANT MONTHLY REPORT")
         sb.appendLine("Shop Name,\"${sanitizeCsvCell(shopName)}\"")
         sb.appendLine("Report Period,\"${sanitizeCsvCell(periodLabel)}\"")
@@ -150,8 +160,16 @@ object BackupExportUtil {
         sb.appendLine("Freight & Handling Expenses (Ladhan + Utaar + Gaadi Kiraya),${totalHandlingExpenses.toPlainString()}")
         sb.appendLine("Expense-Adjusted Net Profit,${netProfitAfterExpenses.toPlainString()}")
 
-        file.writeText(sb.toString())
-        shareFile(context, file, "text/csv", "Share GST CSV/Excel Report")
+        try {
+            val bytes = sb.toString().toByteArray(StandardCharsets.UTF_8)
+            FileOutputStream(file).use { it.write(bytes); it.flush() }
+            copyBackupToDownloads(context, file.name, "text/csv", bytes)
+            Log.d(TAG, "exportGstReadyCsv created: ${file.absolutePath} (${file.length()} bytes)")
+            shareFile(context, file, "text/csv", "Share GST CSV/Excel Report")
+        } catch (t: Throwable) {
+            Log.e(TAG, "exportGstReadyCsv failed: ${t.message}", t)
+            Toast.makeText(context, "Couldn't create the file. Try again.", Toast.LENGTH_LONG).show()
+        }
     }
 
     /**
@@ -209,98 +227,98 @@ object BackupExportUtil {
         }
 
         var pageNumber = 1
-        var currentPage = pdfDocument.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
-        var canvas: Canvas = currentPage.canvas
+        try {
+            var currentPage = pdfDocument.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+            var canvas: Canvas = currentPage.canvas
 
-        fun drawTableHeader(targetCanvas: Canvas, startY: Float): Float {
-            var hy = startY
-            targetCanvas.drawText("Date", 32f, hy, headerPaint)
-            targetCanvas.drawText("Customer", 110f, hy, headerPaint)
-            targetCanvas.drawText("Product", 230f, hy, headerPaint)
-            targetCanvas.drawText("Qty(kg)", 360f, hy, headerPaint)
-            targetCanvas.drawText("Sale", 425f, hy, headerPaint)
-            targetCanvas.drawText("Margin", 500f, hy, headerPaint)
-            hy += 8f
-            targetCanvas.drawLine(32f, hy, 563f, hy, linePaint)
-            return hy + 14f
-        }
-
-        var y = 40f
-        canvas.drawText("$shopName — GST & Profit Statement", 32f, y, titlePaint)
-        y += 20f
-        val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-        canvas.drawText("Period: $periodLabel   |   Generated: $dateStr   |   HSN: 2309 (Cattle Feed)", 32f, y, bodyPaint)
-        y += 14f
-        canvas.drawLine(32f, y, 563f, y, linePaint)
-        y += 22f
-
-        canvas.drawText("1. FINANCIAL & PROFITABILITY SUMMARY", 32f, y, headerPaint)
-        y += 18f
-        canvas.drawText("Gross Sales Revenue: ${CurrencyUtils.formatInr(totalRevenue)}", 40f, y, bodyPaint)
-        canvas.drawText("Cost of Goods Sold (COGS): ${CurrencyUtils.formatInr(totalCogs)}", 300f, y, bodyPaint)
-        y += 16f
-        canvas.drawText("Gross Trading Profit: ${CurrencyUtils.formatInr(totalGrossMargin)}", 40f, y, bodyPaint)
-        canvas.drawText("Handling & Freight Expenses: ${CurrencyUtils.formatInr(totalHandlingExpenses)}", 300f, y, bodyPaint)
-        y += 18f
-        canvas.drawText("Expense-Adjusted Net Profit: ${CurrencyUtils.formatInr(netProfit)}", 40f, y, headerPaint)
-        y += 14f
-        canvas.drawLine(32f, y, 563f, y, linePaint)
-        y += 22f
-
-        canvas.drawText("2. SALES REGISTER (${activeSales.size} Entries)", 32f, y, headerPaint)
-        y += 18f
-        y = drawTableHeader(canvas, y)
-
-        val shortDate = SimpleDateFormat("dd/MM/yy", Locale.getDefault())
-        activeSales.sortedByDescending { it.date }.forEach { sale ->
-            if (y > 790f) {
-                pdfDocument.finishPage(currentPage)
-                pageNumber++
-                currentPage = pdfDocument.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
-                canvas = currentPage.canvas
-                canvas.drawText("$shopName — Sales Register (Page $pageNumber)", 32f, 36f, headerPaint)
-                y = drawTableHeader(canvas, 58f)
+            fun drawTableHeader(targetCanvas: Canvas, startY: Float): Float {
+                var hy = startY
+                targetCanvas.drawText("Date", 32f, hy, headerPaint)
+                targetCanvas.drawText("Customer", 110f, hy, headerPaint)
+                targetCanvas.drawText("Product", 230f, hy, headerPaint)
+                targetCanvas.drawText("Qty(kg)", 360f, hy, headerPaint)
+                targetCanvas.drawText("Sale", 425f, hy, headerPaint)
+                targetCanvas.drawText("Margin", 500f, hy, headerPaint)
+                hy += 8f
+                targetCanvas.drawLine(32f, hy, 563f, hy, linePaint)
+                return hy + 14f
             }
-            val netKg = sale.quantityKg.max(BigDecimal.ZERO)
-            val rev = sale.totalSalePrice.max(BigDecimal.ZERO)
-            val cogs = sale.costPerKgAtSale.multiply(netKg).setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
-            val margin = rev.subtract(cogs)
-            val custName = (customers[sale.customerId]?.name ?: "Walk-in").take(16)
-            val prodName = (products[sale.productId]?.feedName ?: "Feed").take(18)
 
-            canvas.drawText(shortDate.format(Date(sale.date)), 32f, y, bodyPaint)
-            canvas.drawText(custName, 110f, y, bodyPaint)
-            canvas.drawText(prodName, 230f, y, bodyPaint)
-            canvas.drawText(netKg.stripTrailingZeros().toPlainString(), 360f, y, bodyPaint)
-            canvas.drawText(CurrencyUtils.formatInr(rev), 425f, y, bodyPaint)
-            canvas.drawText(CurrencyUtils.formatInr(margin), 500f, y, bodyPaint)
-            y += 15f
+            var y = 40f
+            canvas.drawText("$shopName — GST & Profit Statement", 32f, y, titlePaint)
+            y += 20f
+            val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+            canvas.drawText("Period: $periodLabel   |   Generated: $dateStr   |   HSN: 2309 (Cattle Feed)", 32f, y, bodyPaint)
+            y += 14f
+            canvas.drawLine(32f, y, 563f, y, linePaint)
+            y += 22f
+
+            canvas.drawText("1. FINANCIAL & PROFITABILITY SUMMARY", 32f, y, headerPaint)
+            y += 18f
+            canvas.drawText("Gross Sales Revenue: ${CurrencyUtils.formatInr(totalRevenue)}", 40f, y, bodyPaint)
+            canvas.drawText("Cost of Goods Sold (COGS): ${CurrencyUtils.formatInr(totalCogs)}", 300f, y, bodyPaint)
+            y += 16f
+            canvas.drawText("Gross Trading Profit: ${CurrencyUtils.formatInr(totalGrossMargin)}", 40f, y, bodyPaint)
+            canvas.drawText("Handling & Freight Expenses: ${CurrencyUtils.formatInr(totalHandlingExpenses)}", 300f, y, bodyPaint)
+            y += 18f
+            canvas.drawText("Expense-Adjusted Net Profit: ${CurrencyUtils.formatInr(netProfit)}", 40f, y, headerPaint)
+            y += 14f
+            canvas.drawLine(32f, y, 563f, y, linePaint)
+            y += 22f
+
+            canvas.drawText("2. SALES REGISTER (${activeSales.size} Entries)", 32f, y, headerPaint)
+            y += 18f
+            y = drawTableHeader(canvas, y)
+
+            val shortDate = SimpleDateFormat("dd/MM/yy", Locale.getDefault())
+            activeSales.sortedByDescending { it.date }.forEach { sale ->
+                if (y > 790f) {
+                    pdfDocument.finishPage(currentPage)
+                    pageNumber++
+                    currentPage = pdfDocument.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+                    canvas = currentPage.canvas
+                    canvas.drawText("$shopName — Sales Register (Page $pageNumber)", 32f, 36f, headerPaint)
+                    y = drawTableHeader(canvas, 58f)
+                }
+                val netKg = sale.quantityKg.max(BigDecimal.ZERO)
+                val rev = sale.totalSalePrice.max(BigDecimal.ZERO)
+                val cogs = sale.costPerKgAtSale.multiply(netKg).setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
+                val margin = rev.subtract(cogs)
+                val custName = (customers[sale.customerId]?.name ?: "Walk-in").take(16)
+                val prodName = (products[sale.productId]?.feedName ?: "Feed").take(18)
+
+                canvas.drawText(shortDate.format(Date(sale.date)), 32f, y, bodyPaint)
+                canvas.drawText(custName, 110f, y, bodyPaint)
+                canvas.drawText(prodName, 230f, y, bodyPaint)
+                canvas.drawText(netKg.stripTrailingZeros().toPlainString(), 360f, y, bodyPaint)
+                canvas.drawText(CurrencyUtils.formatInr(rev), 425f, y, bodyPaint)
+                canvas.drawText(CurrencyUtils.formatInr(margin), 500f, y, bodyPaint)
+                y += 15f
+            }
+
+            pdfDocument.finishPage(currentPage)
+            FileOutputStream(file).use { out ->
+                pdfDocument.writeTo(out)
+                out.flush()
+            }
+            copyBackupToDownloads(context, file.name, "application/pdf", file.readBytes())
+            Log.d(TAG, "exportGstReadyPdf created: ${file.absolutePath} (${file.length()} bytes)")
+            shareFile(context, file, "application/pdf", "Share GST PDF Report")
+        } catch (t: Throwable) {
+            Log.e(TAG, "exportGstReadyPdf failed: ${t.message}", t)
+            Toast.makeText(context, "Couldn't create the file. Try again.", Toast.LENGTH_LONG).show()
+        } finally {
+            runCatching { pdfDocument.close() }
         }
-
-        pdfDocument.finishPage(currentPage)
-        FileOutputStream(file).use { out ->
-            pdfDocument.writeTo(out)
-        }
-        pdfDocument.close()
-
-        shareFile(context, file, "application/pdf", "Share GST PDF Report")
     }
 
-    /**
-     * Creates a complete JSON backup of shop data (customers, products, sales, and payments)
-     * and opens the share chooser (Google Drive, WhatsApp, etc.).
-     */
-    fun exportFullBackupJson(
-        context: Context,
+    fun buildBackupJson(
         shopName: String,
         customers: List<Customer>,
         products: List<Product>,
         sales: List<SaleEntry>,
         payments: List<PaymentEntry>
-    ) {
-        val fileStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
-        val file = File(ensureExportDir(context), "KhataWise_Drive_Backup_$fileStamp.json")
-
+    ): String {
         val root = JSONObject().apply {
             put("app", "KhataWise")
             put("version", 2)
@@ -368,6 +386,8 @@ object BackupExportUtil {
                         put("costPerKgAtSale", s.costPerKgAtSale.toPlainString())
                         put("totalSalePrice", s.totalSalePrice.toPlainString())
                         put("paidAmount", s.paidAmount.toPlainString())
+                        put("payerCustomerId", s.payerCustomerId)
+                        put("payerAmount", s.payerAmount.toPlainString())
                         put("udhariAmount", s.udhariAmount.toPlainString())
                         put("paymentStatus", s.paymentStatus.name)
                         put("paymentMode", s.paymentMode)
@@ -401,26 +421,127 @@ object BackupExportUtil {
             }
             put("payments", paymentsArr)
         }
+        return root.toString(2)
+    }
 
-        file.writeText(root.toString(2))
-        shareFile(context, file, "application/json", "Backup KhataWise Data to Google Drive")
+    fun saveLocalBackupSnapshot(
+        context: Context,
+        shopName: String,
+        customers: List<Customer>,
+        products: List<Product>,
+        sales: List<SaleEntry>,
+        payments: List<PaymentEntry>
+    ): File {
+        val backupDir = File(context.filesDir, "backups").apply { mkdirs() }
+        val fileStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val file = File(backupDir, "KhataWise_Backup_$fileStamp.json")
+        val json = buildBackupJson(
+            shopName = shopName,
+            customers = customers,
+            products = products,
+            sales = sales,
+            payments = payments
+        )
+        file.writeText(json, StandardCharsets.UTF_8)
+        // Retain the 10 most recent local snapshots
+        backupDir.listFiles { f -> f.isFile && f.name.endsWith(".json", ignoreCase = true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(10)
+            ?.forEach { stale -> runCatching { stale.delete() } }
+        return file
+    }
+
+    fun listLocalBackupSnapshots(context: Context): List<File> {
+        val backupDir = File(context.filesDir, "backups")
+        if (!backupDir.exists() || !backupDir.isDirectory) return emptyList()
+        return backupDir.listFiles { f -> f.isFile && f.name.endsWith(".json", ignoreCase = true) }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+    }
+
+    /**
+     * Creates a complete JSON backup of shop data (customers, products, sales, and payments)
+     * and opens the share chooser (Google Drive, WhatsApp, etc.).
+     */
+    fun exportFullBackupJson(
+        context: Context,
+        shopName: String,
+        customers: List<Customer>,
+        products: List<Product>,
+        sales: List<SaleEntry>,
+        payments: List<PaymentEntry>
+    ) {
+        try {
+            val fileStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+            val file = File(ensureExportDir(context), "KhataWise_Drive_Backup_$fileStamp.json")
+            val json = buildBackupJson(
+                shopName = shopName,
+                customers = customers,
+                products = products,
+                sales = sales,
+                payments = payments
+            )
+            file.writeText(json, StandardCharsets.UTF_8)
+            runCatching {
+                saveLocalBackupSnapshot(context, shopName, customers, products, sales, payments)
+            }
+            shareFile(context, file, "application/json", "Backup KhataWise Data to Google Drive")
+        } catch (t: Throwable) {
+            Log.e(TAG, "exportFullBackupJson failed: ${t.message}", t)
+            Toast.makeText(context, "Couldn't create backup file. Try again.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun copyBackupToDownloads(context: Context, fileName: String, mimeType: String, bytes: ByteArray) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        try {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/KhataWise")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+            try {
+                val outStream = resolver.openOutputStream(uri)
+                    ?: throw java.io.IOException("Unable to open Downloads output stream")
+                outStream.use { it.write(bytes); it.flush() }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            } catch (writeErr: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw writeErr
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "MediaStore Downloads copy skipped: ${t.message}")
+        }
     }
 
     private fun shareFile(context: Context, file: File, mimeType: String, chooserTitle: String) {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                clipData = ClipData.newRawUri(file.name, uri)
+            }
+            val chooser = Intent.createChooser(intent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            safeStartActivity(context, chooser, "No app found to share backup file")
+        } catch (t: Throwable) {
+            Log.e(TAG, "shareFile failed for ${file.absolutePath}: ${t.message}", t)
+            Toast.makeText(context, "Couldn't create the file. Try again.", Toast.LENGTH_LONG).show()
         }
-        val chooser = Intent.createChooser(intent, chooserTitle).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        safeStartActivity(context, chooser, "No app found to share backup file")
     }
 }

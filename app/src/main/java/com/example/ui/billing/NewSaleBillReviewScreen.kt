@@ -108,6 +108,9 @@ fun BillPreviewScreen(
     isCustomerOverdue: Boolean,
     shopName: String,
     shopUpiId: String,
+    shopAddress: String = "",
+    shopPhone: String = "",
+    shopGstin: String = "",
     showSavedBanner: Boolean,
     isOffline: Boolean = false,
     privateNotes: String = "",
@@ -123,6 +126,10 @@ fun BillPreviewScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val layoutConfig = remember(context) { com.example.util.BillLayoutConfig.fromContext(context) }
+    val displayBillNo = remember(bill.billNumber, layoutConfig.billPrefix) {
+        BillGenerator.formatDisplayBillNumber(bill.billNumber, layoutConfig.billPrefix)
+    }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showDeleteConfirmSheet by remember { mutableStateOf(false) }
 
@@ -173,17 +180,6 @@ fun BillPreviewScreen(
     val paymentMethodLabel = remember(bill.paymentMode, bill.paidAmount) {
         formatPaymentMethodDisplay(bill.paymentMode, bill.paidAmount)
     }
-    val isOnlinePayment = paymentMethodLabel == "Online"
-    val upiUri = remember(shopUpiId, displayShop, bill.paidAmount, bill.subtotal, bill.billNumber, isOnlinePayment) {
-        if (!isOnlinePayment || shopUpiId.isBlank()) ""
-        else {
-            val encodedName = URLEncoder.encode(displayShop, "UTF-8")
-            val amt = (if (bill.paidAmount > BigDecimal.ZERO) bill.paidAmount else bill.subtotal)
-                .setScale(2, RoundingMode.HALF_UP)
-                .toPlainString()
-            "upi://pay?pa=${shopUpiId.trim()}&pn=$encodedName&am=$amt&cu=INR&tn=Bill%20${bill.billNumber}"
-        }
-    }
 
     val hasAnyBreakdownExtra = bill.shippingCharge > BigDecimal.ZERO ||
         bill.billDiscountAmount > BigDecimal.ZERO ||
@@ -227,7 +223,7 @@ fun BillPreviewScreen(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Bill #${bill.billNumber}",
+                        text = tr("Bill $displayBillNo", "बिल $displayBillNo"),
                         style = TextStyle(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
@@ -355,7 +351,12 @@ fun BillPreviewScreen(
                             BillGenerator.shareTextBill(
                                 context = context,
                                 bill = bill,
-                                shopName = displayShop
+                                shopName = displayShop,
+                                shopAddress = shopAddress,
+                                shopPhone = shopPhone,
+                                shopGstin = shopGstin,
+                                shopUpiId = shopUpiId,
+                                layoutConfig = layoutConfig
                             )
                         },
                         modifier = Modifier
@@ -374,7 +375,12 @@ fun BillPreviewScreen(
                                 BillGenerator.sharePictureBill(
                                     context = context,
                                     bill = bill,
-                                    shopName = displayShop
+                                    shopName = displayShop,
+                                    shopAddress = shopAddress,
+                                    shopPhone = shopPhone,
+                                    shopGstin = shopGstin,
+                                    shopUpiId = shopUpiId,
+                                    layoutConfig = layoutConfig
                                 )
                             },
                             modifier = Modifier
@@ -421,7 +427,9 @@ fun BillPreviewScreen(
                     val bannerText = formatBillSavedBanner(
                         customerName = bill.customerName,
                         isWalkInCash = isWalkIn,
-                        udhariDue = bill.udhariAmount
+                        udhariDue = bill.udhariAmount,
+                        payerName = bill.payerName,
+                        payerAmount = bill.payerAmount
                     )
                     Surface(
                         shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
@@ -671,9 +679,17 @@ fun BillPreviewScreen(
                             }
                             if (bill.gstTaxAmount > BigDecimal.ZERO) {
                                 PreviewAmountRow(
-                                    label = tr("+ GST", "+ GST"),
+                                    label = if (bill.gstInclusive) tr("Incl. GST", "GST सहित") else tr("+ GST", "+ GST"),
                                     value = CurrencyUtils.formatInr(bill.gstTaxAmount, false)
                                 )
+                                if (layoutConfig.showGstSplit) {
+                                    val cgst = bill.gstTaxAmount.divide(BigDecimal("2"), 2, RoundingMode.HALF_UP)
+                                    val sgst = bill.gstTaxAmount.subtract(cgst)
+                                    PreviewSubRow(
+                                        label = tr("CGST · SGST", "CGST · SGST"),
+                                        value = "${CurrencyUtils.formatInr(cgst, true)} · ${CurrencyUtils.formatInr(sgst, true)}"
+                                    )
+                                }
                             }
                             if (bill.roundOffAmount.compareTo(BigDecimal.ZERO) != 0) {
                                 val sign = if (bill.roundOffAmount > BigDecimal.ZERO) "+ " else "− "
@@ -708,27 +724,57 @@ fun BillPreviewScreen(
                             )
                         }
 
-                        // Received · Cash / Online / Unpaid
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = tr("Received · $paymentMethodLabel", "प्राप्त · $paymentMethodLabel"),
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = KwTextSecondary
-                            )
-                            Text(
-                                text = CurrencyUtils.formatInr(bill.paidAmount, false),
-                                style = TextStyle(
-                                    fontSize = 15.5.sp,
+                        // Payer share (when a payer covers part or all of the bill)
+                        if (bill.payerAmount > BigDecimal.ZERO) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "Paid by ${bill.payerName.ifBlank { "Payer" }}",
+                                        "भुगतानकर्ता: ${bill.payerName.ifBlank { "पेयर" }}"
+                                    ),
+                                    fontSize = 14.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontFeatureSettings = TabularNumsFeature
-                                ),
-                                color = if (bill.paidAmount > BigDecimal.ZERO) KwClear else KwTextSecondary
-                            )
+                                    color = KwTextSecondary
+                                )
+                                Text(
+                                    text = CurrencyUtils.formatInr(bill.payerAmount, false),
+                                    style = TextStyle(
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = TabularNumsFeature
+                                    ),
+                                    color = KwClear
+                                )
+                            }
+                        }
+
+                        // Received · Cash / Online / Unpaid (hide when full payer bill with ₹0 cash/online)
+                        if (bill.payerAmount <= BigDecimal.ZERO || bill.paidAmount > BigDecimal.ZERO) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = tr("Received · $paymentMethodLabel", "प्राप्त · $paymentMethodLabel"),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = KwTextSecondary
+                                )
+                                Text(
+                                    text = CurrencyUtils.formatInr(bill.paidAmount, false),
+                                    style = TextStyle(
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = TabularNumsFeature
+                                    ),
+                                    color = if (bill.paidAmount > BigDecimal.ZERO) KwClear else KwTextSecondary
+                                )
+                            }
                         }
 
                         // Udhari due + optional Due date pill (hidden when ₹0; NEVER ruby!)
@@ -822,42 +868,7 @@ fun BillPreviewScreen(
                 }
             }
 
-            // 4. Optional UPI QR card when paid Online and shop UPI ID is set (§3 & §12)
-            if (upiUri.isNotBlank()) {
-                item(key = "preview_upi_qr") {
-                    Surface(
-                        shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
-                        color = KwCard,
-                        border = BorderStroke(1.dp, KwBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = tr("Scan to pay via UPI", "UPI से भुगतान के लिए स्कैन करें"),
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = KwText
-                            )
-                            QrCodeView(data = upiUri, size = 172.dp)
-                            Text(
-                                text = shopUpiId,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = KwTextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 5. Optional Audit history (shown cleanly when opened from All Bills & edits/returns exist)
+            // 4. Optional Audit history (shown cleanly when opened from All Bills & edits/returns exist)
             if (!showSavedBanner && auditLogs.isNotEmpty()) {
                 item(key = "preview_audit_card") {
                     Surface(
@@ -913,7 +924,7 @@ fun BillPreviewScreen(
     // Delete bill confirmation bottom sheet (§6: customer, amount, date, solid ruby Delete + neutral Cancel)
     if (showDeleteConfirmSheet && onDeleteBill != null) {
         KwDeleteConfirmSheet(
-            title = tr("Delete Bill #${bill.billNumber}?", "बिल #${bill.billNumber} हटाएं?"),
+            title = tr("Delete Bill $displayBillNo?", "बिल $displayBillNo हटाएं?"),
             targetName = if (isWalkIn) tr("Walk-in Cash", "नकद ग्राहक") else bill.customerName,
             detailLine = "${CurrencyUtils.formatInr(bill.subtotal, false)} · ${deleteDateFmt.format(Date(bill.date))}",
             confirmLabel = tr("Delete", "हटाएं"),

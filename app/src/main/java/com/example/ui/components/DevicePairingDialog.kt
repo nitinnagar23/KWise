@@ -255,7 +255,11 @@ fun DevicePairingDialog(
                                 scope.launch {
                                     isGenerating = true
                                     try {
-                                        currentToken = pairingRepository.generatePairingCode(adminUid, storeName, selectedRole)
+                                        currentToken = pairingRepository.generatePairingCode(
+                                            adminUid = adminUid,
+                                            storeName = storeName,
+                                            assignedRole = selectedRole
+                                        )
                                         remainingMillis = PairingRepository.PAIRING_EXPIRY_MS
                                     } catch (e: Exception) {
                                         Toast.makeText(context, "Failed to generate code: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -375,8 +379,14 @@ fun DevicePairingDialog(
                                     scope.launch {
                                         isGenerating = true
                                         try {
-                                            currentToken = pairingRepository.generatePairingCode(adminUid, storeName, selectedRole)
+                                            currentToken = pairingRepository.generatePairingCode(
+                                                adminUid = adminUid,
+                                                storeName = storeName,
+                                                assignedRole = selectedRole
+                                            )
                                             remainingMillis = PairingRepository.PAIRING_EXPIRY_MS
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Failed to generate code: ${e.message}", Toast.LENGTH_SHORT).show()
                                         } finally {
                                             isGenerating = false
                                         }

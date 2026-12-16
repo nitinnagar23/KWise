@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1868,11 +1870,16 @@ fun DeleteCustomerConfirmationDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .testTag("delete_customer_confirm_dialog"),
             shape = RoundedCornerShape(24.dp),
@@ -2078,11 +2085,16 @@ fun DeleteBillConfirmationDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .testTag("delete_bill_confirm_dialog"),
             shape = RoundedCornerShape(24.dp),
@@ -2256,6 +2268,7 @@ fun DeleteBillConfirmationDialog(
                 // Solid Red "Delete bill" Button
                 Button(
                     onClick = { onConfirmDeleteBill(selectedReason, pinInput) },
+                    enabled = pinInput.length == 4,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = StateCrimsonRed,
                         contentColor = Color.White
@@ -2308,11 +2321,16 @@ fun DeleteInventoryItemConfirmationDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .testTag("delete_inventory_item_confirm_dialog"),
             shape = RoundedCornerShape(24.dp),
@@ -2449,11 +2467,16 @@ fun RemoveStaffConfirmationDialog(
     val cleanDevice = deviceName.trim().ifBlank { "this device" }
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .testTag("remove_staff_confirm_dialog"),
             shape = RoundedCornerShape(24.dp),
@@ -2573,11 +2596,16 @@ fun UnpairDeviceConfirmationDialog(
     val cleanModel = deviceModel.trim().ifBlank { counterTitle }
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .testTag("unpair_device_confirm_dialog"),
             shape = RoundedCornerShape(24.dp),
@@ -2718,11 +2746,16 @@ fun ResetAllShopDataConfirmationDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .testTag("reset_shop_data_confirm_dialog"),
             shape = RoundedCornerShape(24.dp),
@@ -2810,6 +2843,7 @@ fun ResetAllShopDataConfirmationDialog(
                             value = confirmText,
                             onValueChange = { confirmText = it.uppercase().take(10) },
                             singleLine = true,
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                             textStyle = TextStyle(
                                 fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,

@@ -79,6 +79,43 @@ object ShopAnalytics {
     }
 
     /**
+     * Computes 23:59:59.999 of the local calendar day containing [dayMillis], safe across DST transitions.
+     */
+    fun getEndOfDayMillis(dayMillis: Long = System.currentTimeMillis()): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = dayMillis
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+    }
+
+    /**
+     * Adds [days] calendar days to the local date of [baseMillis] at [hourOfDay]:00:00.000, safe across DST transitions.
+     */
+    fun addCalendarDays(baseMillis: Long, days: Int, hourOfDay: Int = 0): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = baseMillis
+            add(Calendar.DAY_OF_MONTH, days)
+            set(Calendar.HOUR_OF_DAY, hourOfDay)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    /**
+     * Returns the signed number of local calendar days from [fromMillis] to [toMillis],
+     * resilient to 23-hour/25-hour DST transitions and year rollovers.
+     */
+    fun calendarDaysBetween(fromMillis: Long, toMillis: Long): Int {
+        val fromMidnight = getStartOfTodayMillis(fromMillis)
+        val toMidnight = getStartOfTodayMillis(toMillis)
+        return Math.round((toMidnight - fromMidnight).toDouble() / 86_400_000.0).toInt()
+    }
+
+    /**
      * Computes low-stock and velocity-based reorder suggestions for all products.
      */
     fun computeReorderSuggestions(
@@ -110,20 +147,21 @@ object ShopAnalytics {
                 else -> 999
             }
 
-            val lowStockThreshold = if (product.isLooseOnly) BigDecimal("100") else product.kgPerBag.multiply(BigDecimal("5"))
+            val isBagged = !product.isLooseOnly && product.kgPerBag > BigDecimal.ONE
+            val lowStockThreshold = if (!isBagged) BigDecimal("100") else product.kgPerBag.multiply(BigDecimal("5"))
             val needsReorder = stock <= lowStockThreshold || daysLeft <= 7
 
             if (!needsReorder) return@mapNotNull null
 
             // Target 15 days of stock or at least 10 bags (or 250kg for loose)
             val velocityTargetKg = avgDaily.multiply(BigDecimal("15"))
-            val minTargetKg = if (product.isLooseOnly) BigDecimal("250") else product.kgPerBag.multiply(BigDecimal("10"))
+            val minTargetKg = if (!isBagged) BigDecimal("250") else product.kgPerBag.multiply(BigDecimal("10"))
             val targetStockKg = velocityTargetKg.max(minTargetKg)
             val deficitKg = targetStockKg.subtract(stock).max(
-                if (product.isLooseOnly) BigDecimal("100") else product.kgPerBag.multiply(BigDecimal("5"))
+                if (!isBagged) BigDecimal("100") else product.kgPerBag.multiply(BigDecimal("5"))
             ).setScale(0, RoundingMode.CEILING)
 
-            val suggestedBags = if (!product.isLooseOnly && product.kgPerBag > BigDecimal.ONE) {
+            val suggestedBags = if (isBagged) {
                 deficitKg.divide(product.kgPerBag, 0, RoundingMode.CEILING).toInt().coerceAtLeast(1)
             } else 0
 
@@ -161,7 +199,12 @@ object ShopAnalytics {
         val paymentsByCust = activePayments.groupBy { it.customerId }
         val startOfToday = getStartOfTodayMillis(nowMillis)
 
-        return customers.filter { !it.isDeleted }.map { customer ->
+        return customers.filter {
+            !it.isDeleted &&
+                it.id != "walk_in_customer" &&
+                !it.name.equals("Walk-in", ignoreCase = true) &&
+                !it.name.equals("Walk-in Cash Customer", ignoreCase = true)
+        }.map { customer ->
             val custSales = salesByCust[customer.id].orEmpty()
             val custPayments = paymentsByCust[customer.id].orEmpty()
 
@@ -169,7 +212,7 @@ object ShopAnalytics {
             var paidAtSale = BigDecimal.ZERO
             for (s in custSales) {
                 totalPurchased = totalPurchased.add(s.totalSalePrice)
-                paidAtSale = paidAtSale.add(s.paidAmount)
+                paidAtSale = paidAtSale.add(s.paidAmount).add(s.payerAmount)
             }
 
             var standalonePaid = BigDecimal.ZERO
@@ -185,7 +228,7 @@ object ShopAnalytics {
             val promise = customer.promiseDate
             val isOverdue = currentUdhari > BigDecimal.ZERO && promise != null && promise < startOfToday
             val overdueDays = if (isOverdue && promise != null) {
-                ((startOfToday - promise) / (24L * 60L * 60L * 1000L)).toInt().coerceAtLeast(1)
+                calendarDaysBetween(promise, startOfToday).coerceAtLeast(1)
             } else 0
 
             val billCount = com.example.model.groupSalesIntoBills(custSales).size
@@ -335,7 +378,7 @@ object ShopAnalytics {
 
         val promiseLineHindi = when {
             promiseDate != null && promiseDate < startOfToday -> {
-                val days = ((startOfToday - promiseDate) / (24L * 60L * 60L * 1000L)).toInt().coerceAtLeast(1)
+                val days = calendarDaysBetween(promiseDate, startOfToday).coerceAtLeast(1)
                 "📅 आपकी भुगतान तिथि *${fmt.format(Date(promiseDate))}* ($days दिन पहले) बीत चुकी है।"
             }
             promiseDate != null -> {

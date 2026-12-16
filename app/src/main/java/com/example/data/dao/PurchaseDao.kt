@@ -35,4 +35,7 @@ interface PurchaseDao {
 
     @Query("SELECT SUM(CAST(quantityKg AS REAL)) FROM purchases WHERE isDeleted = 0 AND productId = :productId")
     suspend fun getTotalPurchasedKgForProduct(productId: String): Double?
+
+    @Query("UPDATE purchases SET wholesalerName = :newName, updatedAt = :updatedAt, syncStatus = 'PENDING' WHERE isDeleted = 0 AND LOWER(TRIM(wholesalerName)) = LOWER(TRIM(:oldName))")
+    suspend fun renameWholesaler(oldName: String, newName: String, updatedAt: Long = System.currentTimeMillis())
 }

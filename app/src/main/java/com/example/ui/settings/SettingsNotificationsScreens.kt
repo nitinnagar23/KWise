@@ -1,6 +1,7 @@
 package com.example.ui.settings
 
 import com.example.ui.theme.kw
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -71,8 +72,14 @@ import com.example.model.Customer
 import com.example.model.Product
 import com.example.model.SaleEntry
 import com.example.sync.FirestoreSyncState
+import com.example.ui.inventory.InventoryItemMeta
+import com.example.ui.inventory.InventoryStockStatus
+import com.example.ui.inventory.computeStockStatus
+import com.example.ui.inventory.formatProductStockShort
+import com.example.ui.inventory.isProductLowStock
 import com.example.util.CurrencyUtils
 import com.example.util.ShopAnalytics
+import com.example.util.safeStartActivity
 import com.example.util.tr
 import java.math.BigDecimal
 import java.text.SimpleDateFormat
@@ -104,6 +111,89 @@ data class ShopNotificationItem(
     val onSecondaryAction: (() -> Unit)? = null
 )
 
+fun dailyNotificationId(baseId: String, nowMillis: Long = System.currentTimeMillis()): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    return "${baseId}_${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+}
+
+fun renderReminderMessageFromTemplate(
+    extraPrefs: SettingsExtraPrefsStore,
+    templateId: String,
+    isHindi: Boolean,
+    customerName: String,
+    amountFormatted: String,
+    promiseDateFormatted: String,
+    balanceFormatted: String,
+    shopName: String,
+    shopUpi: String
+): String {
+    val rawTemplate = extraPrefs.getTemplateBody(templateId, if (isHindi) "hi" else "en")
+    val cleanUpi = shopUpi.trim()
+    val processedTemplate = if (cleanUpi.isBlank()) {
+        rawTemplate
+            .replace(
+                Regex(
+                    """(?:[.\s।]*(?:Pay\s+(?:by|via)\s+UPI|via\s+UPI|UPI\s*से\s*भुगतान\s*करें|UPI\s*आईडी|UPI)\s*:?\s*\{upi\}[.\s।]*)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                ""
+            )
+            .replace("{upi}", "")
+    } else {
+        rawTemplate.replace("{upi}", cleanUpi)
+    }
+
+    val amtNoSymbol = amountFormatted.trim().removePrefix("₹").trim()
+    val balNoSymbol = balanceFormatted.trim().removePrefix("₹").trim()
+
+    return processedTemplate
+        .replace("{name}", customerName.trim().ifBlank { if (isHindi) "ग्राहक" else "Customer" })
+        .replace("{amount}", amtNoSymbol)
+        .replace("{date}", promiseDateFormatted.trim())
+        .replace("{balance}", balNoSymbol)
+        .replace("{shop}", shopName.trim().ifBlank { "KhataWise Store" })
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+}
+
+fun sendRenderedCustomerReminder(
+    context: Context,
+    phone: String,
+    renderedMessage: String,
+    channel: String
+) {
+    val phoneDigits = phone.filter { it.isDigit() }
+    if (channel.equals("SMS", ignoreCase = true)) {
+        val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phoneDigits")).apply {
+            putExtra("sms_body", renderedMessage)
+        }
+        val launched = safeStartActivity(
+            context = context,
+            intent = smsIntent,
+            fallbackMessage = "No SMS app found on this device"
+        )
+        if (!launched) {
+            Toast.makeText(context, renderedMessage, Toast.LENGTH_LONG).show()
+        }
+    } else {
+        val formattedPhone = if (phoneDigits.length == 10) "91$phoneDigits" else phoneDigits
+        val waUri = if (formattedPhone.isNotBlank()) {
+            Uri.parse("https://wa.me/$formattedPhone?text=${Uri.encode(renderedMessage)}")
+        } else {
+            Uri.parse("https://wa.me/?text=${Uri.encode(renderedMessage)}")
+        }
+        val waIntent = Intent(Intent.ACTION_VIEW, waUri)
+        val launched = safeStartActivity(
+            context = context,
+            intent = waIntent,
+            fallbackMessage = "WhatsApp or browser not available"
+        )
+        if (!launched) {
+            Toast.makeText(context, renderedMessage, Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
 fun buildLiveShopNotifications(
     customers: List<Customer>,
     products: List<Product>,
@@ -115,9 +205,11 @@ fun buildLiveShopNotifications(
     onNavigateToCollections: () -> Unit,
     onNavigateToInventory: () -> Unit,
     onDismissNotification: (String) -> Unit,
-    onBackupNow: () -> Unit
+    onBackupNow: () -> Unit,
+    context: Context? = null
 ): List<ShopNotificationItem> {
     val dismissed = extraPrefs.dismissedNotificationIds
+    val isHindi = settings?.language == "hi"
     val now = System.currentTimeMillis()
     val startOfToday = Calendar.getInstance().apply {
         set(Calendar.HOUR_OF_DAY, 0)
@@ -132,6 +224,8 @@ fun buildLiveShopNotifications(
         set(Calendar.MILLISECOND, 999)
     }.timeInMillis
 
+    val alertTimeLabel = extraPrefs.reminderAlertTime.ifBlank { "10 AM" }
+    val todayLabel = if (isHindi) "आज" else "Today"
     val items = mutableListOf<ShopNotificationItem>()
 
     // 1. Overdue customers (promiseDate < startOfToday and totalUdhari > 0)
@@ -143,42 +237,52 @@ fun buildLiveShopNotifications(
     }.sortedBy { it.promiseDate }
 
     overdueCustomers.take(5).forEach { cust ->
-        val notifId = "overdue_${cust.id}"
+        val notifId = dailyNotificationId("overdue_${cust.id}", now)
         if (notifId !in dismissed) {
-            val daysOverdue = (((startOfToday - (cust.promiseDate ?: startOfToday)) / (1000L * 60 * 60 * 24)).toInt())
+            val daysOverdue = ShopAnalytics.calendarDaysBetween(cust.promiseDate ?: startOfToday, startOfToday)
                 .coerceAtLeast(1)
             val amtFormatted = CurrencyUtils.formatInr(cust.totalUdhari)
             val promiseFormatted = SimpleDateFormat("dd MMM", Locale.getDefault())
                 .format(Date(cust.promiseDate ?: now))
+            val villageSuffix = if (cust.village.isNotBlank()) " ${cust.village}." else ""
             items.add(
                 ShopNotificationItem(
                     id = notifId,
                     category = NotificationCategory.DUE,
                     isToday = true,
-                    title = "${cust.name} is $daysOverdue days overdue",
-                    body = "$amtFormatted promised for $promiseFormatted.${if (cust.village.isNotBlank()) " ${cust.village}." else ""}",
-                    timeLabel = "9:00 AM",
+                    title = if (isHindi) {
+                        "${cust.name} $daysOverdue दिन से ओवरड्यू हैं"
+                    } else {
+                        "${cust.name} is $daysOverdue days overdue"
+                    },
+                    body = if (isHindi) {
+                        "$amtFormatted का वायदा $promiseFormatted को था।$villageSuffix"
+                    } else {
+                        "$amtFormatted promised for $promiseFormatted.$villageSuffix"
+                    },
+                    timeLabel = "$todayLabel · $alertTimeLabel",
                     icon = Icons.Default.AccessTime,
                     iconTint = KwRed,
                     iconBg = KwRedSoft,
                     unreadDotColor = KwGreen,
-                    primaryActionLabel = "Send reminder",
+                    primaryActionLabel = if (isHindi) "रिमाइंडर भेजें" else "Send reminder",
                     onPrimaryAction = { onSendCustomerReminder(cust) },
-                    secondaryActionLabel = "Collect",
+                    secondaryActionLabel = if (isHindi) "वसूली" else "Collect",
                     onSecondaryAction = onNavigateToCollections
                 )
             )
         }
     }
 
-    // 2. Collections due today summary
+    // 2. Collections due today summary (only customers with an actual promise date on/before today)
     val dueTodayCustomers = customers.filter {
         !it.isDeleted &&
             it.totalUdhari > BigDecimal.ZERO &&
-            (it.promiseDate == null || it.promiseDate!! <= endOfToday)
+            it.promiseDate != null &&
+            it.promiseDate!! <= endOfToday
     }
     if (dueTodayCustomers.isNotEmpty()) {
-        val notifId = "collections_due_today"
+        val notifId = dailyNotificationId("collections_due_today", now)
         if (notifId !in dismissed) {
             val totalDueAmt = dueTodayCustomers.fold(BigDecimal.ZERO) { acc, c -> acc.add(c.totalUdhari) }
             val namesPreview = dueTodayCustomers.take(3).joinToString(", ") {
@@ -189,89 +293,123 @@ fun buildLiveShopNotifications(
                     id = notifId,
                     category = NotificationCategory.DUE,
                     isToday = true,
-                    title = "${dueTodayCustomers.size} collections due today · ${CurrencyUtils.formatInr(totalDueAmt)}",
+                    title = if (isHindi) {
+                        "आज ${dueTodayCustomers.size} वसूली देय · ${CurrencyUtils.formatInr(totalDueAmt)}"
+                    } else {
+                        "${dueTodayCustomers.size} collections due today · ${CurrencyUtils.formatInr(totalDueAmt)}"
+                    },
                     body = namesPreview,
-                    timeLabel = "8:00 AM",
+                    timeLabel = "$todayLabel · $alertTimeLabel",
                     icon = Icons.Default.Schedule,
                     iconTint = KwAmber,
                     iconBg = KwAmberSoft,
                     unreadDotColor = KwGreen,
-                    primaryActionLabel = "View collections",
+                    primaryActionLabel = if (isHindi) "वसूली देखें" else "View collections",
                     onPrimaryAction = onNavigateToCollections
                 )
             )
         }
     }
 
-    // 3. Low / Out of stock items
+    // 3. Low / Out of stock items (handles both bagged and loose-only products accurately)
     val reorderSuggestions = try {
         ShopAnalytics.computeReorderSuggestions(products, sales)
     } catch (_: Throwable) {
         emptyList()
     }
     val lowProducts = products.filter { p ->
-        !p.isDeleted && p.currentStockKg <= p.kgPerBag.multiply(BigDecimal("3"))
+        !p.isDeleted && if (context != null) {
+            isProductLowStock(context, p)
+        } else {
+            computeStockStatus(p, InventoryItemMeta()) != InventoryStockStatus.IN_STOCK
+        }
     }
     lowProducts.take(4).forEach { prod ->
-        val notifId = "stock_${prod.id}"
+        val notifId = dailyNotificationId("stock_${prod.id}", now)
         if (notifId !in dismissed) {
             val isOut = prod.currentStockKg <= BigDecimal.ZERO
-            val bagsLeft = if (prod.kgPerBag > BigDecimal.ZERO) {
-                prod.currentStockKg.divide(prod.kgPerBag, 0, java.math.RoundingMode.FLOOR).toInt()
-            } else {
-                prod.currentStockKg.toInt()
-            }
+            val stockShort = formatProductStockShort(prod, isHindi)
             val suggestion = reorderSuggestions.find { it.product.id == prod.id }
             items.add(
                 ShopNotificationItem(
                     id = notifId,
                     category = NotificationCategory.STOCK,
                     isToday = true,
-                    title = if (isOut) "${prod.feedName} is out of stock" else "${prod.feedName} is running low",
-                    body = if (isOut) {
-                        "0 bags left.${if (suggestion != null) " Suggested reorder: ${suggestion.suggestedOrderKg.toInt()} kg." else ""}"
+                    title = if (isOut) {
+                        if (isHindi) "${prod.feedName} का स्टॉक खत्म हो गया" else "${prod.feedName} is out of stock"
                     } else {
-                        "$bagsLeft bags left (${prod.currentStockKg.toPlainString()} kg)."
+                        if (isHindi) "${prod.feedName} का स्टॉक कम है" else "${prod.feedName} is running low"
                     },
-                    timeLabel = "Yesterday",
+                    body = if (isOut) {
+                        val reorderHint = if (suggestion != null) {
+                            if (isHindi) " सुझाया गया ऑर्डर: ${suggestion.suggestedOrderKg.toInt()} किलो।"
+                            else " Suggested reorder: ${suggestion.suggestedOrderKg.toInt()} kg."
+                        } else ""
+                        if (isHindi) "स्टॉक शून्य है।$reorderHint" else "Out of stock.$reorderHint"
+                    } else {
+                        if (isHindi) {
+                            "$stockShort शेष (${prod.currentStockKg.stripTrailingZeros().toPlainString()} किलो)।"
+                        } else {
+                            "$stockShort left (${prod.currentStockKg.stripTrailingZeros().toPlainString()} kg)."
+                        }
+                    },
+                    timeLabel = todayLabel,
                     icon = Icons.Default.Inventory2,
                     iconTint = if (isOut) KwRed else KwAmber,
                     iconBg = if (isOut) KwRedSoft else KwAmberSoft,
                     unreadDotColor = KwGreen,
-                    primaryActionLabel = "Reorder list",
+                    primaryActionLabel = if (isHindi) "रीऑर्डर सूची" else "Reorder list",
                     onPrimaryAction = onNavigateToInventory,
-                    secondaryActionLabel = "Dismiss",
+                    secondaryActionLabel = if (isHindi) "हटाएं" else "Dismiss",
                     onSecondaryAction = { onDismissNotification(notifId) }
                 )
             )
         }
     }
 
-    // 4. Google Drive Backup age reminder
+    // 4. Backup age reminder
     val lastBackup = extraPrefs.lastDriveBackupMillis
     val backupDaysAgo = if (lastBackup > 0L) {
-        ((now - lastBackup) / (1000L * 60 * 60 * 24)).toInt()
+        ShopAnalytics.calendarDaysBetween(lastBackup, now).coerceAtLeast(0)
     } else {
-        5
+        -1
     }
-    if (backupDaysAgo >= 3 && "drive_backup_reminder" !in dismissed) {
+    val backupNotifId = dailyNotificationId("drive_backup_reminder", now)
+    if ((backupDaysAgo < 0 || backupDaysAgo >= 3) && backupNotifId !in dismissed) {
+        val lastBackupDateLabel = if (lastBackup > 0L) {
+            SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(lastBackup))
+        } else {
+            todayLabel
+        }
         items.add(
             ShopNotificationItem(
-                id = "drive_backup_reminder",
+                id = backupNotifId,
                 category = NotificationCategory.SYNC,
                 isToday = false,
-                title = "No Google Drive backup in $backupDaysAgo days",
-                body = if (lastBackup > 0L) {
-                    "Last backup was ${SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(lastBackup))}. Connect to Wi-Fi or back up now."
+                title = if (lastBackup > 0L) {
+                    if (isHindi) "$backupDaysAgo दिनों से कोई बैकअप नहीं हुआ" else "No backup in $backupDaysAgo days"
                 } else {
-                    "Keep a safe copy of your bills and customer khata on Google Drive."
+                    if (isHindi) "अभी तक कोई बैकअप नहीं लिया गया" else "No backup taken yet"
                 },
-                timeLabel = "Yesterday",
+                body = if (lastBackup > 0L) {
+                    if (isHindi) {
+                        "अंतिम बैकअप $lastBackupDateLabel को था। सुरक्षित रहने के लिए अभी बैकअप लें।"
+                    } else {
+                        "Last backup was $lastBackupDateLabel. Connect to Wi-Fi or back up now."
+                    }
+                } else {
+                    if (isHindi) {
+                        "अपने बिल और ग्राहक खाते की सुरक्षित कॉपी सेव करके रखें।"
+                    } else {
+                        "Keep a safe copy of your bills and customer khata backed up."
+                    }
+                },
+                timeLabel = lastBackupDateLabel,
                 icon = Icons.Default.CloudOff,
                 iconTint = KwAmber,
                 iconBg = KwAmberSoft,
                 unreadDotColor = Color.Transparent,
-                secondaryActionLabel = "Back up now",
+                secondaryActionLabel = if (isHindi) "अभी बैकअप लें" else "Back up now",
                 onSecondaryAction = onBackupNow
             )
         )
@@ -286,12 +424,16 @@ fun buildLiveShopNotifications(
                 id = "sync_success_info",
                 category = NotificationCategory.SYNC,
                 isToday = false,
-                title = "Synced $totalSyncedRecords records",
-                body = "All changes from this phone are safe in the cloud.",
+                title = if (isHindi) "$totalSyncedRecords रिकॉर्ड सिंक किए गए" else "Synced $totalSyncedRecords records",
+                body = if (isHindi) {
+                    "इस फ़ोन के सभी बदलाव क्लाउड में सुरक्षित हैं।"
+                } else {
+                    "All changes from this phone are safe in the cloud."
+                },
                 timeLabel = if (lastSyncTime > 0L) {
                     SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(lastSyncTime))
                 } else {
-                    "Today"
+                    todayLabel
                 },
                 icon = Icons.Default.Check,
                 iconTint = KwGreenDark,
@@ -319,7 +461,7 @@ fun NotificationsSubScreen(
     onOpenRemindersSettings: () -> Unit,
     onNavigateToCollections: () -> Unit,
     onNavigateToInventory: () -> Unit,
-    onBackupNow: () -> Unit
+    onBackupNow: (onCompleted: (Long) -> Unit) -> Unit
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
@@ -328,33 +470,30 @@ fun NotificationsSubScreen(
     var refreshTrigger by remember { mutableStateOf(0) }
 
     val sendCustomerReminder: (Customer) -> Unit = { cust ->
+        val isHindi = settings?.language == "hi"
         val shopName = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store"
         val upi = settings?.shopUpiId?.trim().orEmpty()
-        val template = extraPrefs.getTemplateBody("overdue_notice", if (settings?.language == "hi") "hi" else "en")
-        val rendered = template
-            .replace("{name}", cust.name)
-            .replace("{amount}", CurrencyUtils.formatInr(cust.totalUdhari).removePrefix("₹"))
-            .replace(
-                "{date}",
-                cust.promiseDate?.let { SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(it)) } ?: "today"
-            )
-            .replace("{shop}", shopName)
-            .replace("{upi}", upi)
-            .replace("{balance}", CurrencyUtils.formatInr(cust.totalUdhari).removePrefix("₹"))
-
-        try {
-            val phoneDigits = cust.phone.filter { it.isDigit() }
-            val uri = if (extraPrefs.reminderChannel == "SMS") {
-                Uri.parse("smsto:$phoneDigits").buildUpon().appendQueryParameter("body", rendered).build()
-            } else {
-                val formattedPhone = if (phoneDigits.length == 10) "91$phoneDigits" else phoneDigits
-                Uri.parse("https://wa.me/$formattedPhone?text=${Uri.encode(rendered)}")
-            }
-            val intent = Intent(Intent.ACTION_VIEW, uri)
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(context, rendered, Toast.LENGTH_LONG).show()
-        }
+        val promiseDateFormatted = cust.promiseDate?.let {
+            SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(it))
+        } ?: if (isHindi) "आज" else "today"
+        val amtFormatted = CurrencyUtils.formatInr(cust.totalUdhari)
+        val rendered = renderReminderMessageFromTemplate(
+            extraPrefs = extraPrefs,
+            templateId = "overdue_notice",
+            isHindi = isHindi,
+            customerName = cust.name,
+            amountFormatted = amtFormatted,
+            promiseDateFormatted = promiseDateFormatted,
+            balanceFormatted = amtFormatted,
+            shopName = shopName,
+            shopUpi = upi
+        )
+        sendRenderedCustomerReminder(
+            context = context,
+            phone = cust.phone,
+            renderedMessage = rendered,
+            channel = extraPrefs.reminderChannel
+        )
     }
 
     val allNotifications = remember(customers, products, sales, settings, syncState, refreshTrigger) {
@@ -373,10 +512,12 @@ fun NotificationsSubScreen(
                 refreshTrigger++
             },
             onBackupNow = {
-                extraPrefs.lastDriveBackupMillis = System.currentTimeMillis()
-                onBackupNow()
-                refreshTrigger++
-            }
+                onBackupNow { completedAt ->
+                    extraPrefs.lastDriveBackupMillis = completedAt
+                    refreshTrigger++
+                }
+            },
+            context = context
         )
     }
 

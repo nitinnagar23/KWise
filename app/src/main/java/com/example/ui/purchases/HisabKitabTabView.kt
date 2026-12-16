@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -89,15 +90,45 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal val SupGreen: Color get() = kw(0xFF0E6F43)
-internal val SupGreenSoft: Color get() = kw(0xFFDDF3E8)
-internal val SupRed: Color get() = kw(0xFFB91C1C)
-internal val SupRedSoft: Color get() = kw(0xFFFCE4E4)
-internal val SupBlue: Color get() = kw(0xFF1E40AF)
-internal val SupBlueSoft: Color get() = kw(0xFFE0EEFF)
-internal val SupAvatarBg: Color get() = kw(0xFFE8EEF7)
-internal val SupAvatarText: Color get() = kw(0xFF1E3A8A)
-internal val SupChipIdleBg: Color get() = kw(0xFFF1F1F7)
+import com.example.model.SupplierPayment
+import com.example.purchases.SupplierDueInfo
+import com.example.purchases.SuppliersLogic
+import com.example.ui.billing.KwBillFocusInputBox
+import com.example.ui.components.KwFilterChip
+import com.example.ui.components.KwPrimaryButton
+import com.example.ui.theme.KwBg
+import com.example.ui.theme.KwBorder
+import com.example.ui.theme.KwCard
+import com.example.ui.theme.KwClear
+import com.example.ui.theme.KwClearPillBg
+import com.example.ui.theme.KwGoldPillBg
+import com.example.ui.theme.KwGoldPillBorder
+import com.example.ui.theme.KwGoldText
+import com.example.ui.theme.KwOverdue
+import com.example.ui.theme.KwOverduePillBg
+import com.example.ui.theme.KwPrimary
+import com.example.ui.theme.KwRaised
+import com.example.ui.theme.KwText
+import com.example.ui.theme.KwTextMuted
+import com.example.ui.theme.KwTextSecondary
+import com.example.ui.theme.KwTokens
+import com.example.ui.theme.KwUdhari
+import com.example.ui.theme.KwUdhariPillBg
+import com.example.ui.theme.TabularNumsFeature
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+
+internal val SupGreen: Color get() = KwPrimary
+internal val SupGreenSoft: Color get() = KwClearPillBg
+internal val SupRed: Color get() = KwUdhari
+internal val SupRedSoft: Color get() = KwUdhariPillBg
+internal val SupOverdue: Color get() = KwOverdue
+internal val SupOverdueSoft: Color get() = KwOverduePillBg
+internal val SupBlue: Color get() = KwPrimary
+internal val SupBlueSoft: Color get() = KwRaised
+internal val SupAvatarBg: Color get() = KwRaised
+internal val SupAvatarText: Color get() = KwGoldText
+internal val SupChipIdleBg: Color get() = KwRaised
 data class SupplierPhoneItem(
     val number: String,
     val tag: String = "Owner" // Owner, Office, WhatsApp, Accounts, Other
@@ -159,7 +190,7 @@ object SupplierMetadataStore {
                     gstin = obj.optString("gstin"),
                     itemsSupplied = items,
                     creditPeriodDays = obj.optInt("creditPeriodDays", 15),
-                    openingBalance = BigDecimal(obj.optString("openingBalance", "0")),
+                    openingBalance = obj.optString("openingBalance", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO,
                     notes = obj.optString("notes"),
                     isActiveSupplier = obj.optBoolean("isActiveSupplier", true),
                     remindBeforeDueDate = obj.optBoolean("remindBeforeDueDate", true)
@@ -244,392 +275,345 @@ internal fun formatShortPurchaseBillNo(invoiceNumber: String, indexHint: Int = 0
 fun SuppliersDirectoryTabView(
     supplierSummaries: List<SupplierKhataSummary>,
     invoices: List<PurchaseInvoice>,
+    payments: List<SupplierPayment> = emptyList(),
     metadataMap: Map<String, SupplierProfileMetadata>,
+    dueInfoMap: Map<String, SupplierDueInfo> = emptyMap(),
     initialFilter: String = "All",
     onOpenKhata: (SupplierKhataSummary) -> Unit,
     onAddSupplierClick: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember(initialFilter) { mutableStateOf(initialFilter) } // All, You owe, Settled
-    var sortMode by remember { mutableIntStateOf(0) } // 0: Highest payable, 1: Recent, 2: Name A-Z
-    val shortDateFormat = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
-
-    val invoiceItemsBySupplier = remember(invoices) {
-        invoices.groupBy { it.wholesalerName.trim().lowercase(Locale.ROOT) }
-            .mapValues { (_, invList) ->
-                invList.flatMap { inv -> inv.getItems().map { it.feedName } }.distinct()
-            }
-    }
-
-    val totalPayable = remember(supplierSummaries) {
-        supplierSummaries.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.balancePayable) }
-    }
-    val toPayCount = remember(supplierSummaries) {
-        supplierSummaries.count { it.balancePayable > BigDecimal.ZERO }
-    }
-
-    val filteredAndSorted = remember(supplierSummaries, searchQuery, selectedFilter, sortMode, metadataMap, invoiceItemsBySupplier) {
-        val filtered = supplierSummaries.filter { summary ->
-            val key = summary.wholesalerName.trim().lowercase(Locale.ROOT)
-            val meta = metadataMap[key]
-            val city = meta?.city ?: ""
-            val phone = summary.wholesalerPhone.ifBlank { meta?.primaryPhone ?: "" }
-            val itemsList = (meta?.itemsSupplied.orEmpty() + invoiceItemsBySupplier[key].orEmpty()).distinct()
-
-            val matchesSearch = if (searchQuery.isBlank()) {
-                true
-            } else {
-                val q = searchQuery.trim()
-                summary.wholesalerName.contains(q, ignoreCase = true) ||
-                    city.contains(q, ignoreCase = true) ||
-                    phone.contains(q, ignoreCase = true) ||
-                    itemsList.any { it.contains(q, ignoreCase = true) }
-            }
-
-            val matchesFilter = when (selectedFilter) {
-                "You owe" -> summary.balancePayable > BigDecimal.ZERO
-                "Settled" -> summary.balancePayable <= BigDecimal.ZERO
-                else -> true
-            }
-
-            matchesSearch && matchesFilter
+    // Normalized filter values: "All", "Due", "Clear"
+    var selectedFilter by remember(initialFilter) {
+        val norm = when (initialFilter) {
+            "You owe", "Due" -> "Due"
+            "Settled", "Clear" -> "Clear"
+            else -> "All"
         }
+        mutableStateOf(norm)
+    }
+    var showInactive by remember { mutableStateOf(false) }
 
-        when (sortMode) {
-            1 -> filtered.sortedByDescending { it.lastTransactionDate }
-            2 -> filtered.sortedBy { it.wholesalerName.lowercase(Locale.ROOT) }
-            else -> filtered.sortedWith(
-                compareByDescending<SupplierKhataSummary> { it.balancePayable }
-                    .thenByDescending { it.lastTransactionDate }
+    val hasInactiveSuppliers = remember(supplierSummaries, metadataMap) {
+        supplierSummaries.any { s ->
+            val key = s.wholesalerName.trim().lowercase(Locale.ROOT)
+            metadataMap[key]?.isActiveSupplier == false
+        }
+    }
+
+    val computedDueMap = remember(supplierSummaries, invoices, payments, metadataMap, dueInfoMap) {
+        if (dueInfoMap.isNotEmpty()) {
+            dueInfoMap
+        } else {
+            val invByKey = invoices.groupBy { it.wholesalerName.trim().lowercase(Locale.ROOT) }
+            val payByKey = payments.groupBy { it.wholesalerName.trim().lowercase(Locale.ROOT) }
+            supplierSummaries.associate { s ->
+                val key = s.wholesalerName.trim().lowercase(Locale.ROOT)
+                val meta = metadataMap[key]
+                key to SuppliersLogic.computeSupplierDueInfo(
+                    wholesalerName = s.wholesalerName,
+                    openingBalance = meta?.openingBalance ?: BigDecimal.ZERO,
+                    invoices = invByKey[key].orEmpty(),
+                    payments = payByKey[key].orEmpty(),
+                    creditPeriodDays = meta?.creditPeriodDays ?: 15
+                )
+            }
+        }
+    }
+
+    val filteredAndSorted = remember(
+        supplierSummaries,
+        searchQuery,
+        selectedFilter,
+        showInactive,
+        metadataMap,
+        computedDueMap
+    ) {
+        supplierSummaries
+            .filter { summary ->
+                val key = summary.wholesalerName.trim().lowercase(Locale.ROOT)
+                val meta = metadataMap[key]
+                val isActive = meta?.isActiveSupplier != false
+                if (!showInactive && !isActive) return@filter false
+
+                val city = meta?.city ?: ""
+                val phone = summary.wholesalerPhone.ifBlank { meta?.primaryPhone ?: "" }
+                val matchesSearch = if (searchQuery.isBlank()) {
+                    true
+                } else {
+                    val q = searchQuery.trim()
+                    summary.wholesalerName.contains(q, ignoreCase = true) ||
+                        city.contains(q, ignoreCase = true) ||
+                        phone.contains(q, ignoreCase = true)
+                }
+
+                val owed = computedDueMap[key]?.amountOwed ?: summary.balancePayable.max(BigDecimal.ZERO)
+                val matchesFilter = when (selectedFilter) {
+                    "Due" -> owed > BigDecimal.ZERO
+                    "Clear" -> owed <= BigDecimal.ZERO
+                    else -> true
+                }
+
+                matchesSearch && matchesFilter
+            }
+            .sortedWith(
+                compareByDescending<SupplierKhataSummary> { s ->
+                    val key = s.wholesalerName.trim().lowercase(Locale.ROOT)
+                    computedDueMap[key]?.amountOwed ?: s.balancePayable.max(BigDecimal.ZERO)
+                }.thenBy { it.wholesalerName.trim().lowercase(Locale.ROOT) }
             )
-        }
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FlatDarkBg)
+            .background(KwBg)
     ) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Total payable summary card
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = FlatDarkCard,
-                    border = BorderStroke(1.dp, FlatDarkBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = tr("Total payable", "कुल देनदारी"),
-                                fontSize = 13.5.sp,
-                                color = FlatTextSecondary
-                            )
-                            Text(
-                                text = CurrencyUtils.formatInr(totalPayable),
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (totalPayable > BigDecimal.ZERO) SupRed else SupGreen
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (toPayCount > 0) SupRedSoft else SupGreenSoft
-                        ) {
-                            Text(
-                                text = "$toPayCount to pay",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (toPayCount > 0) SupRed else SupGreen,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Search bar
-            item {
-                OutlinedTextField(
+            // Search field (52dp tall): "Search supplier" (name, city or phone)
+            item(key = "suppliers_search") {
+                KwBillFocusInputBox(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = tr("Search name, city, phone, item...", "नाम, शहर, फोन या आइटम खोजें..."),
-                            color = FlatTextMuted,
-                            fontSize = 14.5.sp
-                        )
-                    },
+                    placeholder = tr("Search supplier", "सप्लायर खोजें"),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = FlatTextSecondary,
+                            tint = KwTextSecondary,
                             modifier = Modifier.size(20.dp)
                         )
                     },
-                    trailingIcon = {
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear", tint = FlatTextSecondary)
-                            }
+                    trailingContent = if (searchQuery.isNotBlank()) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = tr("Clear search", "साफ़ करें"),
+                                tint = KwTextSecondary,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clickable { searchQuery = "" }
+                            )
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = FlatDarkCard,
-                        unfocusedContainerColor = FlatDarkCard,
-                        focusedBorderColor = SupGreen,
-                        unfocusedBorderColor = FlatDarkBorder,
-                        focusedTextColor = FlatTextPrimary,
-                        unfocusedTextColor = FlatTextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("suppliers_search_input")
+                    } else null,
+                    modifier = Modifier.testTag("suppliers_search_input")
                 )
             }
 
-            // Filter pills + Sort button
-            item {
+            // Chips: All | Due | Clear (+ optional Show inactive)
+            item(key = "suppliers_filter_chips") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // All chip
-                        val isAll = selectedFilter == "All"
-                        Surface(
-                            onClick = { selectedFilter = "All" },
-                            shape = RoundedCornerShape(50),
-                            color = if (isAll) SupGreen else SupChipIdleBg,
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = tr("All", "सभी"),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isAll) Color.White else FlatTextPrimary
-                                )
-                            }
-                        }
-
-                        // You owe chip
-                        val isYouOwe = selectedFilter == "You owe"
-                        Surface(
-                            onClick = { selectedFilter = "You owe" },
-                            shape = RoundedCornerShape(50),
-                            color = if (isYouOwe) SupRed else SupRedSoft,
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = tr("You owe", "देना बाकी"),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isYouOwe) Color.White else SupRed
-                                )
-                            }
-                        }
-
-                        // Settled chip
-                        val isSettled = selectedFilter == "Settled"
-                        Surface(
-                            onClick = { selectedFilter = "Settled" },
-                            shape = RoundedCornerShape(50),
-                            color = if (isSettled) SupGreen else SupGreenSoft,
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = tr("Settled", "चुकता"),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSettled) Color.White else SupGreen
-                                )
-                            }
-                        }
+                    listOf(
+                        "All" to tr("All", "सभी"),
+                        "Due" to tr("Due", "बाकी"),
+                        "Clear" to tr("Clear", "साफ़")
+                    ).forEach { (key, label) ->
+                        KwFilterChip(
+                            label = label,
+                            selected = selectedFilter == key,
+                            onClick = { selectedFilter = key },
+                            modifier = Modifier.testTag("suppliers_filter_${key.lowercase(Locale.ROOT)}")
+                        )
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Surface(
-                        onClick = { sortMode = (sortMode + 1) % 3 },
-                        shape = RoundedCornerShape(50),
-                        color = SupChipIdleBg,
-                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = when (sortMode) {
-                                    1 -> "↓↑ Recent"
-                                    2 -> "↓↑ A–Z"
-                                    else -> "↓↑ Sort"
-                                },
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FlatTextPrimary
-                            )
-                        }
+                    if (hasInactiveSuppliers || showInactive) {
+                        KwFilterChip(
+                            label = tr("Show inactive", "निष्क्रिय दिखाएं"),
+                            selected = showInactive,
+                            onClick = { showInactive = !showInactive },
+                            modifier = Modifier.testTag("suppliers_show_inactive_chip")
+                        )
                     }
                 }
             }
 
             if (filteredAndSorted.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 44.dp),
-                        contentAlignment = Alignment.Center
+                item(key = "suppliers_empty") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                        color = KwCard,
+                        border = BorderStroke(1.dp, KwBorder)
                     ) {
-                        Text(
-                            text = tr("No suppliers found.", "कोई सप्लायर नहीं मिला।"),
-                            fontSize = 14.5.sp,
-                            color = FlatTextMuted
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (supplierSummaries.isEmpty()) {
+                                    tr("Add your first supplier", "अपना पहला सप्लायर जोड़ें")
+                                } else {
+                                    tr("No matching suppliers found", "कोई सप्लायर नहीं मिला")
+                                },
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KwText
+                            )
+                            Text(
+                                text = if (supplierSummaries.isEmpty()) {
+                                    tr("Track purchases, payments and khata in one place.", "खरीद, भुगतान और खाता एक ही जगह देखें।")
+                                } else {
+                                    tr("Try another search or filter.", "कोई अन्य खोज या फ़िल्टर आज़माएँ।")
+                                },
+                                fontSize = 13.sp,
+                                color = KwTextSecondary
+                            )
+                        }
                     }
                 }
             } else {
-                itemsIndexed(
-                    items = filteredAndSorted,
-                    key = { idx, s -> "${s.wholesalerName.trim().lowercase(Locale.ROOT)}_$idx" }
-                ) { _, summary ->
-                    val key = summary.wholesalerName.trim().lowercase(Locale.ROOT)
-                    val meta = metadataMap[key]
-                    val city = meta?.city?.takeIf { it.isNotBlank() } ?: ""
-                    val phone = summary.wholesalerPhone.ifBlank { meta?.primaryPhone ?: "" }
-                    val itemsList = remember(meta, invoiceItemsBySupplier, key) {
-                        val combined = (meta?.itemsSupplied.orEmpty() + invoiceItemsBySupplier[key].orEmpty()).distinct()
-                        if (combined.isNotEmpty()) combined.joinToString(", ") else "Cattle feed, khal"
-                    }
-                    val lastBoughtText = if (summary.lastTransactionDate > 0L) {
-                        "Last bought ${shortDateFormat.format(Date(summary.lastTransactionDate))}"
-                    } else {
-                        "New supplier"
-                    }
-                    val subLine = if (phone.isNotBlank()) "$phone · $lastBoughtText" else lastBoughtText
-                    val hasPayable = summary.balancePayable > BigDecimal.ZERO
-
+                // §4: One card with a row per supplier
+                item(key = "suppliers_list_card") {
                     Surface(
-                        onClick = { onOpenKhata(summary) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("supplier_card_${summary.wholesalerName}"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = FlatDarkCard,
-                        border = BorderStroke(1.dp, FlatDarkBorder)
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                        color = KwCard,
+                        border = BorderStroke(1.dp, KwBorder)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(SupAvatarBg),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = supplierInitials(summary.wholesalerName),
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SupAvatarText
-                                    )
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = if (city.isNotBlank()) "${summary.wholesalerName} · $city" else summary.wholesalerName,
-                                        fontSize = 15.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = FlatTextPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = itemsList,
-                                        fontSize = 13.sp,
-                                        color = FlatTextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = subLine,
-                                        fontSize = 12.5.sp,
-                                        color = FlatTextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            Column(
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = CurrencyUtils.formatInr(summary.balancePayable),
-                                    fontSize = 16.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (hasPayable) SupRed else SupGreen
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            filteredAndSorted.forEachIndexed { idx, summary ->
+                                val key = summary.wholesalerName.trim().lowercase(Locale.ROOT)
+                                val meta = metadataMap[key]
+                                val isInactive = meta?.isActiveSupplier == false
+                                val dueInfo = computedDueMap[key]
+                                val amountOwed = dueInfo?.amountOwed ?: summary.balancePayable.max(BigDecimal.ZERO)
+                                val advanceAmt = dueInfo?.advanceAmount
+                                    ?: if (summary.balancePayable < BigDecimal.ZERO) summary.balancePayable.abs() else BigDecimal.ZERO
+                                val creditDays = meta?.creditPeriodDays ?: 15
+                                val metaLine = SuppliersLogic.formatSupplierListMetaLine(
+                                    city = meta?.city.orEmpty(),
+                                    creditPeriodDays = creditDays
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (hasPayable) SupRedSoft else SupGreenSoft
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = KwTokens.LIST_ROW_MIN_HEIGHT_DP.dp)
+                                        .clickable { onOpenKhata(summary) }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                                        .testTag("supplier_card_${summary.wholesalerName}"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = if (hasPayable) tr("You owe", "देना है") else tr("Settled", "चुकता"),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (hasPayable) SupRed else SupGreen,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(KwRaised)
+                                                .border(1.dp, KwBorder, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = supplierInitials(summary.wholesalerName),
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = KwGoldText
+                                            )
+                                        }
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = summary.wholesalerName,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                lineHeight = 21.sp,
+                                                color = if (isInactive) KwTextSecondary else KwText,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (isInactive) "$metaLine · Inactive" else metaLine,
+                                                fontSize = 13.sp,
+                                                color = KwTextSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    Column(
+                                        horizontalAlignment = Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        when {
+                                            amountOwed > BigDecimal.ZERO -> {
+                                                Text(
+                                                    text = CurrencyUtils.formatInr(amountOwed),
+                                                    style = TextStyle(
+                                                        fontSize = 16.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFeatureSettings = TabularNumsFeature,
+                                                        textAlign = TextAlign.End
+                                                    ),
+                                                    color = KwUdhari
+                                                )
+                                                val dueText = dueInfo?.dueStatusLabel ?: ""
+                                                if (dueText.isNotBlank()) {
+                                                    Text(
+                                                        text = dueText,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = if (dueInfo?.isOverdue == true) FontWeight.SemiBold else FontWeight.Medium,
+                                                        color = if (dueInfo?.isOverdue == true) KwOverdue else KwTextSecondary,
+                                                        textAlign = TextAlign.End
+                                                    )
+                                                }
+                                            }
+                                            advanceAmt > BigDecimal.ZERO -> {
+                                                Text(
+                                                    text = "Advance ${CurrencyUtils.formatInr(advanceAmt)}",
+                                                    style = TextStyle(
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontFeatureSettings = TabularNumsFeature,
+                                                        textAlign = TextAlign.End
+                                                    ),
+                                                    color = KwClear
+                                                )
+                                            }
+                                            else -> {
+                                                Text(
+                                                    text = tr("Clear", "साफ़"),
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = KwText,
+                                                    textAlign = TextAlign.End
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (idx < filteredAndSorted.lastIndex) {
+                                    HorizontalDivider(
+                                        color = KwBorder,
+                                        thickness = 1.dp,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
                             }
@@ -639,28 +623,25 @@ fun SuppliersDirectoryTabView(
             }
         }
 
-        // Bottom-right + Supplier FAB matching Suppliers · Directory.pdf
-        FloatingActionButton(
-            onClick = onAddSupplierClick,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp)
-                .testTag("add_supplier_fab"),
-            containerColor = SupGreen,
-            contentColor = Color.White,
-            shape = RoundedCornerShape(16.dp),
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp)
+        // §4: Fixed bottom bar with green Add supplier button
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = KwBg,
+            border = BorderStroke(1.dp, KwBorder)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                Text(
-                    text = tr("Supplier", "सप्लायर"),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+                KwPrimaryButton(
+                    text = tr("Add supplier", "सप्लायर जोड़ें"),
+                    onClick = onAddSupplierClick,
+                    leadingIcon = Icons.Default.Add,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_supplier_fab")
                 )
             }
         }
@@ -690,16 +671,14 @@ fun SupplierKhataScreen(
         entries = repository.getSupplierLedger(summary.wholesalerName)
     }
 
-    val city = metadata?.city?.takeIf { it.isNotBlank() } ?: "Mandi"
+    val city = metadata?.city?.trim().orEmpty()
     val phone = summary.wholesalerPhone.ifBlank { metadata?.primaryPhone ?: "" }
-    val headerSubtitle = if (phone.isNotBlank()) "$city · $phone" else city
+    val headerSubtitle = listOf(city, phone).filter { it.isNotBlank() }.joinToString(" · ")
 
     val invoiceProducts = remember(entries, metadata) {
         val fromInvoices = entries.filterIsInstance<SupplierLedgerEntry.InvoiceEntry>()
             .flatMap { it.invoice.getItems().map { item -> item.feedName } }
-        (metadata?.itemsSupplied.orEmpty() + fromInvoices).distinct().ifEmpty {
-            listOf("Cattle Feed", "Wheat Bran")
-        }
+        (metadata?.itemsSupplied.orEmpty() + fromInvoices).filter { it.isNotBlank() }.distinct()
     }
 
     val creditDays = metadata?.creditPeriodDays ?: 15
@@ -713,10 +692,14 @@ fun SupplierKhataScreen(
         } else 0L
     }
 
-    // Compute chronological running balance for each entry
-    val entriesWithRunningBalance = remember(entries, metadata, newestFirst) {
-        val asc = entries.sortedBy { it.date }
-        var running = metadata?.openingBalance ?: BigDecimal.ZERO
+    // Compute chronological running balance for each entry (invoices before payments on equal timestamps)
+    val openingBalanceAmt = remember(metadata) { metadata?.openingBalance ?: BigDecimal.ZERO }
+    val entriesWithRunningBalance = remember(entries, openingBalanceAmt, newestFirst) {
+        val asc = entries.sortedWith(
+            compareBy<SupplierLedgerEntry> { it.date }
+                .thenBy { if (it is SupplierLedgerEntry.InvoiceEntry) 0 else 1 }
+        )
+        var running = openingBalanceAmt
         val computed = asc.mapIndexed { idx, entry ->
             when (entry) {
                 is SupplierLedgerEntry.InvoiceEntry -> {
@@ -735,6 +718,7 @@ fun SupplierKhataScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(FlatDarkBg)
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp)
     ) {
@@ -1054,7 +1038,7 @@ fun SupplierKhataScreen(
 
                     HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
 
-                    if (entriesWithRunningBalance.isEmpty()) {
+                    if (entriesWithRunningBalance.isEmpty() && openingBalanceAmt <= BigDecimal.ZERO) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1068,6 +1052,59 @@ fun SupplierKhataScreen(
                             )
                         }
                     } else {
+                        if (!newestFirst && openingBalanceAmt > BigDecimal.ZERO) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = tr("Open", "शुरू"),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FlatTextSecondary,
+                                    modifier = Modifier.width(52.dp)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = tr("Opening balance", "शुरुआती बकाया"),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlatTextPrimary
+                                    )
+                                    Text(
+                                        text = tr("Previous payable balance", "पिछला बकाया"),
+                                        fontSize = 12.5.sp,
+                                        color = FlatTextSecondary
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "+${CurrencyUtils.formatInr(openingBalanceAmt)}",
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SupRed
+                                    )
+                                    Text(
+                                        text = "Bal ${CurrencyUtils.formatInr(openingBalanceAmt)}",
+                                        fontSize = 12.sp,
+                                        color = FlatTextSecondary
+                                    )
+                                }
+                            }
+                            if (entriesWithRunningBalance.isNotEmpty()) {
+                                HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
+                            }
+                        }
                         entriesWithRunningBalance.forEachIndexed { index, (entry, runningBal, idx) ->
                             when (entry) {
                                 is SupplierLedgerEntry.PaymentEntry -> {
@@ -1205,6 +1242,60 @@ fun SupplierKhataScreen(
 
                             if (index < entriesWithRunningBalance.lastIndex) {
                                 HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
+                            }
+                        }
+
+                        if (newestFirst && openingBalanceAmt > BigDecimal.ZERO) {
+                            if (entriesWithRunningBalance.isNotEmpty()) {
+                                HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = tr("Open", "शुरू"),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FlatTextSecondary,
+                                    modifier = Modifier.width(52.dp)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = tr("Opening balance", "शुरुआती बकाया"),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlatTextPrimary
+                                    )
+                                    Text(
+                                        text = tr("Previous payable balance", "पिछला बकाया"),
+                                        fontSize = 12.5.sp,
+                                        color = FlatTextSecondary
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "+${CurrencyUtils.formatInr(openingBalanceAmt)}",
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SupRed
+                                    )
+                                    Text(
+                                        text = "Bal ${CurrencyUtils.formatInr(openingBalanceAmt)}",
+                                        fontSize = 12.sp,
+                                        color = FlatTextSecondary
+                                    )
+                                }
                             }
                         }
                     }

@@ -65,28 +65,34 @@ data class PurchaseInvoice(
         }
 
         fun deserializeItems(itemsJson: String): List<PurchaseInvoiceItem> {
+            if (itemsJson.isBlank() || itemsJson.trim() == "[]") return emptyList()
             return try {
                 val arr = JSONArray(itemsJson)
                 val list = mutableListOf<PurchaseInvoiceItem>()
                 for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val looseKg = obj.optString("looseKg", "0").trim().toBigDecimalOrNull() ?: BigDecimal.ZERO
+                    val totalKg = obj.optString("totalKg", "0").trim().toBigDecimalOrNull() ?: BigDecimal.ZERO
+                    val ratePerBag = if (obj.has("ratePerBag") && !obj.isNull("ratePerBag")) {
+                        obj.optString("ratePerBag", "").trim().toBigDecimalOrNull()
+                    } else null
+                    val ratePerKg = obj.optString("ratePerKg", "0").trim().toBigDecimalOrNull() ?: BigDecimal.ZERO
+                    val itemCost = obj.optString("itemCost", "0").trim().toBigDecimalOrNull() ?: BigDecimal.ZERO
                     list.add(
                         PurchaseInvoiceItem(
-                            productId = obj.optString("productId"),
-                            feedName = obj.optString("feedName"),
+                            productId = obj.optString("productId", ""),
+                            feedName = obj.optString("feedName", ""),
                             bags = obj.optInt("bags", 0),
-                            looseKg = BigDecimal(obj.optString("looseKg", "0")),
-                            totalKg = BigDecimal(obj.optString("totalKg", "0")),
-                            ratePerBag = if (obj.has("ratePerBag") && !obj.isNull("ratePerBag")) {
-                                BigDecimal(obj.getString("ratePerBag"))
-                            } else null,
-                            ratePerKg = BigDecimal(obj.optString("ratePerKg", "0")),
-                            itemCost = BigDecimal(obj.optString("itemCost", "0"))
+                            looseKg = looseKg,
+                            totalKg = totalKg,
+                            ratePerBag = ratePerBag,
+                            ratePerKg = ratePerKg,
+                            itemCost = itemCost
                         )
                     )
                 }
                 list
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 emptyList()
             }
         }

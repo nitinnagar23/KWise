@@ -30,6 +30,7 @@ data class StoredBillExtraMeta(
     val billDiscountRupees: BigDecimal = BigDecimal.ZERO,
     val billDiscountPercent: BigDecimal? = null,
     val gstTaxRupees: BigDecimal = BigDecimal.ZERO,
+    val gstInclusive: Boolean = false,
     val paymentMethod: String = "CASH",
     val dueDateMillis: Long? = null,
     val privateNotes: String = "",
@@ -61,6 +62,7 @@ object BillExtraMetaStore {
                     put("billDiscountPercent", meta.billDiscountPercent.toPlainString())
                 }
                 put("gstTaxRupees", meta.gstTaxRupees.toPlainString())
+                put("gstInclusive", meta.gstInclusive)
                 put("paymentMethod", meta.paymentMethod)
                 if (meta.dueDateMillis != null) {
                     put("dueDateMillis", meta.dueDateMillis)
@@ -88,10 +90,20 @@ object BillExtraMetaStore {
                 put("lines", arr)
             }.toString()
 
-            val primaryKey = keyFor(meta.billNumber, meta.customerId)
-            val editor = prefs.edit().putString(primaryKey, json)
+            val primarySaleId = meta.lines.firstOrNull { it.saleId.isNotBlank() }?.saleId?.trim()
+            val storageKey = if (!primarySaleId.isNullOrBlank()) {
+                "bill_sale_$primarySaleId"
+            } else {
+                keyFor(meta.billNumber, meta.customerId)
+            }
+            val fallbackKey = keyFor(meta.billNumber, meta.customerId)
+            val editor = prefs.edit()
+                .putString(storageKey, json)
+                .putString(fallbackKey, json)
             meta.lines.forEach { line ->
-                editor.putString(saleKeyFor(line.saleId), primaryKey)
+                if (line.saleId.isNotBlank()) {
+                    editor.putString(saleKeyFor(line.saleId), storageKey)
+                }
             }
             editor.apply()
         } catch (_: Throwable) {
@@ -102,12 +114,12 @@ object BillExtraMetaStore {
     fun load(context: Context, billNumber: String, customerId: String, anySaleId: String? = null): StoredBillExtraMeta? {
         return try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val direct = prefs.getString(keyFor(billNumber, customerId), null)
-            val raw = direct ?: anySaleId?.let { sid ->
+            val bySale = anySaleId?.takeIf { it.isNotBlank() }?.let { sid ->
                 prefs.getString(saleKeyFor(sid), null)?.let { mappedKey ->
                     prefs.getString(mappedKey, null)
                 }
-            } ?: return null
+            }
+            val raw = bySale ?: prefs.getString(keyFor(billNumber, customerId), null) ?: return null
 
             val obj = JSONObject(raw)
             val linesArr = obj.optJSONArray("lines")
@@ -138,6 +150,7 @@ object BillExtraMetaStore {
                 billDiscountRupees = obj.optString("billDiscountRupees", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO,
                 billDiscountPercent = obj.optString("billDiscountPercent", "").takeIf { it.isNotBlank() }?.toBigDecimalOrNull(),
                 gstTaxRupees = obj.optString("gstTaxRupees", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                gstInclusive = obj.optBoolean("gstInclusive", false),
                 paymentMethod = obj.optString("paymentMethod", "CASH"),
                 dueDateMillis = if (obj.has("dueDateMillis") && !obj.isNull("dueDateMillis")) obj.optLong("dueDateMillis") else null,
                 privateNotes = obj.optString("privateNotes", ""),
@@ -155,7 +168,12 @@ object BillExtraMetaStore {
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val editor = prefs.edit().remove(keyFor(billNumber, customerId))
-            saleIds.forEach { editor.remove(saleKeyFor(it)) }
+            saleIds.forEach { sid ->
+                prefs.getString(saleKeyFor(sid), null)?.let { mappedKey ->
+                    editor.remove(mappedKey)
+                }
+                editor.remove(saleKeyFor(sid))
+            }
             editor.apply()
         } catch (_: Throwable) {}
     }

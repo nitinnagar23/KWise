@@ -94,5 +94,8 @@ interface SettingsDao {
 
     @Query("UPDATE app_settings SET nextBillNumber = :nextBillNumber WHERE id = 1")
     suspend fun updateNextBillNumber(nextBillNumber: Int)
+
+    @Query("UPDATE app_settings SET upiAccountsJson = :upiAccountsJson, shopUpiId = :primaryUpiId WHERE id = 1")
+    suspend fun updateUpiAccountsFields(upiAccountsJson: String, primaryUpiId: String)
 }
 

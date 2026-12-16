@@ -345,7 +345,8 @@ internal fun ReportsProfitViewTab(
 
         // Advisory Callout Banner matching Reports · Profit view.pdf
         lowMarginCandidate?.let { candidate ->
-            val extraGain = candidate.totalSoldKg.setScale(0, RoundingMode.HALF_UP).max(BigDecimal("240"))
+            val extraGain = candidate.totalSoldKg.setScale(0, RoundingMode.HALF_UP)
+            if (extraGain > BigDecimal.ZERO) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -379,6 +380,7 @@ internal fun ReportsProfitViewTab(
                         lineHeight = 18.sp
                     )
                 }
+            }
             }
         }
 
@@ -825,7 +827,7 @@ internal fun ReportsCustomerInsightsTab(
 
         // Overdue Customer Alert Callout Banner matching Reports · Customer insights.pdf
         mostOverdueCustomer?.let { overdueCust ->
-            val days = overdueCust.overdueDays.coerceAtLeast(14)
+            val days = overdueCust.overdueDays.coerceAtLeast(1)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -903,24 +905,28 @@ internal fun ReportsExportAndBackupScreen(
 ) {
     BackHandler { onBack() }
 
+    val extraPrefs = remember(context) { com.example.ui.settings.SettingsExtraPrefsStore(context) }
     var includeHsnSales by remember { mutableStateOf(true) }
     var includeMarginStatement by remember { mutableStateOf(true) }
     var includePurchaseBills by remember { mutableStateOf(true) }
     var includeExpensesCharges by remember { mutableStateOf(false) }
-    var autoBackupEnabled by remember { mutableStateOf(true) }
+    var autoBackupEnabled by remember { mutableStateOf(extraPrefs.driveBackupFrequency != "Off") }
     var showPeriodPickerDialog by remember { mutableStateOf(false) }
 
     val backupDateFormat = remember { SimpleDateFormat("d MMM, hh:mm a", Locale.getDefault()) }
     val effectiveBackupMillis = remember(lastSyncTimeMillis) {
-        if (lastSyncTimeMillis > 0L) lastSyncTimeMillis
-        else System.currentTimeMillis() - 5L * 24L * 60L * 60L * 1000L
+        if (lastSyncTimeMillis > 0L) lastSyncTimeMillis else 0L
     }
     val daysSinceBackup = remember(effectiveBackupMillis) {
-        val diff = ((System.currentTimeMillis() - effectiveBackupMillis) / (24L * 60L * 60L * 1000L)).toInt()
-        when {
-            diff <= 0 -> "Today"
-            diff == 1 -> "1 day ago"
-            else -> "$diff days ago"
+        if (effectiveBackupMillis <= 0L) {
+            "Not backed up"
+        } else {
+            val diff = ((System.currentTimeMillis() - effectiveBackupMillis) / (24L * 60L * 60L * 1000L)).toInt()
+            when {
+                diff <= 0 -> "Today"
+                diff == 1 -> "1 day ago"
+                else -> "$diff days ago"
+            }
         }
     }
 
@@ -1161,7 +1167,9 @@ internal fun ReportsExportAndBackupScreen(
                                 color = FlatTextPrimary
                             )
                             Text(
-                                text = "${filteredSales.size} bills",
+                                text = com.example.reports.ReportsDataEngine.formatBillCount(
+                                    com.example.model.groupSalesIntoBills(filteredSales).size
+                                ),
                                 fontSize = 12.5.sp,
                                 color = FlatTextSecondary
                             )
@@ -1217,7 +1225,7 @@ internal fun ReportsExportAndBackupScreen(
                                 color = FlatTextPrimary
                             )
                             Text(
-                                text = "For input credit, ${filteredPurchases.size} bills",
+                                text = "For input credit · ${com.example.reports.ReportsDataEngine.formatSupplierBillCount(filteredPurchases.size)}",
                                 fontSize = 12.5.sp,
                                 color = FlatTextSecondary
                             )
@@ -1285,7 +1293,11 @@ internal fun ReportsExportAndBackupScreen(
                                 color = FlatTextPrimary
                             )
                             Text(
-                                text = "Last backup ${backupDateFormat.format(Date(effectiveBackupMillis))}",
+                                text = if (effectiveBackupMillis > 0L) {
+                                    "Last backup ${backupDateFormat.format(Date(effectiveBackupMillis))}"
+                                } else {
+                                    tr("No backup yet", "अभी कोई बैकअप नहीं")
+                                },
                                 fontSize = 12.5.sp,
                                 color = FlatTextSecondary
                             )
@@ -1363,7 +1375,10 @@ internal fun ReportsExportAndBackupScreen(
                         }
                         Switch(
                             checked = autoBackupEnabled,
-                            onCheckedChange = { autoBackupEnabled = it },
+                            onCheckedChange = { enabled ->
+                                autoBackupEnabled = enabled
+                                extraPrefs.driveBackupFrequency = if (enabled) "Weekly" else "Off"
+                            },
                             colors = switchColors
                         )
                     }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,9 +49,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -59,7 +62,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +103,7 @@ enum class SettingsSubScreen {
     MAIN,
     GLOBAL_SEARCH,
     STORE_PROFILE,
+    UPI_IDS,
     UPI_GST,
     BILL_PDF,
     SYNC_BACKUP,
@@ -105,7 +111,9 @@ enum class SettingsSubScreen {
     APP_LOCK_SECURITY,
     NOTIFICATIONS,
     REMINDERS,
-    EDIT_TEMPLATE
+    EDIT_TEMPLATE,
+    CALLER_POPUP_SETTINGS,
+    CALLER_POPUP_SETUP
 }
 
 data class MessageTemplateConfig(
@@ -160,11 +168,38 @@ data class BackupHistoryEntry(
     val subtitle: String,
     val timestampMillis: Long,
     val sizeLabel: String,
-    val statusDotColorHex: Long
+    val statusDotColorHex: Long,
+    val filePath: String? = null
 )
 
 class SettingsExtraPrefsStore(context: Context) {
     private val prefs = context.getSharedPreferences("khatawise_settings_extra_prefs", Context.MODE_PRIVATE)
+
+    companion object {
+        private val _textSizeModeFlow = kotlinx.coroutines.flow.MutableStateFlow("Normal")
+        val textSizeModeFlow: kotlinx.coroutines.flow.StateFlow<String> = _textSizeModeFlow
+
+        private val _indianNumberFormatFlow = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val indianNumberFormatFlow: kotlinx.coroutines.flow.StateFlow<Boolean> = _indianNumberFormatFlow
+
+        fun fontScaleForMode(mode: String): Float = when (mode.trim()) {
+            "Small" -> 0.90f
+            "Large" -> 1.12f
+            else -> 1.00f
+        }
+
+        fun syncDisplayState(context: Context) {
+            val prefs = context.applicationContext.getSharedPreferences(
+                "khatawise_settings_extra_prefs",
+                Context.MODE_PRIVATE
+            )
+            val mode = prefs.getString("text_size_mode", "Normal") ?: "Normal"
+            val indian = prefs.getBoolean("indian_number_format", true)
+            _textSizeModeFlow.value = mode
+            _indianNumberFormatFlow.value = indian
+            com.example.util.CurrencyUtils.useIndianNumberFormat = indian
+        }
+    }
 
     var shopType: String
         get() = prefs.getString("shop_type", "Feed & grain") ?: "Feed & grain"
@@ -312,11 +347,18 @@ class SettingsExtraPrefsStore(context: Context) {
     // Theme & Display
     var textSizeMode: String
         get() = prefs.getString("text_size_mode", "Normal") ?: "Normal"
-        set(value) = prefs.edit().putString("text_size_mode", value).apply()
+        set(value) {
+            prefs.edit().putString("text_size_mode", value).apply()
+            _textSizeModeFlow.value = value
+        }
 
     var indianNumberFormat: Boolean
         get() = prefs.getBoolean("indian_number_format", true)
-        set(value) = prefs.edit().putBoolean("indian_number_format", value).apply()
+        set(value) {
+            prefs.edit().putBoolean("indian_number_format", value).apply()
+            _indianNumberFormatFlow.value = value
+            com.example.util.CurrencyUtils.useIndianNumberFormat = value
+        }
 
     // App lock & security
     var lockAppEnabled: Boolean
@@ -1020,7 +1062,8 @@ fun StoreProfileSubScreen(
     if (showAddPhoneDialog) {
         AlertDialog(
             onDismissRequest = { showAddPhoneDialog = false },
-            title = { Text(tr("Add mobile number", "मोबाइल नंबर जोड़ें"), fontWeight = FontWeight.Bold) },
+            containerColor = KwCardBg,
+            title = { Text(tr("Add mobile number", "मोबाइल नंबर जोड़ें"), fontWeight = FontWeight.Bold, color = KwTextPrimary) },
             text = {
                 OutlinedTextField(
                     value = newPhoneInput,
@@ -1087,17 +1130,14 @@ private fun DashedGreenActionButton(
 }
 
 // ============================================================================
-// PAGE 3: UPI & GST SUB-SCREEN
+// PAGE 3: GST SUB-SCREEN
 // ============================================================================
 @Composable
 fun UpiAndGstSubScreen(
     settings: AppSettings?,
     extraPrefs: SettingsExtraPrefsStore,
     onBack: () -> Unit,
-    onSaveUpiAndGst: (
-        upiId: String,
-        showPayNowQr: Boolean,
-        extraUpis: List<String>,
+    onSaveGst: (
         hasGstin: Boolean,
         gstin: String,
         legalName: String,
@@ -1109,17 +1149,6 @@ fun UpiAndGstSubScreen(
     ) -> Unit
 ) {
     BackHandler { onBack() }
-
-    var upiId by remember(settings) {
-        mutableStateOf(settings?.shopUpiId.orEmpty())
-    }
-    var showPayNowQr by remember { mutableStateOf(extraPrefs.showPayNowQrOnBills) }
-    val extraUpis = remember {
-        val list = extraPrefs.extraUpiIdsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        mutableStateListOf<String>().apply { addAll(list) }
-    }
-    var showAddUpiDialog by remember { mutableStateOf(false) }
-    var newUpiInput by remember { mutableStateOf("") }
 
     var hasGstin by remember(settings) {
         mutableStateOf(extraPrefs.hasGstin || !settings?.shopGstin.isNullOrBlank())
@@ -1151,8 +1180,8 @@ fun UpiAndGstSubScreen(
             .testTag("upi_gst_subscreen")
     ) {
         SettingsSubScreenHeader(
-            title = tr("UPI & GST", "UPI और GST"),
-            subtitle = tr("Payments and tax details", "भुगतान और टैक्स विवरण"),
+            title = tr("GST", "GST"),
+            subtitle = tr("Tax and GSTIN details", "टैक्स और GSTIN विवरण"),
             onBack = onBack
         )
 
@@ -1163,191 +1192,6 @@ fun UpiAndGstSubScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // UPI Section
-            Column {
-                FieldSectionLabel(text = "UPI")
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = KwCardBg),
-                    border = BorderStroke(1.dp, KwBorder)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Column {
-                            FieldSectionLabel(text = tr("UPI ID", "UPI आईडी"))
-                            OutlinedTextField(
-                                value = upiId,
-                                onValueChange = { upiId = it },
-                                placeholder = { Text("yourname@okaxis", color = KwTextMuted) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                trailingIcon = {
-                                    if (upiId.contains("@")) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = KwGreenSoft,
-                                            modifier = Modifier.padding(end = 10.dp)
-                                        ) {
-                                            Text(
-                                                text = tr("Verified", "सत्यापित"),
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = KwGreenDark,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = KwCardBg,
-                                    unfocusedContainerColor = KwCardBg,
-                                    focusedBorderColor = KwGreen,
-                                    unfocusedBorderColor = KwBorder,
-                                    focusedTextColor = KwTextPrimary,
-                                    unfocusedTextColor = KwTextPrimary
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("upi_gst_upi_input")
-                            )
-                        }
-
-                        // QR Preview Box
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = KwPageBg
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    modifier = Modifier.size(56.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color.White,
-                                    border = BorderStroke(1.dp, KwBorder)
-                                ) {
-                                    Canvas(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(8.dp)
-                                    ) {
-                                        val s = size.width / 5f
-                                        val color = Color(0xFF0F172A)
-                                        // Top-left finder
-                                        drawRect(color, Offset(0f, 0f), Size(s * 2f, s * 2f))
-                                        drawRect(Color.White, Offset(s * 0.4f, s * 0.4f), Size(s * 1.2f, s * 1.2f))
-                                        drawRect(color, Offset(s * 0.7f, s * 0.7f), Size(s * 0.6f, s * 0.6f))
-                                        // Top-right finder
-                                        drawRect(color, Offset(s * 3f, 0f), Size(s * 2f, s * 2f))
-                                        drawRect(Color.White, Offset(s * 3.4f, s * 0.4f), Size(s * 1.2f, s * 1.2f))
-                                        drawRect(color, Offset(s * 3.7f, s * 0.7f), Size(s * 0.6f, s * 0.6f))
-                                        // Bottom-left finder
-                                        drawRect(color, Offset(0f, s * 3f), Size(s * 2f, s * 2f))
-                                        drawRect(Color.White, Offset(s * 0.4f, s * 3.4f), Size(s * 1.2f, s * 1.2f))
-                                        drawRect(color, Offset(s * 0.7f, s * 3.7f), Size(s * 0.6f, s * 0.6f))
-                                        // Bottom-right modules
-                                        drawRect(color, Offset(s * 3f, s * 3f), Size(s * 0.8f, s * 0.8f))
-                                        drawRect(color, Offset(s * 4.1f, s * 4.1f), Size(s * 0.9f, s * 0.9f))
-                                        drawRect(color, Offset(s * 2.3f, s * 2.3f), Size(s * 0.6f, s * 0.6f))
-                                    }
-                                }
-
-                                Text(
-                                    text = tr(
-                                        "This QR prints on every bill, statement and share image.",
-                                        "यह QR हर बिल, खाता विवरण और शेयर इमेज पर छपता है।"
-                                    ),
-                                    fontSize = 12.5.sp,
-                                    color = KwTextSecondary,
-                                    lineHeight = 18.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        // Show Pay now QR on bills switch
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tr("Show Pay now QR on bills", "बिल पर 'Pay now' QR दिखाएं"),
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KwTextPrimary
-                                )
-                                Text(
-                                    text = tr("For bills with balance due", "बकाया राशि वाले बिलों के लिए"),
-                                    fontSize = 12.sp,
-                                    color = KwTextSecondary
-                                )
-                            }
-                            Switch(
-                                checked = showPayNowQr,
-                                onCheckedChange = { showPayNowQr = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = KwGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = kw(0xFFD1D5DB)
-                                )
-                            )
-                        }
-
-                        extraUpis.forEachIndexed { index, item ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = item,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = KwTextPrimary
-                                )
-                                Text(
-                                    text = tr("Remove", "हटाएं"),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KwRed,
-                                    modifier = Modifier.clickable { extraUpis.removeAt(index) }
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = KwBorder)
-
-                        Text(
-                            text = tr("+ Add another UPI ID", "+ एक और UPI ID जोड़ें"),
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KwGreenDark,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    newUpiInput = ""
-                                    showAddUpiDialog = true
-                                }
-                                .padding(vertical = 4.dp),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
-
             // GST Section
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FieldSectionLabel(text = "GST")
@@ -1488,7 +1332,8 @@ fun UpiAndGstSubScreen(
                                         }
                                         DropdownMenu(
                                             expanded = showStateDropdown,
-                                            onDismissRequest = { showStateDropdown = false }
+                                            onDismissRequest = { showStateDropdown = false },
+                                            containerColor = KwCardBg
                                         ) {
                                             indianStates.forEach { st ->
                                                 DropdownMenuItem(
@@ -1694,10 +1539,7 @@ fun UpiAndGstSubScreen(
 
                 Button(
                     onClick = {
-                        onSaveUpiAndGst(
-                            upiId.trim(),
-                            showPayNowQr,
-                            extraUpis.toList(),
+                        onSaveGst(
                             hasGstin,
                             if (hasGstin) gstin.trim() else "",
                             legalName.trim(),
@@ -1728,40 +1570,6 @@ fun UpiAndGstSubScreen(
             }
         }
     }
-
-    if (showAddUpiDialog) {
-        AlertDialog(
-            onDismissRequest = { showAddUpiDialog = false },
-            title = { Text(tr("Add another UPI ID", "एक और UPI ID जोड़ें"), fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = newUpiInput,
-                    onValueChange = { newUpiInput = it.trim() },
-                    label = { Text("example@upi") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (newUpiInput.isNotBlank()) {
-                            extraUpis.add(newUpiInput.trim())
-                            showAddUpiDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = KwGreen)
-                ) {
-                    Text(tr("Add", "जोड़ें"), color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddUpiDialog = false }) {
-                    Text(tr("Cancel", "रद्द करें"))
-                }
-            }
-        )
-    }
 }
 
 // ============================================================================
@@ -1776,16 +1584,18 @@ fun SyncAndBackupSubScreen(
     extraPrefs: SettingsExtraPrefsStore,
     onBack: () -> Unit,
     onSyncNow: () -> Unit,
-    onTriggerBackupNow: () -> Unit,
+    onTriggerBackupNow: ((Long) -> Unit) -> Unit,
     onRestoreSnapshot: (BackupHistoryEntry) -> Unit
 ) {
     BackHandler { onBack() }
+    val context = LocalContext.current
 
     var autoSync by remember { mutableStateOf(extraPrefs.autoSync) }
     var wifiOnly by remember { mutableStateOf(extraPrefs.syncWifiOnly) }
     var backupFreq by remember { mutableStateOf(extraPrefs.driveBackupFrequency) }
     var backupWifiOnly by remember { mutableStateOf(extraPrefs.driveBackupWifiOnly) }
     var lastBackupMillis by remember { mutableStateOf(extraPrefs.lastDriveBackupMillis) }
+    var snapshotRefreshTick by remember { mutableStateOf(0) }
 
     val lastSyncTime = settings?.lastSyncTime ?: 0L
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
@@ -1794,7 +1604,7 @@ fun SyncAndBackupSubScreen(
     val lastSyncFormatted = if (lastSyncTime > 0L) {
         timeFormatter.format(Date(lastSyncTime))
     } else {
-        tr("Just now", "अभी")
+        tr("Never", "कभी नहीं")
     }
 
     val isSyncing = syncState is FirestoreSyncState.Syncing
@@ -1805,18 +1615,22 @@ fun SyncAndBackupSubScreen(
         if (model.startsWith(manuf, ignoreCase = true)) model else "$manuf $model".trim()
     }
 
-    // Build dynamic restore & history lists based on actual sync/backup timestamps
-    val snapshots = remember(lastSyncTime, lastBackupMillis) {
+    // Build restore list from actual on-device JSON backup snapshots + latest cloud sync
+    val snapshots = remember(lastSyncTime, lastBackupMillis, snapshotRefreshTick) {
         buildList {
-            if (lastBackupMillis > 0L) {
+            val localFiles = com.example.util.BackupExportUtil.listLocalBackupSnapshots(context)
+            localFiles.forEach { file ->
+                val sizeKb = ((file.length() + 1023L) / 1024L).coerceAtLeast(1L)
+                val ts = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
                 add(
                     BackupHistoryEntry(
-                        id = "latest_drive",
-                        title = dateFormatter.format(Date(lastBackupMillis)),
-                        subtitle = "Google Drive · Automatic",
-                        timestampMillis = lastBackupMillis,
-                        sizeLabel = "Cloud snapshot",
-                        statusDotColorHex = 0xFF16A34A
+                        id = "local_${file.name}",
+                        title = dateFormatter.format(Date(ts)),
+                        subtitle = "Local JSON snapshot",
+                        timestampMillis = ts,
+                        sizeLabel = "${sizeKb} KB",
+                        statusDotColorHex = 0xFF16A34A,
+                        filePath = file.absolutePath
                     )
                 )
             }
@@ -1827,8 +1641,9 @@ fun SyncAndBackupSubScreen(
                         title = dateFormatter.format(Date(lastSyncTime)),
                         subtitle = "Cloud Firestore · Live sync",
                         timestampMillis = lastSyncTime,
-                        sizeLabel = "Synced",
-                        statusDotColorHex = 0xFF16A34A
+                        sizeLabel = "Cloud",
+                        statusDotColorHex = 0xFF16A34A,
+                        filePath = null
                     )
                 )
             }
@@ -1967,6 +1782,7 @@ fun SyncAndBackupSubScreen(
                             onCheckedChange = {
                                 autoSync = it
                                 extraPrefs.autoSync = it
+                                com.example.KhataWiseApp.reschedulePeriodicSync(context)
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
@@ -2004,6 +1820,7 @@ fun SyncAndBackupSubScreen(
                             onCheckedChange = {
                                 wifiOnly = it
                                 extraPrefs.syncWifiOnly = it
+                                com.example.KhataWiseApp.reschedulePeriodicSync(context)
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
@@ -2115,7 +1932,10 @@ fun SyncAndBackupSubScreen(
                             }
 
                             val daysAgo = if (lastBackupMillis > 0L) {
-                                ((System.currentTimeMillis() - lastBackupMillis) / (1000L * 60 * 60 * 24)).toInt()
+                                com.example.util.ShopAnalytics.calendarDaysBetween(
+                                    lastBackupMillis,
+                                    System.currentTimeMillis()
+                                ).coerceAtLeast(0)
                             } else {
                                 -1
                             }
@@ -2126,7 +1946,7 @@ fun SyncAndBackupSubScreen(
                                 Text(
                                     text = when {
                                         daysAgo == 0 -> tr("Today", "आज")
-                                        daysAgo > 0 -> "$daysAgo days ago"
+                                        daysAgo > 0 -> tr("$daysAgo days ago", "$daysAgo दिन पहले")
                                         else -> tr("Pending", "बाकी")
                                     },
                                     fontSize = 11.sp,
@@ -2208,10 +2028,11 @@ fun SyncAndBackupSubScreen(
 
                         Button(
                             onClick = {
-                                val now = System.currentTimeMillis()
-                                lastBackupMillis = now
-                                extraPrefs.lastDriveBackupMillis = now
-                                onTriggerBackupNow()
+                                onTriggerBackupNow { savedAtMillis ->
+                                    lastBackupMillis = savedAtMillis
+                                    extraPrefs.lastDriveBackupMillis = savedAtMillis
+                                    snapshotRefreshTick++
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = KwGreen),
@@ -2908,35 +2729,75 @@ private fun LanguageOptionRow(
 }
 
 // ============================================================================
-// PAGE 6: APP LOCK & SECURITY SUB-SCREEN (Without Hide Numbers per user request)
+// PAGE 6: APP LOCK & SECURITY SUB-SCREEN
 // ============================================================================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppLockAndSecuritySubScreen(
     extraPrefs: SettingsExtraPrefsStore,
+    currentUser: User? = null,
     onBack: () -> Unit,
     onSaveSecurity: () -> Unit,
-    onChangePin: ((String) -> Unit)? = null
+    onChangeMyLoginPin: (suspend (currentPin: String, newPin: String, confirmPin: String) -> com.example.security.PinChangeValidationResult)? = null
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val securityPrefs = remember { com.example.security.AppSecurityPreferences.getInstance(context) }
+    val config by securityPrefs.configFlow.collectAsState()
+    val isSensitiveUnlocked by com.example.KhataWiseApp.isSensitiveUnlocked.collectAsState()
 
-    var lockApp by remember { mutableStateOf(extraPrefs.lockAppEnabled) }
-    var useFingerprint by remember { mutableStateOf(extraPrefs.unlockFingerprint) }
-    var autoLockAfter by remember { mutableStateOf(extraPrefs.autoLockAfter) }
-    var askPinReportsCashbook by remember { mutableStateOf(extraPrefs.askPinForReportsCashbook) }
-    var adminPinDeletesReturns by remember { mutableStateOf(extraPrefs.adminPinForDeletesReturns) }
-    var blockScreenshots by remember { mutableStateOf(extraPrefs.blockScreenshots) }
+    val isAdmin = currentUser?.role == com.example.model.Role.ADMINISTRATOR
+    var showAppPinDialog by remember { mutableStateOf(false) }
+    var showSensitivePinDialog by remember { mutableStateOf(false) }
+    var showMyLoginPinDialog by remember { mutableStateOf(false) }
+    var showDisableAppLockVerify by remember { mutableStateOf(false) }
+    var showDisableSensitiveLockVerify by remember { mutableStateOf(false) }
+    var pendingAppPinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var pendingSensitivePinAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
-    var showChangePinDialog by remember { mutableStateOf(false) }
-    var newPinInput by remember { mutableStateOf("") }
+    fun runWithSensitivePinIfNeeded(title: String, requiresVerify: Boolean, action: () -> Unit) {
+        if (requiresVerify && config.sensitiveLockEnabled && config.sensitivePinHash.isNotBlank()) {
+            pendingSensitivePinAction = title to action
+        } else {
+            action()
+        }
+    }
+
+    fun runWithAppPinIfNeeded(title: String, requiresVerify: Boolean, action: () -> Unit) {
+        if (requiresVerify && config.appLockEnabled && config.appLockPinHash.isNotBlank()) {
+            pendingAppPinAction = title to action
+        } else {
+            action()
+        }
+    }
+
+    val verifyAppPinTitle = tr("Verify App Opening PIN", "ऐप ओपनिंग पिन सत्यापित करें")
+    val verifySensitivePinTitle = tr("Verify Sensitive PIN", "संवेदनशील पिन सत्यापित करें")
+    val unlockReportsTitle = tr("Unlock Reports Protection", "रिपोर्ट सुरक्षा बदलें")
+    val unlockSuppliersTitle = tr("Unlock Suppliers Protection", "सप्लायर सुरक्षा बदलें")
+    val unlockCashbookTitle = tr("Unlock Cashbook Protection", "कैशबुक सुरक्षा बदलें")
+    val unlockStaffTitle = tr("Unlock Staff & Devices Protection", "स्टाफ सुरक्षा बदलें")
+    val unlockResetTitle = tr("Unlock Reset Protection", "रीसेट सुरक्षा बदलें")
+    val changeAdminPinReqTitle = tr("Change Admin PIN Requirement", "एडमिन पिन सुरक्षा बदलें")
 
     val autoLockChoices = listOf(
-        "Right away" to tr("Right away", "तुरंत"),
-        "1 minute" to tr("1 minute", "1 मिनट"),
-        "5 minutes" to tr("5 minutes", "5 मिनट"),
-        "Never" to tr("Never", "कभी नहीं")
+        com.example.security.AppLockTimeout.IMMEDIATE to tr("Right away", "तुरंत"),
+        com.example.security.AppLockTimeout.ONE_MINUTE to tr("1 minute", "1 मिनट"),
+        com.example.security.AppLockTimeout.FIVE_MINUTES to tr("5 minutes", "5 मिनट"),
+        com.example.security.AppLockTimeout.NEVER to tr("Never", "कभी नहीं")
     )
+
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = KwGreen,
+        uncheckedThumbColor = Color.White,
+        uncheckedTrackColor = kw(0xFFD1D5DB)
+    )
+
+    val appPinSavedMsg = tr("App Opening PIN updated", "ऐप ओपनिंग पिन अपडेट हो गया")
+    val sensitivePinSavedMsg = tr("Reports & Sensitive PIN updated", "रिपोर्ट व संवेदनशील पिन अपडेट हो गया")
+    val loginPinSavedMsg = tr("Your login PIN updated", "आपका लॉगिन पिन अपडेट हो गया")
+    val sensitiveLockedNowMsg = tr("Reports & Suppliers locked now", "रिपोर्ट और सप्लायर अभी लॉक हो गए")
 
     Column(
         modifier = Modifier
@@ -2946,7 +2807,7 @@ fun AppLockAndSecuritySubScreen(
     ) {
         SettingsSubScreenHeader(
             title = tr("App lock & security", "ऐप लॉक और सुरक्षा"),
-            subtitle = tr("Who can open the app", "ऐप कौन खोल सकता है"),
+            subtitle = tr("Separate App PIN & Sensitive Reports PIN", "अलग ऐप पिन और संवेदनशील रिपोर्ट पिन"),
             onBack = onBack
         )
 
@@ -2957,49 +2818,29 @@ fun AppLockAndSecuritySubScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Card 1: Lock the app
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = KwCardBg),
-                border = BorderStroke(1.dp, KwBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            if (!isAdmin) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = KwCardBg),
+                    border = BorderStroke(1.dp, KwBorder)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("Lock the app", "ऐप लॉक करें"),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KwTextPrimary
-                        )
-                        Text(
-                            text = tr("Ask to unlock every time it opens", "हर बार खोलने पर अनलॉक मांगें"),
-                            fontSize = 12.sp,
-                            color = KwTextSecondary
-                        )
-                    }
-                    Switch(
-                        checked = lockApp,
-                        onCheckedChange = { lockApp = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = KwGreen,
-                            uncheckedThumbColor = Color.White,
-                            uncheckedTrackColor = kw(0xFFD1D5DB)
-                        )
+                    Text(
+                        text = tr(
+                            "Shop-wide App Lock and Sensitive Area settings can only be changed by a Store Admin. You can update your own login PIN below.",
+                            "दुकान-स्तरीय ऐप लॉक और संवेदनशील क्षेत्र की सेटिंग्स केवल स्टोर एडमिन बदल सकते हैं। आप नीचे अपना लॉगिन पिन बदल सकते हैं।"
+                        ),
+                        fontSize = 13.sp,
+                        color = KwTextSecondary,
+                        modifier = Modifier.padding(14.dp)
                     )
                 }
             }
 
-            // UNLOCK WITH
+            if (isAdmin) {
+            // SECTION 1: APP OPENING LOCK
             Column {
-                FieldSectionLabel(text = tr("UNLOCK WITH", "अनलॉक का तरीका"))
+                FieldSectionLabel(text = tr("APP OPENING LOCK", "ऐप खोलने का लॉक"))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -3016,26 +2857,38 @@ fun AppLockAndSecuritySubScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = tr("Fingerprint", "फिंगरप्रिंट"),
-                                    fontSize = 14.5.sp,
+                                    text = tr("Lock the app on open", "खोलने पर ऐप लॉक करें"),
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = KwTextPrimary
                                 )
                                 Text(
-                                    text = tr("Fastest way to open", "खोलने का सबसे तेज़ तरीका"),
+                                    text = tr(
+                                        "Require App Opening PIN when launching or resuming",
+                                        "ऐप खोलने या वापस आने पर ऐप ओपनिंग पिन मांगें"
+                                    ),
                                     fontSize = 12.sp,
                                     color = KwTextSecondary
                                 )
                             }
                             Switch(
-                                checked = useFingerprint,
-                                onCheckedChange = { useFingerprint = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = KwGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = kw(0xFFD1D5DB)
-                                )
+                                checked = config.appLockEnabled,
+                                onCheckedChange = { wantEnabled ->
+                                    if (wantEnabled) {
+                                        if (config.appLockPinHash.isBlank()) {
+                                            showAppPinDialog = true
+                                        } else {
+                                            securityPrefs.setAppLockEnabled(true)
+                                        }
+                                    } else {
+                                        if (config.appLockPinHash.isNotBlank()) {
+                                            showDisableAppLockVerify = true
+                                        } else {
+                                            securityPrefs.setAppLockEnabled(false)
+                                        }
+                                    }
+                                },
+                                colors = switchColors
                             )
                         }
 
@@ -3050,28 +2903,70 @@ fun AppLockAndSecuritySubScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = tr("PIN", "पिन (PIN)"),
+                                    text = tr("App Opening PIN", "ऐप ओपनिंग पिन"),
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = KwTextPrimary
                                 )
                                 Text(
-                                    text = tr("4 digits · backup for fingerprint", "4 अंक · फिंगरप्रिंट का विकल्प"),
+                                    text = if (config.appLockPinHash.isNotBlank()) {
+                                        tr("4-digit PIN set · Last PIN required to change", "4-अंकीय पिन सेट है · बदलने के लिए पिछला पिन ज़रूरी")
+                                    } else {
+                                        tr("Not set yet · Tap to create 4-digit PIN", "अभी सेट नहीं · 4-अंकीय पिन सेट करें")
+                                    },
                                     fontSize = 12.sp,
                                     color = KwTextSecondary
                                 )
                             }
                             Text(
-                                text = tr("Change PIN", "PIN बदलें"),
+                                text = if (config.appLockPinHash.isNotBlank()) {
+                                    tr("Change PIN", "पिन बदलें")
+                                } else {
+                                    tr("Set PIN", "पिन सेट करें")
+                                },
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = KwGreenDark,
                                 modifier = Modifier
-                                    .clickable {
-                                        newPinInput = ""
-                                        showChangePinDialog = true
-                                    }
+                                    .clickable { showAppPinDialog = true }
                                     .padding(vertical = 4.dp)
+                                    .testTag("app_opening_pin_action")
+                            )
+                        }
+
+                        HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Allow Fingerprint for App Open", "ऐप खोलने के लिए फिंगरप्रिंट"),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KwTextPrimary
+                                )
+                                Text(
+                                    text = tr("Optional quick unlock alongside App PIN", "ऐप पिन के साथ वैकल्पिक तेज़ अनलॉक"),
+                                    fontSize = 12.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = config.appLockBiometricEnabled,
+                                onCheckedChange = { wantEnabled ->
+                                    runWithAppPinIfNeeded(
+                                        title = verifyAppPinTitle,
+                                        requiresVerify = wantEnabled
+                                    ) {
+                                        securityPrefs.setAppLockBiometricEnabled(wantEnabled)
+                                    }
+                                },
+                                colors = switchColors
                             )
                         }
                     }
@@ -3085,12 +2980,19 @@ fun AppLockAndSecuritySubScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    autoLockChoices.forEach { (key, label) ->
-                        val selected = autoLockAfter == key
+                    autoLockChoices.forEach { (timeoutChoice, label) ->
+                        val selected = config.appLockTimeout == timeoutChoice
                         Surface(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { autoLockAfter = key },
+                                .clickable {
+                                    runWithAppPinIfNeeded(
+                                        title = verifyAppPinTitle,
+                                        requiresVerify = timeoutChoice != config.appLockTimeout
+                                    ) {
+                                        securityPrefs.setAppLockTimeout(timeoutChoice)
+                                    }
+                                },
                             shape = RoundedCornerShape(10.dp),
                             color = if (selected) KwNavy else KwCardBg,
                             border = BorderStroke(1.dp, if (selected) KwNavy else KwBorder)
@@ -3107,9 +3009,9 @@ fun AppLockAndSecuritySubScreen(
                 }
             }
 
-            // EXTRA PROTECTION (Explicitly omitting "Hide numbers" per user instruction)
+            // SECTION 2: SENSITIVE INFORMATION & REPORTS LOCK (SEPARATE PIN)
             Column {
-                FieldSectionLabel(text = tr("EXTRA PROTECTION", "अतिरिक्त सुरक्षा"))
+                FieldSectionLabel(text = tr("SENSITIVE INFORMATION LOCK", "संवेदनशील जानकारी लॉक"))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -3126,26 +3028,372 @@ fun AppLockAndSecuritySubScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = tr("Ask PIN for Reports and Cashbook", "रिपोर्ट और कैशबुक के लिए PIN पूछें"),
-                                    fontSize = 14.5.sp,
+                                    text = tr("Lock Reports & Sensitive Data", "रिपोर्ट और संवेदनशील डेटा लॉक करें"),
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = KwTextPrimary
                                 )
                                 Text(
-                                    text = tr("Even when the app is unlocked", "ऐप अनलॉक होने पर भी"),
+                                    text = tr(
+                                        "Separate PIN from App Opening PIN for profits, margins & bills",
+                                        "मुनाफा, मार्जिन और बिल के लिए ऐप पिन से अलग पिन"
+                                    ),
                                     fontSize = 12.sp,
                                     color = KwTextSecondary
                                 )
                             }
                             Switch(
-                                checked = askPinReportsCashbook,
-                                onCheckedChange = { askPinReportsCashbook = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = KwGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = kw(0xFFD1D5DB)
+                                checked = config.sensitiveLockEnabled,
+                                onCheckedChange = { wantEnabled ->
+                                    if (wantEnabled) {
+                                        if (config.sensitivePinHash.isBlank()) {
+                                            showSensitivePinDialog = true
+                                        } else {
+                                            securityPrefs.setSensitiveLockEnabled(true)
+                                        }
+                                    } else {
+                                        if (config.sensitivePinHash.isNotBlank()) {
+                                            showDisableSensitiveLockVerify = true
+                                        } else {
+                                            securityPrefs.setSensitiveLockEnabled(false)
+                                        }
+                                    }
+                                },
+                                colors = switchColors
+                            )
+                        }
+
+                        HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Reports & Sensitive PIN", "रिपोर्ट व संवेदनशील पिन"),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KwTextPrimary
                                 )
+                                Text(
+                                    text = if (config.sensitivePinHash.isNotBlank()) {
+                                        tr("Separate 4-digit PIN set · Must differ from App PIN", "अलग 4-अंकीय पिन सेट · ऐप पिन से अलग")
+                                    } else {
+                                        tr("Not set yet · Must differ from App Opening PIN", "अभी सेट नहीं · ऐप पिन से अलग होना चाहिए")
+                                    },
+                                    fontSize = 12.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Text(
+                                text = if (config.sensitivePinHash.isNotBlank()) {
+                                    tr("Change PIN", "पिन बदलें")
+                                } else {
+                                    tr("Set PIN", "पिन सेट करें")
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = KwGreenDark,
+                                modifier = Modifier
+                                    .clickable { showSensitivePinDialog = true }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("sensitive_pin_action")
+                            )
+                        }
+
+                        HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Allow Fingerprint for Sensitive Areas", "संवेदनशील क्षेत्रों के लिए फिंगरप्रिंट"),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KwTextPrimary
+                                )
+                                Text(
+                                    text = tr("Off by default · Use Sensitive PIN only if off", "बंद होने पर केवल संवेदनशील पिन से खुलेगा"),
+                                    fontSize = 12.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = config.sensitiveBiometricEnabled,
+                                onCheckedChange = { wantEnabled ->
+                                    runWithSensitivePinIfNeeded(
+                                        title = verifySensitivePinTitle,
+                                        requiresVerify = wantEnabled
+                                    ) {
+                                        securityPrefs.setSensitiveBiometricEnabled(wantEnabled)
+                                    }
+                                },
+                                colors = switchColors
+                            )
+                        }
+
+                        HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        // Individual Sensitive Features
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Reports (Profits & Margins)", "रिपोर्ट (मुनाफा और मार्जिन)"),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwTextPrimary
+                                )
+                                Text(
+                                    text = tr("Protect profit analysis, margins & GST reports", "मुनाफा, मार्जिन और GST रिपोर्ट सुरक्षित रखें"),
+                                    fontSize = 12.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = config.lockReports,
+                                onCheckedChange = { wantEnabled ->
+                                    runWithSensitivePinIfNeeded(
+                                        title = unlockReportsTitle,
+                                        requiresVerify = !wantEnabled
+                                    ) {
+                                        securityPrefs.setLockReports(wantEnabled)
+                                    }
+                                },
+                                colors = switchColors
+                            )
+                        }
+
+                        HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Suppliers & Purchase Bills", "सप्लायर और खरीद बिल"),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwTextPrimary
+                                )
+                                Text(
+                                    text = tr("Protect wholesale cost rates, bills & payables", "थोक खरीद दरें, बिल और बकाया सुरक्षित रखें"),
+                                    fontSize = 12.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = config.lockSuppliers,
+                                onCheckedChange = { wantEnabled ->
+                                    runWithSensitivePinIfNeeded(
+                                        title = unlockSuppliersTitle,
+                                        requiresVerify = !wantEnabled
+                                    ) {
+                                        securityPrefs.setLockSuppliers(wantEnabled)
+                                    }
+                                },
+                                colors = switchColors
+                            )
+                        }
+
+                        HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Cashbook", "कैशबुक"),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwTextPrimary
+                                )
+                                Text(
+                                    text = tr("Protect daily cash in/out and expense totals", "दैनिक नकद आवक/जावक और खर्च सुरक्षित रखें"),
+                                    fontSize = 12.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = config.lockCashbook,
+                                onCheckedChange = { wantEnabled ->
+                                    runWithSensitivePinIfNeeded(
+                                        title = unlockCashbookTitle,
+                                        requiresVerify = !wantEnabled
+                                    ) {
+                                        securityPrefs.setLockCashbook(wantEnabled)
+                                    }
+                                },
+                                colors = switchColors
+                            )
+                        }
+
+                        if (isAdmin) {
+                            HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = tr("Staff, Roles & Devices", "स्टाफ, भूमिकाएँ और डिवाइस"),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KwTextPrimary
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "Admin only · Protect staff roles, approvals & paired devices",
+                                            "केवल एडमिन · स्टाफ भूमिकाएँ, अनुमतियाँ और जुड़े डिवाइस सुरक्षित रखें"
+                                        ),
+                                        fontSize = 12.sp,
+                                        color = KwTextSecondary
+                                    )
+                                }
+                                Switch(
+                                    checked = config.lockStaffAndDevices,
+                                    onCheckedChange = { wantEnabled ->
+                                        runWithSensitivePinIfNeeded(
+                                            title = unlockStaffTitle,
+                                            requiresVerify = !wantEnabled
+                                        ) {
+                                            securityPrefs.setLockStaffAndDevices(wantEnabled)
+                                        }
+                                    },
+                                    colors = switchColors,
+                                    modifier = Modifier.testTag("switch_lock_staff_devices")
+                                )
+                            }
+
+                            HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = tr("Reset All Shop Data", "दुकान का सारा डेटा रीसेट"),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KwTextPrimary
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "Admin only · Require Sensitive PIN before wiping shop data",
+                                            "केवल एडमिन · सारा डेटा रीसेट करने से पहले संवेदनशील पिन पूछें"
+                                        ),
+                                        fontSize = 12.sp,
+                                        color = KwTextSecondary
+                                    )
+                                }
+                                Switch(
+                                    checked = config.lockResetShopData,
+                                    onCheckedChange = { wantEnabled ->
+                                        runWithSensitivePinIfNeeded(
+                                            title = unlockResetTitle,
+                                            requiresVerify = !wantEnabled
+                                        ) {
+                                            securityPrefs.setLockResetShopData(wantEnabled)
+                                        }
+                                    },
+                                    colors = switchColors,
+                                    modifier = Modifier.testTag("switch_lock_reset_shop_data")
+                                )
+                            }
+                        }
+
+                        if (config.sensitiveLockEnabled && isSensitiveUnlocked) {
+                            HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        com.example.KhataWiseApp.setSensitiveUnlocked(false)
+                                        Toast.makeText(context, sensitiveLockedNowMsg, Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = tr("Lock Sensitive Areas Now", "संवेदनशील क्षेत्र अभी लॉक करें"),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KwGreenDark
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SECTION 3: SCREEN PRIVACY & ACTIONS
+            Column {
+                FieldSectionLabel(text = tr("PRIVACY & EXTRA PROTECTION", "गोपनीयता और अतिरिक्त सुरक्षा"))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = KwCardBg),
+                    border = BorderStroke(1.dp, KwBorder)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Block screenshots", "स्क्रीनशॉट ब्लॉक करें"),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KwTextPrimary
+                                )
+                                Text(
+                                    text = tr("Hides the app in recent apps", "रीसेंट ऐप्स में स्क्रीन छुपाता है"),
+                                    fontSize = 12.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = config.blockScreenshots,
+                                onCheckedChange = { enabled ->
+                                    securityPrefs.setBlockScreenshots(enabled)
+                                    extraPrefs.blockScreenshots = enabled
+                                },
+                                colors = switchColors
                             )
                         }
 
@@ -3172,57 +3420,80 @@ fun AppLockAndSecuritySubScreen(
                                 )
                             }
                             Switch(
-                                checked = adminPinDeletesReturns,
-                                onCheckedChange = { adminPinDeletesReturns = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = KwGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = kw(0xFFD1D5DB)
-                                )
+                                checked = config.adminPinForDeletesReturns,
+                                onCheckedChange = { enabled ->
+                                    runWithSensitivePinIfNeeded(
+                                        title = changeAdminPinReqTitle,
+                                        requiresVerify = !enabled
+                                    ) {
+                                        securityPrefs.setAdminPinForDeletesReturns(enabled)
+                                        extraPrefs.adminPinForDeletesReturns = enabled
+                                    }
+                                },
+                                colors = switchColors
                             )
                         }
+                    }
+                }
+            }
+            } // end if (isAdmin)
 
-                        HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 14.dp))
-
+            // SECTION 4: MY ACCOUNT LOGIN PIN & PIN RESET RULES
+            if (currentUser != null && onChangeMyLoginPin != null) {
+                Column {
+                    FieldSectionLabel(text = tr("MY ACCOUNT LOGIN PIN", "मेरा खाता लॉगिन पिन"))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = KwCardBg),
+                        border = BorderStroke(1.dp, KwBorder)
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = tr("Block screenshots", "स्क्रीनशॉट ब्लॉक करें"),
+                                    text = currentUser.name.ifBlank { tr("My Login PIN", "मेरा लॉगिन पिन") },
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = KwTextPrimary
                                 )
                                 Text(
-                                    text = tr("Hides the app in recent apps", "रीसेंट ऐप्स में स्क्रीन छुपाता है"),
+                                    text = if (currentUser.pinHash.isNotBlank()) {
+                                        tr("Requires your last PIN before setting a new one", "नया पिन सेट करने से पहले पिछला पिन ज़रूरी है")
+                                    } else {
+                                        tr("No login PIN set yet", "अभी कोई लॉगिन पिन सेट नहीं है")
+                                    },
                                     fontSize = 12.sp,
                                     color = KwTextSecondary
                                 )
                             }
-                            Switch(
-                                checked = blockScreenshots,
-                                onCheckedChange = { blockScreenshots = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = KwGreen,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = kw(0xFFD1D5DB)
-                                )
+                            Text(
+                                text = if (currentUser.pinHash.isNotBlank()) {
+                                    tr("Change PIN", "पिन बदलें")
+                                } else {
+                                    tr("Set PIN", "पिन सेट करें")
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = KwGreenDark,
+                                modifier = Modifier
+                                    .clickable { showMyLoginPinDialog = true }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("my_login_pin_action")
                             )
                         }
                     }
                 }
             }
 
-            // WRONG PIN
+            // WRONG PIN & RESET POLICY
             Column {
-                FieldSectionLabel(text = tr("WRONG PIN", "गलत पिन"))
+                FieldSectionLabel(text = tr("LOCKOUT & RESET RULES", "लॉकआउट और रीसेट नियम"))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -3232,7 +3503,8 @@ fun AppLockAndSecuritySubScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
                             text = tr(
@@ -3243,11 +3515,10 @@ fun AppLockAndSecuritySubScreen(
                             fontWeight = FontWeight.Bold,
                             color = KwTextPrimary
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = tr(
-                                "Admin can reset staff PINs in Staff & Devices.",
-                                "एडमिन 'Staff & Devices' में स्टाफ पिन रीसेट कर सकता है।"
+                                "Updating any PIN requires entering the last PIN first. Only Admin can reset a Manager or Staff PIN without the old PIN in Staff & Devices.",
+                                "कोई भी पिन बदलने के लिए पहले पिछला पिन दर्ज करना ज़रूरी है। केवल एडमिन ही 'Staff & Devices' में बिना पुराने पिन के मैनेजर या स्टाफ का पिन रीसेट कर सकता है।"
                             ),
                             fontSize = 12.sp,
                             color = KwTextSecondary
@@ -3257,7 +3528,7 @@ fun AppLockAndSecuritySubScreen(
             }
         }
 
-        // Bottom Save button
+        // Bottom Done button
         Surface(
             color = KwCardBg,
             shadowElevation = 6.dp,
@@ -3270,12 +3541,12 @@ fun AppLockAndSecuritySubScreen(
             ) {
                 Button(
                     onClick = {
-                        extraPrefs.lockAppEnabled = lockApp
-                        extraPrefs.unlockFingerprint = useFingerprint
-                        extraPrefs.autoLockAfter = autoLockAfter
-                        extraPrefs.askPinForReportsCashbook = askPinReportsCashbook
-                        extraPrefs.adminPinForDeletesReturns = adminPinDeletesReturns
-                        extraPrefs.blockScreenshots = blockScreenshots
+                        extraPrefs.lockAppEnabled = config.appLockEnabled
+                        extraPrefs.unlockFingerprint = config.appLockBiometricEnabled
+                        extraPrefs.autoLockAfter = config.appLockTimeout.storageKey
+                        extraPrefs.askPinForReportsCashbook = config.sensitiveLockEnabled
+                        extraPrefs.adminPinForDeletesReturns = config.adminPinForDeletesReturns
+                        extraPrefs.blockScreenshots = config.blockScreenshots
                         onSaveSecurity()
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -3299,42 +3570,166 @@ fun AppLockAndSecuritySubScreen(
         }
     }
 
-    if (showChangePinDialog) {
-        val pinUpdatedMsg = tr("4-digit PIN updated", "4-अंकों का PIN अपडेट हो गया")
-        AlertDialog(
-            onDismissRequest = { showChangePinDialog = false },
-            title = { Text(tr("Change 4-digit PIN", "4-अंकों का PIN बदलें"), fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = newPinInput,
-                    onValueChange = { newPinInput = it.filter { ch -> ch.isDigit() }.take(4) },
-                    label = { Text(tr("New 4-digit PIN", "नया 4-अंकों का PIN")) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+    if (showAppPinDialog) {
+        val hasExisting = config.appLockPinHash.isNotBlank()
+        com.example.ui.security.SecurityPinChangeDialog(
+            title = if (hasExisting) {
+                tr("Change App Opening PIN", "ऐप ओपनिंग पिन बदलें")
+            } else {
+                tr("Set App Opening PIN", "ऐप ओपनिंग पिन सेट करें")
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (newPinInput.length == 4) {
-                            extraPrefs.appLockPin = newPinInput
-                            onChangePin?.invoke(newPinInput)
-                            Toast.makeText(context, pinUpdatedMsg, Toast.LENGTH_SHORT).show()
-                            showChangePinDialog = false
-                        }
-                    },
-                    enabled = newPinInput.length == 4,
-                    colors = ButtonDefaults.buttonColors(containerColor = KwGreen)
-                ) {
-                    Text(tr("Update PIN", "PIN बदलें"), color = Color.White)
+            subtitle = tr(
+                "Used to open KhataWise. Must be different from your Reports & Sensitive PIN.",
+                "खातावाइज खोलने के लिए। यह आपके रिपोर्ट और संवेदनशील पिन से अलग होना चाहिए।"
+            ),
+            requireCurrentPin = hasExisting,
+            onDismiss = { showAppPinDialog = false },
+            onSubmit = { currentPin, newPin, confirmPin ->
+                // Keep the current active session unlocked before enabling a newly set App Opening PIN
+                com.example.KhataWiseApp.setAppUnlocked(true)
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    securityPrefs.setOrUpdateAppPin(
+                        currentPinInput = currentPin,
+                        newPin = newPin,
+                        confirmPin = confirmPin,
+                        autoEnableAppLock = true
+                    )
                 }
+                if (result is com.example.security.PinChangeValidationResult.Valid) {
+                    com.example.KhataWiseApp.setAppUnlocked(true)
+                    Toast.makeText(context, appPinSavedMsg, Toast.LENGTH_SHORT).show()
+                }
+                result
+            }
+        )
+    }
+
+    if (showSensitivePinDialog) {
+        val hasExisting = config.sensitivePinHash.isNotBlank()
+        com.example.ui.security.SecurityPinChangeDialog(
+            title = if (hasExisting) {
+                tr("Change Reports & Sensitive PIN", "रिपोर्ट व संवेदनशील पिन बदलें")
+            } else {
+                tr("Set Reports & Sensitive PIN", "रिपोर्ट व संवेदनशील पिन सेट करें")
             },
-            dismissButton = {
-                TextButton(onClick = { showChangePinDialog = false }) {
-                    Text(tr("Cancel", "रद्द करें"))
+            subtitle = tr(
+                "Protects Reports, Profits, Margins & Supplier Bills. Cannot be the same as App Opening PIN.",
+                "रिपोर्ट, मुनाफा, मार्जिन और सप्लायर बिल को सुरक्षित रखता है। ऐप ओपनिंग पिन जैसा नहीं हो सकता।"
+            ),
+            requireCurrentPin = hasExisting,
+            onDismiss = { showSensitivePinDialog = false },
+            onSubmit = { currentPin, newPin, confirmPin ->
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    securityPrefs.setOrUpdateSensitivePin(
+                        currentPinInput = currentPin,
+                        newPin = newPin,
+                        confirmPin = confirmPin,
+                        autoEnableSensitiveLock = true
+                    )
                 }
+                if (result is com.example.security.PinChangeValidationResult.Valid) {
+                    com.example.KhataWiseApp.setSensitiveUnlocked(false)
+                    Toast.makeText(context, sensitivePinSavedMsg, Toast.LENGTH_SHORT).show()
+                }
+                result
+            }
+        )
+    }
+
+    if (showMyLoginPinDialog && currentUser != null && onChangeMyLoginPin != null) {
+        val hasExisting = currentUser.pinHash.isNotBlank()
+        com.example.ui.security.SecurityPinChangeDialog(
+            title = if (hasExisting) {
+                tr("Change My Login PIN", "मेरा लॉगिन पिन बदलें")
+            } else {
+                tr("Set My Login PIN", "मेरा लॉगिन पिन सेट करें")
+            },
+            subtitle = if (hasExisting) {
+                tr("Enter your last login PIN before choosing a new one.", "नया पिन चुनने से पहले अपना पिछला लॉगिन पिन दर्ज करें।")
+            } else {
+                tr("Choose a 4-digit login PIN for your account.", "अपने खाते के लिए 4-अंकीय लॉगिन पिन चुनें।")
+            },
+            requireCurrentPin = hasExisting,
+            onDismiss = { showMyLoginPinDialog = false },
+            onSubmit = { currentPin, newPin, confirmPin ->
+                val result = onChangeMyLoginPin(currentPin, newPin, confirmPin)
+                if (result is com.example.security.PinChangeValidationResult.Valid) {
+                    Toast.makeText(context, loginPinSavedMsg, Toast.LENGTH_SHORT).show()
+                }
+                result
+            }
+        )
+    }
+
+    if (showDisableAppLockVerify) {
+        com.example.ui.security.VerifyCurrentPinDialog(
+            title = tr("Disable App Opening Lock", "ऐप ओपनिंग लॉक बंद करें"),
+            subtitle = tr("Enter your current App Opening PIN to turn off App Lock.", "ऐप लॉक बंद करने के लिए अपना वर्तमान ऐप ओपनिंग पिन दर्ज करें।"),
+            onDismiss = { showDisableAppLockVerify = false },
+            onVerify = { pin ->
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    securityPrefs.verifyCurrentAppPin(pin)
+                }
+                if (ok) {
+                    securityPrefs.setAppLockEnabled(false)
+                }
+                ok
+            }
+        )
+    }
+
+    if (showDisableSensitiveLockVerify) {
+        com.example.ui.security.VerifyCurrentPinDialog(
+            title = tr("Disable Sensitive Lock", "संवेदनशील लॉक बंद करें"),
+            subtitle = tr(
+                "Enter your current Reports & Sensitive PIN to turn off Sensitive Area Lock.",
+                "संवेदनशील क्षेत्र लॉक बंद करने के लिए अपना वर्तमान रिपोर्ट व संवेदनशील पिन दर्ज करें।"
+            ),
+            onDismiss = { showDisableSensitiveLockVerify = false },
+            onVerify = { pin ->
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    securityPrefs.verifyCurrentSensitivePin(pin)
+                }
+                if (ok) {
+                    securityPrefs.setSensitiveLockEnabled(false)
+                }
+                ok
+            }
+        )
+    }
+
+    pendingAppPinAction?.let { (dialogTitle, action) ->
+        com.example.ui.security.VerifyCurrentPinDialog(
+            title = dialogTitle,
+            subtitle = tr("Enter your current App Opening PIN to apply this change.", "यह बदलाव लागू करने के लिए अपना वर्तमान ऐप ओपनिंग पिन दर्ज करें।"),
+            onDismiss = { pendingAppPinAction = null },
+            onVerify = { pin ->
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    securityPrefs.verifyCurrentAppPin(pin)
+                }
+                if (ok) {
+                    action()
+                    pendingAppPinAction = null
+                }
+                ok
+            }
+        )
+    }
+
+    pendingSensitivePinAction?.let { (dialogTitle, action) ->
+        com.example.ui.security.VerifyCurrentPinDialog(
+            title = dialogTitle,
+            subtitle = tr("Enter your current Reports & Sensitive PIN to apply this change.", "यह बदलाव लागू करने के लिए अपना वर्तमान रिपोर्ट व संवेदनशील पिन दर्ज करें।"),
+            onDismiss = { pendingSensitivePinAction = null },
+            onVerify = { pin ->
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    securityPrefs.verifyCurrentSensitivePin(pin)
+                }
+                if (ok) {
+                    action()
+                    pendingSensitivePinAction = null
+                }
+                ok
             }
         )
     }
@@ -3836,6 +4231,7 @@ private fun BillElementToggleRow(
 // ============================================================================
 // PAGE 7: LOG OUT OF KHATAWISE? SHEET / MODAL DIALOG
 // ============================================================================
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsLogoutModalDialog(
     userEmail: String,
@@ -3844,41 +4240,39 @@ fun SettingsLogoutModalDialog(
     onLogoutAnyway: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = onDismiss),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            Surface(
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = KwCardBg,
+        tonalElevation = 0.dp,
+        dragHandle = {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = false) {}
-                    .testTag("logout_khatawise_confirm_dialog"),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = KwCardBg
+                    .padding(top = 14.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Bottom-sheet drag handle
-                    Box(
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(kw(0xFFD1D5DB))
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(kw(0xFFD1D5DB))
+                )
+            }
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 22.dp)
+                .padding(top = 10.dp, bottom = 22.dp)
+                .testTag("logout_khatawise_confirm_dialog"),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
 
                     Surface(
                         modifier = Modifier.size(56.dp),
@@ -4002,8 +4396,6 @@ fun SettingsLogoutModalDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-            }
         }
     }
 }

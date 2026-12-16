@@ -103,7 +103,8 @@ private sealed class InventorySubScreen {
 fun InventoryScreen(
     repository: CattleFeedRepository,
     currentUser: User?,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onAddToBill: (Product) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -113,6 +114,10 @@ fun InventoryScreen(
     val purchaseInvoices by repository.allPurchaseInvoices.collectAsState(initial = emptyList())
     val sales by repository.allSales.collectAsState(initial = emptyList())
     val customers by repository.allCustomers.collectAsState(initial = emptyList())
+    val hiddenFromBillingIds by InventoryMetaPrefs.hiddenFromBillingFlow.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(context) {
+        InventoryMetaPrefs.getHiddenFromBillingIds(context)
+    }
 
     val canManageInventory = can(currentUser?.role, Permission.ACCESS_INVENTORY)
 
@@ -152,6 +157,7 @@ fun InventoryScreen(
             InventoryListView(
                 products = products,
                 metaMap = metaMap,
+                hiddenFromBillingIds = hiddenFromBillingIds,
                 canManageInventory = canManageInventory,
                 onBack = onBack,
                 onSelectProduct = { prod ->
@@ -210,11 +216,22 @@ fun InventoryScreen(
                     )
                 }
 
+                val shownInBillingMsg = tr("Item visible in billing again", "आइटम अब बिलिंग में दिखाई देगा")
+                val hiddenInBillingMsg = tr("Item hidden from billing", "आइटम बिलिंग से छुपाया गया")
                 InventoryItemDetailView(
                     product = product,
                     meta = meta,
                     movements = movements,
                     canManageInventory = canManageInventory,
+                    isHiddenFromBilling = product.id in hiddenFromBillingIds,
+                    onToggleHiddenFromBilling = { hidden ->
+                        InventoryMetaPrefs.setHiddenFromBilling(context, product.id, hidden)
+                        Toast.makeText(
+                            context,
+                            if (hidden) hiddenInBillingMsg else shownInBillingMsg,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
                     onBack = { subScreen = InventorySubScreen.ListScreen },
                     onEditItem = {
                         subScreen = InventorySubScreen.AddOrEditItem(productId = product.id)
@@ -321,6 +338,8 @@ fun InventoryScreen(
                         syncStatus = SyncStatus.PENDING
                     )
 
+                    val existingBarcode = metaMap[targetId]?.barcode.orEmpty()
+                    val resolvedBarcode = current.initialBarcode?.takeIf { it.isNotBlank() } ?: existingBarcode
                     InventoryMetaPrefs.saveMeta(
                         context = context,
                         productId = targetId,
@@ -329,26 +348,36 @@ fun InventoryScreen(
                             category = category,
                             reorderBags = reorderBags,
                             reorderLooseKg = reorderLooseKg,
-                            supplierName = supplier
+                            supplierName = supplier,
+                            barcode = resolvedBarcode
                         )
                     )
-                    if (!current.initialBarcode.isNullOrBlank()) {
-                        InventoryMetaPrefs.saveBarcodeForProduct(context, targetId, current.initialBarcode)
-                    }
                     metaRefreshTick++
 
                     scope.launch {
-                        repository.saveProduct(savedProduct)
-                        Toast.makeText(
-                            context,
-                            if (existingProduct != null) {
-                                "${savedProduct.feedName} $itemUpdatedSuffix"
-                            } else {
-                                "${savedProduct.feedName} $itemAddedSuffix"
-                            },
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        subScreen = InventorySubScreen.ItemDetail(targetId)
+                        try {
+                            repository.saveProduct(
+                                product = savedProduct,
+                                actor = currentUser,
+                                performedByRole = currentUser?.role
+                            )
+                            Toast.makeText(
+                                context,
+                                if (existingProduct != null) {
+                                    "${savedProduct.feedName} $itemUpdatedSuffix"
+                                } else {
+                                    "${savedProduct.feedName} $itemAddedSuffix"
+                                },
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            subScreen = InventorySubScreen.ItemDetail(targetId)
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                e.localizedMessage ?: "Failed to save item",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 }
             )
@@ -367,6 +396,7 @@ fun InventoryScreen(
                 subScreen = InventorySubScreen.ListScreen
             } else {
                 val meta = metaMap[product.id] ?: InventoryItemMeta()
+                androidx.compose.runtime.key(product.id) {
                 InventoryUpdateStockView(
                     product = product,
                     meta = meta,
@@ -480,28 +510,41 @@ fun InventoryScreen(
                         metaRefreshTick++
 
                         scope.launch {
-                            repository.saveProduct(
-                                product.copy(
-                                    currentStockKg = newStock,
-                                    updatedAt = System.currentTimeMillis(),
-                                    syncStatus = SyncStatus.PENDING
+                            try {
+                                repository.saveProduct(
+                                    product = product.copy(
+                                        currentStockKg = newStock,
+                                        updatedAt = System.currentTimeMillis(),
+                                        syncStatus = SyncStatus.PENDING
+                                    ),
+                                    actor = currentUser,
+                                    performedByRole = currentUser?.role
                                 )
-                            )
-                            Toast.makeText(
-                                context,
-                                stockAdjustedMsg,
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            subScreen = InventorySubScreen.ItemDetail(product.id)
+                                Toast.makeText(
+                                    context,
+                                    stockAdjustedMsg,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                subScreen = InventorySubScreen.ItemDetail(product.id)
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    e.message ?: "Unable to adjust stock",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
                     }
                 )
+                }
             }
         }
 
         is InventorySubScreen.ReorderList -> {
             val settings by repository.settingsFlow.collectAsState(initial = null)
             val shopTitle = settings?.shopName?.ifBlank { "Shop Name" } ?: "Shop Name"
+            val purchaseBillsCreatedFmt = tr("purchase bill(s) created", "खरीद बिल बनाए गए")
+            val purchaseBillErrorMsg = tr("Could not create purchase bills", "खरीद बिल नहीं बन सके")
             BackHandler { subScreen = InventorySubScreen.ListScreen }
             ReorderListScreen(
                 products = products,
@@ -509,9 +552,29 @@ fun InventoryScreen(
                 shopName = shopTitle,
                 onBack = { subScreen = InventorySubScreen.ListScreen },
                 onMakePurchaseBills = { selectedPairs ->
-                    val draftMsg = "${selectedPairs.size} draft purchase bill(s) created"
-                    Toast.makeText(context, draftMsg, Toast.LENGTH_SHORT).show()
-                    subScreen = InventorySubScreen.ListScreen
+                    scope.launch {
+                        try {
+                            val created = createPurchaseInvoicesFromReorder(
+                                repository = repository,
+                                selectedPairs = selectedPairs,
+                                metaMap = metaMap,
+                                recordedByUserId = currentUser?.id ?: "admin",
+                                performedByRole = currentUser?.role
+                            )
+                            Toast.makeText(
+                                context,
+                                "${created.size} $purchaseBillsCreatedFmt",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            subScreen = InventorySubScreen.ListScreen
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                e.message ?: purchaseBillErrorMsg,
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                 }
             )
         }
@@ -523,8 +586,8 @@ fun InventoryScreen(
                 metaMap = metaMap,
                 onClose = { subScreen = InventorySubScreen.ListScreen },
                 onAddToBill = { prod ->
-                    Toast.makeText(context, "${formatProductCardTitle(prod)} added to bill", Toast.LENGTH_SHORT).show()
-                    subScreen = InventorySubScreen.ItemDetail(prod.id)
+                    subScreen = InventorySubScreen.ListScreen
+                    onAddToBill(prod)
                 },
                 onOpenStockIn = { prod ->
                     subScreen = InventorySubScreen.UpdateStock(
@@ -594,6 +657,7 @@ fun InventoryScreen(
             itemName = itemTitle,
             stockSummaryText = stockQtyLabel,
             onHideItemInstead = {
+                InventoryMetaPrefs.setHiddenFromBilling(context, prod.id, true)
                 productToDelete = null
                 Toast.makeText(context, hiddenToast, Toast.LENGTH_SHORT).show()
             },
@@ -601,15 +665,26 @@ fun InventoryScreen(
                 val target = prod
                 productToDelete = null
                 scope.launch {
-                    repository.saveProduct(
-                        target.copy(
-                            isDeleted = true,
-                            updatedAt = System.currentTimeMillis(),
-                            syncStatus = SyncStatus.PENDING
+                    try {
+                        repository.saveProduct(
+                            product = target.copy(
+                                isDeleted = true,
+                                updatedAt = System.currentTimeMillis(),
+                                syncStatus = SyncStatus.PENDING
+                            ),
+                            actor = currentUser,
+                            performedByRole = currentUser?.role
                         )
-                    )
-                    subScreen = InventorySubScreen.ListScreen
-                    Toast.makeText(context, deletedToast, Toast.LENGTH_SHORT).show()
+                        InventoryMetaPrefs.setHiddenFromBilling(context, target.id, false)
+                        subScreen = InventorySubScreen.ListScreen
+                        Toast.makeText(context, deletedToast, Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            context,
+                            e.localizedMessage ?: "Failed to delete item",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             },
             onDismiss = { productToDelete = null }
@@ -617,10 +692,62 @@ fun InventoryScreen(
     }
 }
 
+internal suspend fun createPurchaseInvoicesFromReorder(
+    repository: CattleFeedRepository,
+    selectedPairs: List<Pair<Product, Int>>,
+    metaMap: Map<String, InventoryItemMeta>,
+    recordedByUserId: String,
+    performedByRole: com.example.model.Role?
+): List<com.example.model.PurchaseInvoice> {
+    val validPairs = selectedPairs.filter { it.second > 0 }
+    if (validPairs.isEmpty()) return emptyList()
+    val groupedBySupplier = validPairs.groupBy { (product, _) ->
+        metaMap[product.id]?.supplierName?.trim()?.ifBlank { "General Supplier" } ?: "General Supplier"
+    }
+    val created = mutableListOf<com.example.model.PurchaseInvoice>()
+    groupedBySupplier.forEach { (supplierName, pairs) ->
+        val itemRequests = pairs.map { (product, qty) ->
+            val isBagged = !product.isLooseOnly && product.kgPerBag > BigDecimal.ONE
+            val fallbackRatePerKg = when {
+                product.averagePurchaseCostPerKg > BigDecimal.ZERO -> null
+                product.sellingPricePerKg > BigDecimal.ZERO -> product.sellingPricePerKg
+                product.effectiveLooseRatePerKg > BigDecimal.ZERO -> product.effectiveLooseRatePerKg
+                else -> BigDecimal.ONE
+            }
+            if (isBagged) {
+                com.example.data.repository.PurchaseInvoiceItemRequest(
+                    productId = product.id,
+                    bags = qty,
+                    looseKg = BigDecimal.ZERO,
+                    customPricePerKg = fallbackRatePerKg
+                )
+            } else {
+                com.example.data.repository.PurchaseInvoiceItemRequest(
+                    productId = product.id,
+                    bags = 0,
+                    looseKg = BigDecimal(qty),
+                    customPricePerKg = fallbackRatePerKg
+                )
+            }
+        }
+        val invoice = repository.recordPurchaseInvoice(
+            wholesalerName = supplierName,
+            items = itemRequests,
+            paidAmount = BigDecimal.ZERO,
+            notes = "Created from Reorder List",
+            recordedByUserId = recordedByUserId,
+            performedByRole = performedByRole
+        )
+        created.add(invoice)
+    }
+    return created
+}
+
 @Composable
 private fun InventoryListView(
     products: List<Product>,
     metaMap: Map<String, InventoryItemMeta>,
+    hiddenFromBillingIds: Set<String> = emptySet(),
     canManageInventory: Boolean,
     onBack: () -> Unit,
     onSelectProduct: (Product) -> Unit,
@@ -674,7 +801,8 @@ private fun InventoryListView(
             val matchesQuery = searchQuery.isBlank() ||
                 prod.feedName.contains(searchQuery, ignoreCase = true) ||
                 meta.hindiName.contains(searchQuery, ignoreCase = true) ||
-                meta.category.contains(searchQuery, ignoreCase = true)
+                meta.category.contains(searchQuery, ignoreCase = true) ||
+                meta.barcode.contains(searchQuery, ignoreCase = true)
 
             val matchesReorderBanner = !reorderOnlyToggle ||
                 status == InventoryStockStatus.LOW ||
@@ -1054,6 +1182,7 @@ private fun InventoryListView(
                         meta = meta,
                         status = status,
                         progressFraction = progressFraction,
+                        isHiddenFromBilling = product.id in hiddenFromBillingIds,
                         onClick = { onSelectProduct(product) }
                     )
                 }
@@ -1105,8 +1234,10 @@ private fun InventoryItemCard(
     meta: InventoryItemMeta,
     status: InventoryStockStatus,
     progressFraction: Float,
+    isHiddenFromBilling: Boolean = false,
     onClick: () -> Unit
 ) {
+    val isHindiUi = com.example.util.LocalAppLanguage.current == "hi"
     val barColor = when (status) {
         InventoryStockStatus.IN_STOCK -> InvBrandGreen
         InventoryStockStatus.LOW -> InvAmberProgress
@@ -1137,16 +1268,36 @@ private fun InventoryItemCard(
                         .padding(end = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = formatProductCardTitle(product),
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = FlatTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isHiddenFromBilling) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = InvAmberSoftBg
+                            ) {
+                                Text(
+                                    text = tr("Hidden", "छुपाया"),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = InvAmberText,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = formatProductCardTitle(product),
-                        fontSize = 16.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = formatProductCardSubtitle(product, meta),
+                        text = formatProductCardSubtitle(product, meta, isHindi = isHindiUi),
                         fontSize = 13.sp,
                         color = FlatTextSecondary
                     )

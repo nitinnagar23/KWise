@@ -53,8 +53,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -95,6 +93,8 @@ import com.example.model.PurchaseInvoice
 import com.example.model.SupplierKhataSummary
 import com.example.model.SupplierLedgerEntry
 import com.example.model.User
+import com.example.reports.SupplierProfileSummary
+import com.example.ui.billing.SelectSupplierSheet
 import com.example.ui.theme.FlatDarkBg
 import com.example.ui.theme.FlatDarkBorder
 import com.example.ui.theme.FlatDarkCard
@@ -114,21 +114,57 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val CashbookBannerBg: Color get() = kw(0xFFE0F2FE)
-private val CashbookBannerBorder: Color get() = kw(0xFFBAE6FD)
-private val CashbookBannerText: Color get() = kw(0xFF0369A1)
-private val CashbookAddedCardBg: Color get() = kw(0xFFEEF2F8)
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.focus.onFocusChanged
+import com.example.model.SupplierPayment
+import com.example.purchases.SupplierDueInfo
+import com.example.purchases.SuppliersLogic
+import com.example.ui.billing.KwBillFocusInputBox
+import com.example.ui.billing.KwBillSheetDragHandle
+import com.example.ui.billing.KwBillSheetHeader
+import com.example.ui.components.KwFilterChip
+import com.example.ui.components.KwPrimaryButton
+import com.example.ui.components.KwSecondaryButton
+import com.example.ui.components.KwSegmentedControl
+import com.example.ui.theme.KwBg
+import com.example.ui.theme.KwBorder
+import com.example.ui.theme.KwCard
+import com.example.ui.theme.KwClear
+import com.example.ui.theme.KwClearPillBg
+import com.example.ui.theme.KwOverdue
+import com.example.ui.theme.KwOverduePillBg
+import com.example.ui.theme.KwPrimary
+import com.example.ui.theme.KwRaised
+import com.example.ui.theme.KwText
+import com.example.ui.theme.KwTextMuted
+import com.example.ui.theme.KwTextSecondary
+import com.example.ui.theme.KwTokens
+import com.example.ui.theme.KwUdhari
+import com.example.ui.theme.TabularNumsFeature
+
+private val CashbookBannerBg: Color get() = KwRaised
+private val CashbookBannerBorder: Color get() = KwBorder
+private val CashbookBannerText: Color get() = KwTextSecondary
+private val CashbookAddedCardBg: Color get() = KwRaised
 private val StatementTableHeaderBg: Color get() = kw(0xFFF3F5F9)
 private val AmberCoinColor: Color get() = kw(0xFFF59E0B)
 // ============================================================================
-// PAGES 1 & 2: PAY SUPPLIER FULL-SCREEN FLOW + VOUCHER CONFIRMATION
+// §8 PAY SUPPLIER FULL-SCREEN FLOW + VOUCHER CONFIRMATION
 // ============================================================================
 @Composable
 fun PaySupplierFlowScreen(
     initialSummary: SupplierKhataSummary?,
     allSummaries: List<SupplierKhataSummary>,
     allInvoices: List<PurchaseInvoice>,
+    allPayments: List<SupplierPayment> = emptyList(),
     metadataMap: Map<String, SupplierProfileMetadata>,
+    dueInfoMap: Map<String, SupplierDueInfo> = emptyMap(),
     repository: CattleFeedRepository,
     currentUser: User?,
     onBack: () -> Unit,
@@ -138,34 +174,58 @@ fun PaySupplierFlowScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var currentStep by remember { mutableIntStateOf(1) } // 1 = Pay supplier form (Page 1), 2 = Payment recorded (Page 2)
+    var currentStep by remember { mutableIntStateOf(1) } // 1 = Pay supplier form, 2 = Payment recorded
 
-    var selectedSummary by remember(initialSummary, allSummaries) {
+    val activeSummaries = remember(allSummaries, metadataMap) {
+        allSummaries.filter { s ->
+            val key = s.wholesalerName.trim().lowercase(Locale.ROOT)
+            metadataMap[key]?.isActiveSupplier != false
+        }
+    }
+
+    val hasSuppliers = activeSummaries.isNotEmpty() || initialSummary != null
+    var selectedSummary by remember(initialSummary, activeSummaries) {
         mutableStateOf(
             initialSummary
-                ?: allSummaries.firstOrNull { it.balancePayable > BigDecimal.ZERO }
-                ?: allSummaries.firstOrNull()
-                ?: SupplierKhataSummary(wholesalerName = "Supplier 1", balancePayable = BigDecimal.ZERO)
+                ?: activeSummaries.firstOrNull { it.balancePayable > BigDecimal.ZERO }
+                ?: activeSummaries.firstOrNull()
+                ?: SupplierKhataSummary(wholesalerName = "", balancePayable = BigDecimal.ZERO)
         )
     }
     var supplierDropdownOpen by remember { mutableStateOf(false) }
 
-    val owedBefore = selectedSummary.balancePayable.max(BigDecimal.ZERO)
-    val defaultPayAmount = remember(owedBefore) {
-        when {
-            owedBefore <= BigDecimal.ZERO -> BigDecimal.ZERO
-            owedBefore >= BigDecimal("5000") -> BigDecimal("5000")
-            else -> owedBefore
-        }
+    // Snapshot values captured right before saving
+    var confirmedOwedBefore by remember { mutableStateOf(BigDecimal.ZERO) }
+    var confirmedPaidAmount by remember { mutableStateOf(BigDecimal.ZERO) }
+    var confirmedRemainingOwed by remember { mutableStateOf(BigDecimal.ZERO) }
+    var confirmedAdvance by remember { mutableStateOf(BigDecimal.ZERO) }
+
+    val selectedKey = selectedSummary.wholesalerName.trim().lowercase(Locale.ROOT)
+    val meta = metadataMap[selectedKey]
+    val creditDays = meta?.creditPeriodDays ?: 15
+
+    val supplierInvoices = remember(allInvoices, selectedKey) {
+        allInvoices.filter { !it.isDeleted && it.wholesalerName.trim().lowercase(Locale.ROOT) == selectedKey }
+    }
+    val supplierPayments = remember(allPayments, selectedKey) {
+        allPayments.filter { !it.isDeleted && it.wholesalerName.trim().lowercase(Locale.ROOT) == selectedKey }
     }
 
-    var amountInput by remember(selectedSummary.wholesalerName, owedBefore) {
-        mutableStateOf(
-            if (defaultPayAmount > BigDecimal.ZERO) {
-                formatStatementNumber(defaultPayAmount, NumberFormat.getNumberInstance(Locale("en", "IN")))
-            } else ""
+    val dueInfo = remember(dueInfoMap, selectedKey, supplierInvoices, supplierPayments, meta) {
+        dueInfoMap[selectedKey] ?: SuppliersLogic.computeSupplierDueInfo(
+            wholesalerName = selectedSummary.wholesalerName,
+            openingBalance = meta?.openingBalance ?: BigDecimal.ZERO,
+            invoices = supplierInvoices,
+            payments = supplierPayments,
+            creditPeriodDays = creditDays
         )
     }
+
+    val owedBefore = dueInfo.amountOwed
+
+    // §8: Default is EMPTY (not pre-filled!)
+    var amountInput by remember(selectedSummary.wholesalerName) { mutableStateOf("") }
+    var amountFieldFocused by remember { mutableStateOf(false) }
 
     val enteredAmount = remember(amountInput) {
         amountInput.replace(",", "").replace("₹", "").trim().toBigDecimalOrNull()?.max(BigDecimal.ZERO)
@@ -182,38 +242,77 @@ fun PaySupplierFlowScreen(
     val receiptPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            attachedReceiptUri = uri
+        if (uri != null) attachedReceiptUri = uri
+    }
+
+    // Live unpaid bills after FIFO settlement of prior payments (§10)
+    val unpaidBillsWithBalance = remember(supplierInvoices, supplierPayments, meta) {
+        val unpaidMap = SuppliersLogic.computeUnpaidInvoiceBalances(
+            openingBalance = meta?.openingBalance ?: BigDecimal.ZERO,
+            invoices = supplierInvoices,
+            payments = supplierPayments
+        )
+        supplierInvoices
+            .mapNotNull { inv ->
+                val rem = unpaidMap[inv.id] ?: return@mapNotNull null
+                if (rem > BigDecimal.ZERO) inv to rem else null
+            }
+            .sortedBy { it.first.date }
+    }
+
+    // For "Choose bills" mode: per-bill editable pay amount strings
+    val chosenBillAmounts = remember(selectedSummary.wholesalerName, unpaidBillsWithBalance) {
+        androidx.compose.runtime.mutableStateMapOf<String, String>()
+    }
+
+    val shortDateFmt = remember { SimpleDateFormat("d MMM", Locale.ENGLISH) }
+    val timeFmt = remember { SimpleDateFormat("h:mm a", Locale.ENGLISH) }
+
+    val outcome = remember(owedBefore, enteredAmount) {
+        SuppliersLogic.computePaySupplierOutcome(owedBefore, enteredAmount)
+    }
+
+    // Recent payment amounts for Quick amounts chips (§8)
+    val recentPaymentAmounts = remember(supplierPayments, allPayments) {
+        (supplierPayments.sortedByDescending { it.date }.map { it.amount } +
+            allPayments.sortedByDescending { it.date }.map { it.amount })
+    }
+    val quickOptions = remember(owedBefore, recentPaymentAmounts) {
+        SuppliersLogic.buildQuickPayAmounts(owedBefore, recentPaymentAmounts)
+    }
+
+    val supplierCardSubtitle = remember(dueInfo, meta) {
+        val parts = mutableListOf<String>()
+        if (dueInfo.amountOwed > BigDecimal.ZERO) {
+            if (dueInfo.nextDueMillis != null) {
+                parts.add(if (dueInfo.isOverdue) dueInfo.dueStatusLabel else "Next due ${shortDateFmt.format(Date(dueInfo.nextDueMillis))}")
+            }
+            parts.add("You owe ${CurrencyUtils.formatInr(dueInfo.amountOwed)}")
+        } else if (dueInfo.advanceAmount > BigDecimal.ZERO) {
+            parts.add("Advance ${CurrencyUtils.formatInr(dueInfo.advanceAmount)}")
+        } else {
+            val city = meta?.city?.trim().orEmpty()
+            if (city.isNotEmpty()) parts.add(city)
+            parts.add("Clear")
         }
+        parts.joinToString(" · ")
     }
 
-    val supplierInvoices = remember(allInvoices, selectedSummary.wholesalerName) {
-        allInvoices.filter {
-            it.wholesalerName.equals(selectedSummary.wholesalerName, ignoreCase = true) &&
-                it.balanceAmount > BigDecimal.ZERO
-        }.sortedBy { it.date }
-    }
-
-    val selectedInvoiceIds = remember(supplierInvoices) {
-        mutableStateListOf<String>().apply {
-            addAll(supplierInvoices.map { it.id })
+    val allocations = remember(
+        payAgainstOldestFirst,
+        unpaidBillsWithBalance,
+        enteredAmount,
+        chosenBillAmounts.toMap(),
+        creditDays
+    ) {
+        if (payAgainstOldestFirst) {
+            SuppliersLogic.allocateOldestFirst(unpaidBillsWithBalance, enteredAmount, creditDays)
+        } else {
+            val parsedMap = chosenBillAmounts.mapValues { (_, str) ->
+                str.trim().replace(",", "").toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
+            }
+            SuppliersLogic.allocateChosenBills(unpaidBillsWithBalance, parsedMap, creditDays)
         }
-    }
-
-    val shortDateFmt = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
-    val timeFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
-
-    val meta = metadataMap[selectedSummary.wholesalerName.trim().lowercase(Locale.ROOT)]
-    val creditDays = meta?.creditPeriodDays ?: 15
-    val lastTxDate = if (selectedSummary.lastTransactionDate > 0L) {
-        selectedSummary.lastTransactionDate
-    } else {
-        System.currentTimeMillis() - 9L * 24L * 60L * 60L * 1000L
-    }
-    val nextDueMillis = lastTxDate + creditDays * 24L * 60L * 60L * 1000L
-
-    val remainingOwed = remember(owedBefore, enteredAmount) {
-        owedBefore.subtract(enteredAmount).max(BigDecimal.ZERO)
     }
 
     BackHandler {
@@ -221,16 +320,20 @@ fun PaySupplierFlowScreen(
     }
 
     if (currentStep == 1) {
-        // ============================================================
-        // PAGE 1: Pay supplier · Record a payment
-        // ============================================================
+        val payEnabled = hasSuppliers && selectedSummary.wholesalerName.isNotBlank() && enteredAmount > BigDecimal.ZERO
+        val payButtonText = if (enteredAmount > BigDecimal.ZERO) {
+            "Pay ${CurrencyUtils.formatInr(enteredAmount)}"
+        } else {
+            tr("Pay", "भुगतान करें")
+        }
+
         Scaffold(
-            containerColor = FlatDarkBg,
+            containerColor = KwBg,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Surface(
-                    color = FlatDarkBg,
-                    border = BorderStroke(1.dp, FlatDarkBorder),
+                    color = KwBg,
+                    border = BorderStroke(1.dp, KwBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -240,83 +343,80 @@ fun PaySupplierFlowScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        OutlinedButton(
+                        KwSecondaryButton(
+                            text = tr("Cancel", "रद्द करें"),
                             onClick = onBack,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
-                                .testTag("pay_supplier_cancel_btn"),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, FlatDarkBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = FlatDarkCard,
-                                contentColor = FlatTextPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = tr("Cancel", "रद्द करें"),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                                .testTag("pay_supplier_cancel_btn")
+                        )
 
-                        val errEnterValidAmt = tr("Enter a valid payment amount", "कृपया सही भुगतान राशि दर्ज करें")
-                        Button(
+                        KwPrimaryButton(
+                            text = payButtonText,
+                            enabled = payEnabled,
                             onClick = {
-                                if (enteredAmount <= BigDecimal.ZERO) {
-                                    Toast.makeText(context, errEnterValidAmt, Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
+                                if (!payEnabled) return@KwPrimaryButton
                                 val voucherNum = "PV-${String.format(Locale.US, "%03d", (System.currentTimeMillis() / 1000 % 90 + 10).toInt())}"
                                 recordedVoucherNo = voucherNum
                                 val finalNote = buildString {
                                     if (referenceNote.isNotBlank()) {
                                         append(referenceNote.trim())
                                     } else {
-                                        val firstBill = supplierInvoices.firstOrNull()
-                                        if (firstBill != null) {
-                                            val shortNo = formatShortPurchaseBillNo(firstBill.invoiceNumber, 1)
-                                            append("against #$shortNo")
+                                        val paidBills = allocations.filter { it.allocatedAmount > BigDecimal.ZERO }
+                                        if (paidBills.isNotEmpty()) {
+                                            val billLabels = paidBills.take(3).map { alloc ->
+                                                "#${formatShortPurchaseBillNo(alloc.invoiceNumber, 1)}"
+                                            }
+                                            append("against ${billLabels.joinToString(", ")}")
+                                        } else if (outcome.isAdvance) {
+                                            append("Advance (on-account)")
+                                        } else if (owedBefore > BigDecimal.ZERO) {
+                                            append("against opening balance")
                                         } else {
                                             append("Voucher #$voucherNum")
                                         }
                                     }
                                 }
+                                confirmedOwedBefore = owedBefore
+                                confirmedPaidAmount = enteredAmount
+                                confirmedRemainingOwed = outcome.stillOwed
+                                confirmedAdvance = outcome.advanceAmount
+                                val noteWithReceipt = if (attachedReceiptUri != null) {
+                                    runCatching {
+                                        context.contentResolver.takePersistableUriPermission(
+                                            attachedReceiptUri!!,
+                                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                        )
+                                    }
+                                    val base = finalNote.trim()
+                                    if (base.isBlank()) "Receipt: ${attachedReceiptUri}" else "$base · Receipt: ${attachedReceiptUri}"
+                                } else {
+                                    finalNote
+                                }
                                 scope.launch {
-                                    repository.recordSupplierPayment(
-                                        wholesalerName = selectedSummary.wholesalerName,
-                                        amount = enteredAmount,
-                                        paymentMode = paymentMode,
-                                        note = finalNote,
-                                        recordedByUserId = currentUser?.id ?: ""
-                                    )
-                                    currentStep = 2
+                                    try {
+                                        repository.recordSupplierPayment(
+                                            wholesalerName = selectedSummary.wholesalerName,
+                                            amount = enteredAmount,
+                                            paymentMode = paymentMode,
+                                            note = noteWithReceipt,
+                                            recordedByUserId = currentUser?.id ?: "",
+                                            dateMillis = paymentTimestamp
+                                        )
+                                        currentStep = 2
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            e.message ?: "Unable to record supplier payment",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
                                 }
                             },
                             modifier = Modifier
                                 .weight(1.35f)
-                                .height(50.dp)
-                                .testTag("confirm_supplier_payment_btn"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SupGreen,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = "Pay ${CurrencyUtils.formatInr(enteredAmount)}",
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                                .testTag("confirm_supplier_payment_btn")
+                        )
                     }
                 }
             }
@@ -325,11 +425,12 @@ fun PaySupplierFlowScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Top Bar
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -339,15 +440,15 @@ fun PaySupplierFlowScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .testTag("pay_supplier_back_btn"),
-                        shape = RoundedCornerShape(13.dp),
-                        color = FlatDarkCard,
-                        border = BorderStroke(1.dp, FlatDarkBorder)
+                        shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                        color = KwCard,
+                        border = BorderStroke(1.dp, KwBorder)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = FlatTextPrimary,
+                                contentDescription = tr("Back", "वापस"),
+                                tint = KwText,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -358,146 +459,51 @@ fun PaySupplierFlowScreen(
                     Column {
                         Text(
                             text = tr("Pay supplier", "सप्लायर को भुगतान करें"),
-                            fontSize = 21.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
-                            color = FlatTextPrimary
+                            color = KwText
                         )
                         Text(
                             text = tr("Record a payment", "भुगतान दर्ज करें"),
                             fontSize = 13.sp,
-                            color = FlatTextSecondary
+                            color = KwTextSecondary
                         )
                     }
                 }
 
-                // Supplier Summary Card
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Surface(
-                        onClick = {
-                            if (allSummaries.size > 1) {
-                                supplierDropdownOpen = true
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = FlatDarkCard,
-                        border = BorderStroke(1.dp, FlatDarkBorder)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(SupAvatarBg),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = supplierInitials(selectedSummary.wholesalerName),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SupAvatarText
-                                    )
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = selectedSummary.wholesalerName,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = FlatTextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (allSummaries.size > 1) {
-                                            Icon(
-                                                imageVector = Icons.Default.ArrowDropDown,
-                                                contentDescription = null,
-                                                tint = FlatTextSecondary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                    val subLine = if (creditDays > 0) {
-                                        "Credit $creditDays days · next due ${shortDateFmt.format(Date(nextDueMillis))}"
-                                    } else {
-                                        "Cash only"
-                                    }
-                                    Text(
-                                        text = subLine,
-                                        fontSize = 12.5.sp,
-                                        color = FlatTextSecondary
-                                    )
-                                }
-                            }
-
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = tr("YOU OWE", "देना है"),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FlatTextSecondary,
-                                    letterSpacing = 0.6.sp
-                                )
-                                Text(
-                                    text = CurrencyUtils.formatInr(owedBefore),
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (owedBefore > BigDecimal.ZERO) SupRed else SupGreen
-                                )
-                            }
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = supplierDropdownOpen,
-                        onDismissRequest = { supplierDropdownOpen = false }
-                    ) {
-                        allSummaries.forEach { sup ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text("${sup.wholesalerName} (${CurrencyUtils.formatInr(sup.balancePayable)})")
-                                },
-                                onClick = {
-                                    selectedSummary = sup
-                                    supplierDropdownOpen = false
-                                }
-                            )
-                        }
-                    }
+                // 1. Supplier (§8: same selected-supplier row as purchase bill)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr("Supplier", "सप्लायर"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
+                    )
+                    SelectedSupplierRowCard(
+                        supplierName = selectedSummary.wholesalerName,
+                        subtitle = supplierCardSubtitle,
+                        onSelectOrChange = { supplierDropdownOpen = true },
+                        canChange = activeSummaries.size > 1
+                    )
                 }
 
-                // AMOUNT PAID Section
+                // 2. Amount paid (§8: large 24sp Bold field with green 2dp border while focused, default EMPTY)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = tr("AMOUNT PAID", "भुगतान की गई राशि"),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextSecondary,
-                        letterSpacing = 0.7.sp
+                        text = tr("Amount paid", "भुगतान राशि"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
                     )
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = FlatDarkCard,
-                        border = BorderStroke(2.dp, SupGreen)
+                        shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                        color = KwCard,
+                        border = BorderStroke(
+                            width = if (amountFieldFocused) 2.dp else 1.dp,
+                            color = if (amountFieldFocused) KwPrimary else KwBorder
+                        )
                     ) {
                         Row(
                             modifier = Modifier
@@ -509,42 +515,44 @@ fun PaySupplierFlowScreen(
                                 text = "₹ ",
                                 fontSize = 24.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = SupGreen
+                                color = if (amountFieldFocused || enteredAmount > BigDecimal.ZERO) KwPrimary else KwTextSecondary
                             )
-                            BasicTextField(
-                                value = amountInput,
-                                onValueChange = { raw ->
-                                    val filtered = raw.filter { it.isDigit() || it == '.' || it == ',' }
-                                    amountInput = filtered
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                textStyle = TextStyle(
-                                    fontSize = 26.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SupGreen
-                                ),
-                                cursorBrush = SolidColor(SupGreen),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("supplier_pay_amount_input")
-                            )
-                        }
-                    }
-
-                    // Quick Amount Chips: Full ₹..., Half ₹..., ₹5,000, ₹2,000
-                    val halfAmt = owedBefore.divide(BigDecimal("2"), 2, RoundingMode.HALF_UP)
-                    val quickOptions = remember(owedBefore, halfAmt) {
-                        buildList {
-                            if (owedBefore > BigDecimal.ZERO) {
-                                add("Full ${CurrencyUtils.formatInr(owedBefore)}" to owedBefore)
-                                add("Half ${CurrencyUtils.formatInr(halfAmt)}" to halfAmt)
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                if (amountInput.isEmpty()) {
+                                    Text(
+                                        text = "0",
+                                        style = TextStyle(
+                                            fontSize = 24.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = TabularNumsFeature
+                                        ),
+                                        color = KwTextMuted
+                                    )
+                                }
+                                BasicTextField(
+                                    value = amountInput,
+                                    onValueChange = { raw ->
+                                        amountInput = raw.filter { it.isDigit() || it == '.' || it == ',' }
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    textStyle = TextStyle(
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KwText,
+                                        fontFeatureSettings = TabularNumsFeature
+                                    ),
+                                    cursorBrush = SolidColor(KwPrimary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { amountFieldFocused = it.isFocused }
+                                        .testTag("supplier_pay_amount_input")
+                                )
                             }
-                            add("₹5,000" to BigDecimal("5000"))
-                            add("₹2,000" to BigDecimal("2000"))
                         }
                     }
 
+                    // 3. Quick amounts (§8: Full ₹x + two recent amounts)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -553,77 +561,36 @@ fun PaySupplierFlowScreen(
                     ) {
                         quickOptions.forEach { (label, valAmt) ->
                             val isSelected = enteredAmount.compareTo(valAmt) == 0 && valAmt > BigDecimal.ZERO
-                            Surface(
+                            KwFilterChip(
+                                label = label,
+                                selected = isSelected,
                                 onClick = {
-                                    amountInput = formatStatementNumber(valAmt, NumberFormat.getNumberInstance(Locale("en", "IN")))
-                                },
-                                shape = RoundedCornerShape(50),
-                                color = if (isSelected) SupGreen else SupChipIdleBg
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) Color.White else FlatTextPrimary,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
+                                    amountInput = valAmt.stripTrailingZeros().toPlainString()
+                                }
+                            )
                         }
                     }
                 }
 
-                // PAYMENT MODE Section
+                // 4. Payment mode (§8: Cash | UPI | Bank) + 5. Info card
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = tr("PAYMENT MODE", "भुगतान का माध्यम"),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextSecondary,
-                        letterSpacing = 0.7.sp
+                        text = tr("Payment mode", "भुगतान का माध्यम"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
+                    )
+
+                    val modeKeys = listOf("CASH", "UPI", "BANK")
+                    KwSegmentedControl(
+                        options = listOf(tr("Cash", "नकद"), "UPI", tr("Bank", "बैंक")),
+                        selectedIndex = modeKeys.indexOf(paymentMode).coerceAtLeast(0),
+                        onSelect = { paymentMode = modeKeys[it] }
                     )
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = SupChipIdleBg
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf("CASH" to "Cash", "UPI" to "UPI", "BANK" to "Bank").forEach { (modeKey, modeLabel) ->
-                                val isSelected = paymentMode == modeKey
-                                Surface(
-                                    onClick = { paymentMode = modeKey },
-                                    shape = RoundedCornerShape(11.dp),
-                                    color = if (isSelected) SupGreen else Color.Transparent,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = modeLabel,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) Color.White else FlatTextPrimary,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Blue Cashbook Info Banner
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
                         color = CashbookBannerBg,
                         border = BorderStroke(1.dp, CashbookBannerBorder)
                     ) {
@@ -634,15 +601,15 @@ fun PaySupplierFlowScreen(
                         }
                         Text(
                             text = "${CurrencyUtils.formatInr(enteredAmount)} will be added to the Cashbook as $modeDesc.",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
                             color = CashbookBannerText,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
                         )
                     }
                 }
 
-                // DATE & TIME Row
+                // 6. Date and Time side by side
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -652,11 +619,10 @@ fun PaySupplierFlowScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = tr("DATE", "तारीख"),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = FlatTextSecondary,
-                            letterSpacing = 0.7.sp
+                            text = tr("Date", "तारीख"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KwTextSecondary
                         )
                         val isToday = remember(paymentTimestamp) {
                             val nowCal = Calendar.getInstance()
@@ -689,18 +655,24 @@ fun PaySupplierFlowScreen(
                                     cal.get(Calendar.DAY_OF_MONTH)
                                 ).show()
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = FlatDarkCard,
-                            border = BorderStroke(1.dp, FlatDarkBorder)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 50.dp),
+                            shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                            color = KwCard,
+                            border = BorderStroke(1.dp, KwBorder)
                         ) {
-                            Text(
-                                text = dateLabel,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FlatTextPrimary,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp)
+                            ) {
+                                Text(
+                                    text = dateLabel,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwText
+                                )
+                            }
                         }
                     }
 
@@ -709,11 +681,10 @@ fun PaySupplierFlowScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = tr("TIME", "समय"),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = FlatTextSecondary,
-                            letterSpacing = 0.7.sp
+                            text = tr("Time", "समय"),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KwTextSecondary
                         )
                         Surface(
                             onClick = {
@@ -733,80 +704,52 @@ fun PaySupplierFlowScreen(
                                     false
                                 ).show()
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = FlatDarkCard,
-                            border = BorderStroke(1.dp, FlatDarkBorder)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 50.dp),
+                            shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                            color = KwCard,
+                            border = BorderStroke(1.dp, KwBorder)
                         ) {
-                            Text(
-                                text = timeFmt.format(Date(paymentTimestamp)),
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = FlatTextPrimary,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp)
+                            ) {
+                                Text(
+                                    text = timeFmt.format(Date(paymentTimestamp)),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwText
+                                )
+                            }
                         }
                     }
                 }
 
-                // PAY AGAINST Section
+                // 7. Pay against (§8: Oldest bills first | Choose bills)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = tr("PAY AGAINST", "किस बिल के विरुद्ध"),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextSecondary,
-                        letterSpacing = 0.7.sp
+                        text = tr("Pay against", "किस बिल के विरुद्ध"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
                     )
 
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = SupChipIdleBg
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf(
-                                true to tr("Oldest bills first", "पुराने बिल पहले"),
-                                false to tr("Choose bills", "बिल चुनें")
-                            ).forEach { (isOldest, label) ->
-                                val selected = payAgainstOldestFirst == isOldest
-                                Surface(
-                                    onClick = { payAgainstOldestFirst = isOldest },
-                                    shape = RoundedCornerShape(11.dp),
-                                    color = if (selected) SupGreen else Color.Transparent,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (selected) Color.White else FlatTextPrimary,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    KwSegmentedControl(
+                        options = listOf(
+                            tr("Oldest bills first", "पुराने बिल पहले"),
+                            tr("Choose bills", "बिल चुनें")
+                        ),
+                        selectedIndex = if (payAgainstOldestFirst) 0 else 1,
+                        onSelect = { idx -> payAgainstOldestFirst = (idx == 0) }
+                    )
 
-                    // Bill Allocation Preview Cards
-                    if (supplierInvoices.isEmpty()) {
+                    if (unpaidBillsWithBalance.isEmpty()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = FlatDarkCard,
-                            border = BorderStroke(1.dp, FlatDarkBorder)
+                            shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                            color = KwCard,
+                            border = BorderStroke(1.dp, KwBorder)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -817,108 +760,147 @@ fun PaySupplierFlowScreen(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Bill #P-212 · ${shortDateFmt.format(Date(lastTxDate))}",
+                                        text = if (owedBefore > BigDecimal.ZERO) {
+                                            tr("Opening balance", "शुरुआती बकाया")
+                                        } else {
+                                            tr("Advance (on-account)", "अग्रिम भुगतान")
+                                        },
                                         fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = FlatTextPrimary
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KwText
                                     )
                                     Text(
-                                        text = "Due ${CurrencyUtils.formatInr(owedBefore)}",
+                                        text = if (owedBefore > BigDecimal.ZERO) {
+                                            "Due ${CurrencyUtils.formatInr(owedBefore)}"
+                                        } else {
+                                            tr("No unpaid purchase bills", "कोई बकाया खरीद बिल नहीं")
+                                        },
                                         fontSize = 12.5.sp,
-                                        color = FlatTextSecondary
+                                        color = KwTextSecondary
                                     )
                                 }
-
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = tr("Paying", "भुगतान"),
-                                        fontSize = 11.5.sp,
-                                        color = FlatTextSecondary
-                                    )
-                                    Text(
-                                        text = CurrencyUtils.formatInr(enteredAmount.min(owedBefore.max(enteredAmount))),
-                                        fontSize = 16.sp,
+                                Text(
+                                    text = CurrencyUtils.formatInr(enteredAmount),
+                                    style = TextStyle(
+                                        fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = SupGreen
-                                    )
-                                }
+                                        fontFeatureSettings = TabularNumsFeature,
+                                        textAlign = TextAlign.End
+                                    ),
+                                    color = KwClear
+                                )
                             }
                         }
                     } else {
-                        var remainingToAllocate = enteredAmount
-                        supplierInvoices.forEachIndexed { idx, inv ->
-                            val isChecked = payAgainstOldestFirst || selectedInvoiceIds.contains(inv.id)
-                            val allocatedForThis = if (isChecked && remainingToAllocate > BigDecimal.ZERO) {
-                                val alloc = remainingToAllocate.min(inv.balanceAmount)
-                                remainingToAllocate = remainingToAllocate.subtract(alloc).max(BigDecimal.ZERO)
-                                alloc
-                            } else {
-                                BigDecimal.ZERO
-                            }
-                            val shortNo = formatShortPurchaseBillNo(inv.invoiceNumber, idx + 1)
+                        allocations.forEachIndexed { idx, alloc ->
+                            val shortNo = formatShortPurchaseBillNo(alloc.invoiceNumber, idx + 1)
+                            val isChosen = !payAgainstOldestFirst &&
+                                (chosenBillAmounts[alloc.invoiceId]?.toBigDecimalOrNull() ?: BigDecimal.ZERO) > BigDecimal.ZERO
 
                             Surface(
-                                onClick = {
-                                    if (!payAgainstOldestFirst) {
-                                        if (selectedInvoiceIds.contains(inv.id)) {
-                                            selectedInvoiceIds.remove(inv.id)
-                                        } else {
-                                            selectedInvoiceIds.add(inv.id)
-                                        }
-                                    }
-                                },
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
-                                color = FlatDarkCard,
-                                border = BorderStroke(1.dp, FlatDarkBorder)
+                                shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                                color = KwCard,
+                                border = BorderStroke(1.dp, if (isChosen) KwPrimary else KwBorder)
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (!payAgainstOldestFirst) {
-                                            Checkbox(
-                                                checked = isChecked,
-                                                onCheckedChange = { checked ->
-                                                    if (checked) selectedInvoiceIds.add(inv.id)
-                                                    else selectedInvoiceIds.remove(inv.id)
-                                                },
-                                                colors = CheckboxDefaults.colors(checkedColor = SupGreen)
-                                            )
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (!payAgainstOldestFirst) {
+                                                Checkbox(
+                                                    checked = isChosen,
+                                                    onCheckedChange = { checked ->
+                                                        if (checked) {
+                                                            chosenBillAmounts[alloc.invoiceId] =
+                                                                alloc.unpaidBefore.stripTrailingZeros().toPlainString()
+                                                        } else {
+                                                            chosenBillAmounts.remove(alloc.invoiceId)
+                                                        }
+                                                        val sumChosen = chosenBillAmounts.values.fold(BigDecimal.ZERO) { acc, s ->
+                                                            acc.add(s.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO)
+                                                        }
+                                                        amountInput = if (sumChosen > BigDecimal.ZERO) {
+                                                            sumChosen.stripTrailingZeros().toPlainString()
+                                                        } else ""
+                                                    },
+                                                    colors = CheckboxDefaults.colors(checkedColor = KwPrimary)
+                                                )
+                                            }
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = "Bill #$shortNo · ${shortDateFmt.format(Date(alloc.billDateMillis))}",
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = KwText
+                                                )
+                                                Text(
+                                                    text = "Unpaid ${CurrencyUtils.formatInr(alloc.unpaidBefore)} · Due ${shortDateFmt.format(Date(alloc.dueDateMillis))}",
+                                                    fontSize = 12.5.sp,
+                                                    color = KwTextSecondary
+                                                )
+                                            }
                                         }
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                text = "Bill #$shortNo · ${shortDateFmt.format(Date(inv.date))}",
-                                                fontSize = 14.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = FlatTextPrimary
-                                            )
-                                            Text(
-                                                text = "Due ${CurrencyUtils.formatInr(inv.balanceAmount)}",
-                                                fontSize = 12.5.sp,
-                                                color = FlatTextSecondary
-                                            )
+
+                                        if (payAgainstOldestFirst) {
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    text = tr("Paying", "भुगतान"),
+                                                    fontSize = 11.5.sp,
+                                                    color = KwTextSecondary
+                                                )
+                                                Text(
+                                                    text = CurrencyUtils.formatInr(alloc.allocatedAmount),
+                                                    style = TextStyle(
+                                                        fontSize = 15.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFeatureSettings = TabularNumsFeature,
+                                                        textAlign = TextAlign.End
+                                                    ),
+                                                    color = if (alloc.allocatedAmount > BigDecimal.ZERO) KwClear else KwTextMuted
+                                                )
+                                            }
                                         }
                                     }
 
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = tr("Paying", "भुगतान"),
-                                            fontSize = 11.5.sp,
-                                            color = FlatTextSecondary
-                                        )
-                                        Text(
-                                            text = CurrencyUtils.formatInr(allocatedForThis),
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = SupGreen
+                                    // Per-bill editable pay amount in Choose bills mode (§8)
+                                    if (!payAgainstOldestFirst) {
+                                        KwBillFocusInputBox(
+                                            value = chosenBillAmounts[alloc.invoiceId] ?: "",
+                                            onValueChange = { raw ->
+                                                val clean = raw.filter { it.isDigit() || it == '.' }
+                                                val parsed = clean.toBigDecimalOrNull()
+                                                val clampedStr = if (parsed != null && parsed > alloc.unpaidBefore) {
+                                                    alloc.unpaidBefore.stripTrailingZeros().toPlainString()
+                                                } else clean
+                                                if (clampedStr.isBlank()) {
+                                                    chosenBillAmounts.remove(alloc.invoiceId)
+                                                } else {
+                                                    chosenBillAmounts[alloc.invoiceId] = clampedStr
+                                                }
+                                                val sumChosen = chosenBillAmounts.values.fold(BigDecimal.ZERO) { acc, s ->
+                                                    acc.add(s.toBigDecimalOrNull()?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO)
+                                                }
+                                                amountInput = if (sumChosen > BigDecimal.ZERO) {
+                                                    sumChosen.stripTrailingZeros().toPlainString()
+                                                } else ""
+                                            },
+                                            placeholder = "Amount to pay on #$shortNo",
+                                            prefixText = "₹",
+                                            keyboardType = KeyboardType.Decimal,
+                                            isTabular = true
                                         )
                                     }
                                 }
@@ -927,46 +909,28 @@ fun PaySupplierFlowScreen(
                     }
                 }
 
-                // REFERENCE / NOTE (OPTIONAL) + Attach Photo of Receipt
+                // 8. Reference or note (optional) + Attach photo of receipt
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = tr("REFERENCE / NOTE (OPTIONAL)", "रेफरेंस / नोट (वैकल्पिक)"),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextSecondary,
-                        letterSpacing = 0.7.sp
+                        text = tr("Reference or note", "रेफरेंस या नोट"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
                     )
 
-                    OutlinedTextField(
+                    KwBillFocusInputBox(
                         value = referenceNote,
                         onValueChange = { referenceNote = it },
-                        placeholder = {
-                            Text(
-                                text = tr("UTR or cheque number", "UTR या चेक नंबर"),
-                                color = FlatTextMuted
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = FlatDarkCard,
-                            unfocusedContainerColor = FlatDarkCard,
-                            focusedBorderColor = SupGreen,
-                            unfocusedBorderColor = FlatDarkBorder,
-                            focusedTextColor = FlatTextPrimary,
-                            unfocusedTextColor = FlatTextPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("supplier_pay_reference_input")
+                        placeholder = tr("UTR or cheque number", "UTR या चेक नंबर"),
+                        modifier = Modifier.testTag("supplier_pay_reference_input")
                     )
 
                     if (attachedReceiptUri != null) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = SupGreenSoft,
-                            border = BorderStroke(1.dp, SupGreen)
+                            shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                            color = KwClearPillBg,
+                            border = BorderStroke(1.dp, KwClear)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -978,13 +942,13 @@ fun PaySupplierFlowScreen(
                                 Text(
                                     text = tr("Receipt photo attached", "रसीद फोटो जोड़ी गई"),
                                     fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SupGreen
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = KwClear
                                 )
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Remove photo",
-                                    tint = SupGreen,
+                                    contentDescription = tr("Remove photo", "फोटो हटाएं"),
+                                    tint = KwClear,
                                     modifier = Modifier
                                         .size(18.dp)
                                         .clickable { attachedReceiptUri = null }
@@ -993,8 +957,8 @@ fun PaySupplierFlowScreen(
                         }
                     } else {
                         DashedActionButton(
-                            text = tr("+ Attach photo of receipt", "+ रसीद की फोटो जोड़ें"),
-                            leadingPlus = false,
+                            text = tr("Attach photo of receipt", "रसीद की फोटो जोड़ें"),
+                            leadingPlus = true,
                             onClick = {
                                 receiptPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1004,38 +968,87 @@ fun PaySupplierFlowScreen(
                     }
                 }
 
-                // You will still owe green summary card
+                // 9. Status card (§8: "You will still owe ₹x", Clear green when ₹0, "Advance ₹x" when overpaying!)
+                val cardBg = if (outcome.isClear || outcome.isAdvance) KwClearPillBg else KwCard
+                val cardBorder = if (outcome.isClear || outcome.isAdvance) KwClear.copy(alpha = 0.35f) else KwBorder
+                val cardValueColor = when {
+                    outcome.isClear || outcome.isAdvance -> KwClear
+                    else -> KwUdhari
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = SupGreenSoft,
-                    border = BorderStroke(1.dp, SupGreen.copy(alpha = 0.25f))
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = tr("You will still owe", "अब देना बाकी रहेगा"),
-                            fontSize = 12.5.sp,
+                            text = if (outcome.isAdvance) {
+                                tr("Advance (on-account)", "अग्रिम राशि")
+                            } else {
+                                tr("You will still owe", "अभी भी देना बाकी")
+                            },
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = SupGreen
+                            color = if (outcome.isClear || outcome.isAdvance) KwClear else KwTextSecondary
                         )
                         Text(
-                            text = CurrencyUtils.formatInr(remainingOwed),
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SupGreen
+                            text = if (outcome.isAdvance) {
+                                "Advance ${CurrencyUtils.formatInr(outcome.advanceAmount)}"
+                            } else {
+                                CurrencyUtils.formatInr(outcome.stillOwed)
+                            },
+                            style = TextStyle(
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = TabularNumsFeature
+                            ),
+                            color = cardValueColor
                         )
                     }
                 }
             }
         }
+
+        if (supplierDropdownOpen) {
+            val pickerSuppliers = remember(activeSummaries, metadataMap) {
+                activeSummaries.map { sup ->
+                    val key = sup.wholesalerName.trim().lowercase(Locale.ROOT)
+                    val m = metadataMap[key]
+                    SupplierProfileSummary(
+                        key = key,
+                        name = sup.wholesalerName,
+                        village = m?.city?.trim().orEmpty(),
+                        phone = m?.primaryPhone?.trim().orEmpty().ifBlank { sup.wholesalerPhone },
+                        totalPurchases = sup.totalPurchases,
+                        totalPaid = sup.totalPaid,
+                        amountOwed = sup.balancePayable,
+                        invoiceCount = sup.invoiceCount
+                    )
+                }
+            }
+            SelectSupplierSheet(
+                suppliers = pickerSuppliers,
+                onSelectSupplier = { picked ->
+                    activeSummaries.firstOrNull {
+                        it.wholesalerName.equals(picked.name, ignoreCase = true)
+                    }?.let { matched ->
+                        selectedSummary = matched
+                    }
+                    supplierDropdownOpen = false
+                },
+                onDismiss = { supplierDropdownOpen = false }
+            )
+        }
     } else {
         // ============================================================
-        // PAGE 2: Payment Confirmation Screen ("₹5,000 paid")
+        // STEP 2: Payment Confirmation Screen
         // ============================================================
         val modeDisplay = when (paymentMode) {
             "UPI" -> "UPI"
@@ -1046,25 +1059,24 @@ fun PaySupplierFlowScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(FlatDarkBg)
+                .background(KwBg)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Large soft-green checkmark circle
             Box(
                 modifier = Modifier
                     .size(84.dp)
                     .clip(CircleShape)
-                    .background(SupGreenSoft),
+                    .background(KwClearPillBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = null,
-                    tint = SupGreen,
+                    tint = KwClear,
                     modifier = Modifier.size(40.dp)
                 )
             }
@@ -1072,10 +1084,13 @@ fun PaySupplierFlowScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = "${CurrencyUtils.formatInr(enteredAmount)} paid",
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                color = FlatTextPrimary
+                text = "${CurrencyUtils.formatInr(confirmedPaidAmount)} paid",
+                style = TextStyle(
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = TabularNumsFeature
+                ),
+                color = KwText
             )
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -1083,18 +1098,17 @@ fun PaySupplierFlowScreen(
             Text(
                 text = "To ${selectedSummary.wholesalerName} · $modeDisplay · Voucher #$recordedVoucherNo",
                 fontSize = 13.5.sp,
-                color = FlatTextSecondary,
+                color = KwTextSecondary,
                 textAlign = TextAlign.Center
             )
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // You owed / Paid today / You owe now Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = FlatDarkCard,
-                border = BorderStroke(1.dp, FlatDarkBorder)
+                shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                color = KwCard,
+                border = BorderStroke(1.dp, KwBorder)
             ) {
                 Column(
                     modifier = Modifier
@@ -1110,17 +1124,20 @@ fun PaySupplierFlowScreen(
                         Text(
                             text = tr("You owed", "पहले बकाया था"),
                             fontSize = 14.sp,
-                            color = FlatTextSecondary
+                            color = KwTextSecondary
                         )
                         Text(
-                            text = CurrencyUtils.formatInr(owedBefore),
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = FlatTextPrimary
+                            text = CurrencyUtils.formatInr(confirmedOwedBefore),
+                            style = TextStyle(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = TabularNumsFeature
+                            ),
+                            color = KwText
                         )
                     }
 
-                    HorizontalDivider(color = FlatDarkBorder, thickness = 1.dp)
+                    HorizontalDivider(color = KwBorder, thickness = 1.dp)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1130,17 +1147,20 @@ fun PaySupplierFlowScreen(
                         Text(
                             text = tr("Paid today", "आज भुगतान किया"),
                             fontSize = 14.sp,
-                            color = FlatTextSecondary
+                            color = KwTextSecondary
                         )
                         Text(
-                            text = "−${CurrencyUtils.formatInr(enteredAmount)}",
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SupGreen
+                            text = "−${CurrencyUtils.formatInr(confirmedPaidAmount)}",
+                            style = TextStyle(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = TabularNumsFeature
+                            ),
+                            color = KwClear
                         )
                     }
 
-                    HorizontalDivider(color = FlatTextPrimary, thickness = 1.5.dp)
+                    HorizontalDivider(color = KwBorder, thickness = 1.dp)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1148,16 +1168,23 @@ fun PaySupplierFlowScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = tr("You owe now", "अब देना बाकी है"),
+                            text = if (confirmedAdvance > BigDecimal.ZERO) tr("Advance", "अग्रिम") else tr("You owe now", "अब देना बाकी है"),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = FlatTextPrimary
+                            color = KwText
                         )
                         Text(
-                            text = CurrencyUtils.formatInr(remainingOwed),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (remainingOwed > BigDecimal.ZERO) SupRed else SupGreen
+                            text = if (confirmedAdvance > BigDecimal.ZERO) {
+                                "Advance ${CurrencyUtils.formatInr(confirmedAdvance)}"
+                            } else {
+                                CurrencyUtils.formatInr(confirmedRemainingOwed)
+                            },
+                            style = TextStyle(
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = TabularNumsFeature
+                            ),
+                            color = if (confirmedRemainingOwed > BigDecimal.ZERO) KwUdhari else KwClear
                         )
                     }
                 }
@@ -1165,11 +1192,11 @@ fun PaySupplierFlowScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Added to Cashbook Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = CashbookAddedCardBg
+                shape = RoundedCornerShape(KwTokens.RADIUS_CARD_DP.dp),
+                color = CashbookAddedCardBg,
+                border = BorderStroke(1.dp, KwBorder)
             ) {
                 Column(
                     modifier = Modifier
@@ -1181,29 +1208,33 @@ fun PaySupplierFlowScreen(
                         text = tr("Added to Cashbook", "कैशबुक में जोड़ा गया"),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = FlatTextPrimary
+                        color = KwText
                     )
                     Text(
-                        text = "$modeDisplay out ${CurrencyUtils.formatInr(enteredAmount)} · Supplier · ${selectedSummary.wholesalerName}",
+                        text = "$modeDisplay out ${CurrencyUtils.formatInr(confirmedPaidAmount)} · Supplier · ${selectedSummary.wholesalerName}",
                         fontSize = 13.sp,
-                        color = FlatTextSecondary
+                        color = KwTextSecondary
                     )
                 }
             }
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Bottom Actions: Share payment slip | View supplier khata | Done
-            Button(
+            KwPrimaryButton(
+                text = tr("Share payment slip", "भुगतान पर्ची शेयर करें"),
                 onClick = {
                     val slipText = buildString {
                         append("*Payment Voucher #$recordedVoucherNo*\n")
                         append("To: *${selectedSummary.wholesalerName}*\n")
                         append("Mode: $modeDisplay\n")
                         append("------------------------\n")
-                        append("Previous Balance: ${CurrencyUtils.formatInr(owedBefore)}\n")
-                        append("Paid Today: ${CurrencyUtils.formatInr(enteredAmount)}\n")
-                        append("Balance Payable Now: *${CurrencyUtils.formatInr(remainingOwed)}*\n")
+                        append("Previous Balance: ${CurrencyUtils.formatInr(confirmedOwedBefore)}\n")
+                        append("Paid Today: ${CurrencyUtils.formatInr(confirmedPaidAmount)}\n")
+                        if (confirmedAdvance > BigDecimal.ZERO) {
+                            append("Advance Balance: *${CurrencyUtils.formatInr(confirmedAdvance)}*\n")
+                        } else {
+                            append("Balance Payable Now: *${CurrencyUtils.formatInr(confirmedRemainingOwed)}*\n")
+                        }
                     }
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -1217,23 +1248,8 @@ fun PaySupplierFlowScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("share_payment_slip_btn"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SupGreen,
-                    contentColor = Color.White
-                )
-            ) {
-                Text(
-                    text = tr("Share payment slip", "भुगतान पर्ची शेयर करें"),
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                    .testTag("share_payment_slip_btn")
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -1244,15 +1260,10 @@ fun PaySupplierFlowScreen(
                 Text(
                     text = tr("View supplier khata", "सप्लायर खाता देखें"),
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SupGreen,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = FontWeight.SemiBold,
+                    color = KwPrimary
                 )
             }
-
-            Spacer(modifier = Modifier.height(4.dp))
 
             TextButton(
                 onClick = onDone,
@@ -1261,14 +1272,279 @@ fun PaySupplierFlowScreen(
                 Text(
                     text = tr("Done", "हो गया"),
                     fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = FlatTextSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = FontWeight.SemiBold,
+                    color = KwTextSecondary
                 )
             }
         }
+    }
+}
+
+// ============================================================================
+// §8 EDIT / DELETE PAYMENT SHEET (From Payments Tab)
+// ============================================================================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditSupplierPaymentSheet(
+    payment: SupplierPayment,
+    onSave: (amount: BigDecimal, paymentMode: String, note: String, dateMillis: Long) -> Unit,
+    onDelete: () -> Unit,
+    onOpenKhata: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var amountInput by remember(payment.id) { mutableStateOf(payment.amount.stripTrailingZeros().toPlainString()) }
+    var paymentMode by remember(payment.id) {
+        val m = payment.paymentMode.trim().uppercase(Locale.ROOT)
+        mutableStateOf(
+            when {
+                m.contains("UPI") -> "UPI"
+                m.contains("BANK") -> "BANK"
+                else -> "CASH"
+            }
+        )
+    }
+    var noteInput by remember(payment.id) { mutableStateOf(payment.note) }
+    var dateMillis by remember(payment.id) { mutableLongStateOf(payment.date) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val parsedAmount = amountInput.trim().replace(",", "").toBigDecimalOrNull() ?: BigDecimal.ZERO
+    val dateFmt = remember { SimpleDateFormat("d MMM yyyy", Locale.ENGLISH) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(
+            topStart = KwTokens.RADIUS_SHEET_DP.dp,
+            topEnd = KwTokens.RADIUS_SHEET_DP.dp
+        ),
+        containerColor = KwCard,
+        tonalElevation = 0.dp,
+        dragHandle = { KwBillSheetDragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            KwBillSheetHeader(
+                title = tr("Edit payment", "भुगतान बदलें"),
+                onClose = onDismiss
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = payment.wholesalerName,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = KwText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onOpenKhata) {
+                        Text(
+                            text = tr("View khata", "खाता देखें"),
+                            color = KwPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr("Amount paid", "भुगतान राशि"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
+                    )
+                    KwBillFocusInputBox(
+                        value = amountInput,
+                        onValueChange = { raw -> amountInput = raw.filter { it.isDigit() || it == '.' } },
+                        placeholder = "0",
+                        prefixText = "₹",
+                        keyboardType = KeyboardType.Decimal,
+                        isTabular = true
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr("Payment mode", "भुगतान का माध्यम"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
+                    )
+                    val modeKeys = listOf("CASH", "UPI", "BANK")
+                    KwSegmentedControl(
+                        options = listOf(tr("Cash", "नकद"), "UPI", tr("Bank", "बैंक")),
+                        selectedIndex = modeKeys.indexOf(paymentMode).coerceAtLeast(0),
+                        onSelect = { paymentMode = modeKeys[it] }
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr("Date", "तारीख"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
+                    )
+                    Surface(
+                        onClick = {
+                            val cal = Calendar.getInstance().apply { timeInMillis = dateMillis }
+                            DatePickerDialog(
+                                pickerThemedContext(context),
+                                { _, y, m, d ->
+                                    val updated = Calendar.getInstance().apply {
+                                        timeInMillis = dateMillis
+                                        set(Calendar.YEAR, y)
+                                        set(Calendar.MONTH, m)
+                                        set(Calendar.DAY_OF_MONTH, d)
+                                    }
+                                    dateMillis = updated.timeInMillis
+                                },
+                                cal.get(Calendar.YEAR),
+                                cal.get(Calendar.MONTH),
+                                cal.get(Calendar.DAY_OF_MONTH)
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                        color = KwRaised,
+                        border = BorderStroke(1.dp, KwBorder)
+                    ) {
+                        Text(
+                            text = dateFmt.format(Date(dateMillis)),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KwText,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr("Reference or note", "रेफरेंस या नोट"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
+                    )
+                    KwBillFocusInputBox(
+                        value = noteInput,
+                        onValueChange = { noteInput = it },
+                        placeholder = tr("UTR or cheque number", "UTR या चेक नंबर")
+                    )
+                }
+
+                Surface(
+                    onClick = { showDeleteConfirm = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
+                    color = KwOverduePillBg,
+                    border = BorderStroke(1.dp, KwOverdue.copy(alpha = 0.25f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 11.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = KwOverdue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = tr("Delete payment", "भुगतान हटाएं"),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KwOverdue
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    KwSecondaryButton(
+                        text = tr("Cancel", "रद्द करें"),
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    )
+                    KwPrimaryButton(
+                        text = tr("Save changes", "बदलाव सेव करें"),
+                        enabled = parsedAmount > BigDecimal.ZERO,
+                        onClick = {
+                            if (parsedAmount > BigDecimal.ZERO) {
+                                onSave(parsedAmount, paymentMode, noteInput.trim(), dateMillis)
+                            }
+                        },
+                        modifier = Modifier.weight(1.3f)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = KwCard,
+            title = {
+                Text(
+                    text = tr("Delete payment?", "भुगतान हटाएं?"),
+                    fontWeight = FontWeight.Bold,
+                    color = KwText
+                )
+            },
+            text = {
+                Text(
+                    text = tr(
+                        "Deleting this payment will update the supplier balance, due dates and Cashbook.",
+                        "यह भुगतान हटाने से सप्लायर खाता, देय तिथियां और कैशबुक अपडेट होंगे।"
+                    ),
+                    color = KwTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = KwOverdue, contentColor = Color.White)
+                ) {
+                    Text(tr("Delete", "हटाएं"), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(tr("Cancel", "रद्द करें"), color = KwTextSecondary)
+                }
+            }
+        )
     }
 }
 
@@ -1329,7 +1605,10 @@ fun SupplierStatementScreen(
     }
 
     val statementRows = remember(entries, metadata, cutoffStartMillis, selectedPeriod, customEndMillis) {
-        val asc = entries.sortedBy { it.date }
+        val asc = entries.sortedWith(
+            compareBy<SupplierLedgerEntry> { it.date }
+                .thenBy { if (it is SupplierLedgerEntry.InvoiceEntry) 0 else 1 }
+        )
         var running = metadata?.openingBalance ?: BigDecimal.ZERO
         val built = mutableListOf<StatementRowItem>()
         var invCounter = 1
@@ -1400,14 +1679,25 @@ fun SupplierStatementScreen(
         "${shortDateFmt.format(Date(firstDate))} – ${fullDateFmt.format(Date(lastDate))}"
     }
 
-    val shopName = settings?.shopName?.ifBlank { "Shop Name" } ?: "Shop Name"
-    val shopCity = settings?.shopAddress?.ifBlank { "Gohra" } ?: "Gohra"
-    val shopPhone = settings?.shopPhone?.ifBlank { "89410 00198" } ?: "89410 00198"
-    val ownerName = currentUser?.name?.ifBlank { "Nitin Nagar" } ?: "Nitin Nagar"
+    val shopName = settings?.shopName?.trim()?.ifBlank { "My Shop" } ?: "My Shop"
+    val shopCity = settings?.shopAddress?.trim().orEmpty()
+    val shopPhone = settings?.shopPhone?.trim().orEmpty()
+    val shopSubtitleLine = listOfNotNull(
+        shopCity.takeIf { it.isNotBlank() },
+        shopPhone.takeIf { it.isNotBlank() }?.let { "Ph $it" }
+    ).joinToString(" · ")
+    val ownerName = currentUser?.name?.trim()?.ifBlank { shopName } ?: shopName
 
-    val supplierCity = metadata?.city?.ifBlank { "Gohra Mandi" } ?: "Gohra Mandi"
-    val supplierPhone = summary.wholesalerPhone.ifBlank { metadata?.primaryPhone ?: "98290 40012" }
-    val supplierGstin = metadata?.gstin ?: ""
+    val supplierCity = metadata?.city?.trim().orEmpty()
+    val supplierPhone = summary.wholesalerPhone.trim().ifBlank { metadata?.primaryPhone?.trim().orEmpty() }
+    val supplierGstin = metadata?.gstin?.trim().orEmpty()
+    val periodClosingBalance = remember(statementRows, summary.balancePayable, selectedPeriod) {
+        if (selectedPeriod == "Custom") {
+            statementRows.lastOrNull()?.runningBalance ?: BigDecimal.ZERO
+        } else {
+            summary.balancePayable
+        }
+    }
     val creditDays = metadata?.creditPeriodDays ?: 15
     val nextDueDateMillis = remember(summary.lastTransactionDate, creditDays, nowMillis) {
         val base = if (summary.lastTransactionDate > 0L) summary.lastTransactionDate else nowMillis
@@ -1438,13 +1728,13 @@ fun SupplierStatementScreen(
                                 asPdf = formatTab == 0,
                                 share = true,
                                 shopName = shopName,
-                                shopSubtitle = "$shopCity · Ph $shopPhone",
+                                shopSubtitle = shopSubtitleLine,
                                 supplierName = summary.wholesalerName,
                                 periodLabel = periodRangeLabel,
                                 rows = statementRows,
                                 totalBill = totalBillSum,
                                 totalPaid = totalPaidSum,
-                                balancePayable = summary.balancePayable,
+                                balancePayable = periodClosingBalance,
                                 preparedBy = ownerName
                             )
                         },
@@ -1476,13 +1766,13 @@ fun SupplierStatementScreen(
                                 asPdf = formatTab == 0,
                                 share = false,
                                 shopName = shopName,
-                                shopSubtitle = "$shopCity · Ph $shopPhone",
+                                shopSubtitle = shopSubtitleLine,
                                 supplierName = summary.wholesalerName,
                                 periodLabel = periodRangeLabel,
                                 rows = statementRows,
                                 totalBill = totalBillSum,
                                 totalPaid = totalPaidSum,
-                                balancePayable = summary.balancePayable,
+                                balancePayable = periodClosingBalance,
                                 preparedBy = ownerName
                             )
                         },
@@ -1516,13 +1806,13 @@ fun SupplierStatementScreen(
                                 asPdf = true,
                                 share = true,
                                 shopName = shopName,
-                                shopSubtitle = "$shopCity · Ph $shopPhone",
+                                shopSubtitle = shopSubtitleLine,
                                 supplierName = summary.wholesalerName,
                                 periodLabel = periodRangeLabel,
                                 rows = statementRows,
                                 totalBill = totalBillSum,
                                 totalPaid = totalPaidSum,
-                                balancePayable = summary.balancePayable,
+                                balancePayable = periodClosingBalance,
                                 preparedBy = ownerName
                             )
                         },
@@ -1663,20 +1953,46 @@ fun SupplierStatementScreen(
                                 DatePickerDialog(
                                     pickerThemedContext(context),
                                     { _, y, m, d ->
-                                        val picked = Calendar.getInstance().apply {
+                                        val pickedStart = Calendar.getInstance().apply {
                                             set(Calendar.YEAR, y)
                                             set(Calendar.MONTH, m)
                                             set(Calendar.DAY_OF_MONTH, d)
                                             set(Calendar.HOUR_OF_DAY, 0)
                                             set(Calendar.MINUTE, 0)
+                                            set(Calendar.SECOND, 0)
+                                            set(Calendar.MILLISECOND, 0)
                                         }
-                                        customStartMillis = picked.timeInMillis
-                                        selectedPeriod = "Custom"
+                                        customStartMillis = pickedStart.timeInMillis
+                                        val endCal = Calendar.getInstance()
+                                        DatePickerDialog(
+                                            pickerThemedContext(context),
+                                            { _, ey, em, ed ->
+                                                val pickedEnd = Calendar.getInstance().apply {
+                                                    set(Calendar.YEAR, ey)
+                                                    set(Calendar.MONTH, em)
+                                                    set(Calendar.DAY_OF_MONTH, ed)
+                                                    set(Calendar.HOUR_OF_DAY, 23)
+                                                    set(Calendar.MINUTE, 59)
+                                                    set(Calendar.SECOND, 59)
+                                                    set(Calendar.MILLISECOND, 999)
+                                                }
+                                                customEndMillis = maxOf(pickedEnd.timeInMillis, pickedStart.timeInMillis)
+                                                selectedPeriod = "Custom"
+                                            },
+                                            endCal.get(Calendar.YEAR),
+                                            endCal.get(Calendar.MONTH),
+                                            endCal.get(Calendar.DAY_OF_MONTH)
+                                        ).apply {
+                                            setTitle("Select end date")
+                                            datePicker.minDate = pickedStart.timeInMillis
+                                        }.show()
                                     },
                                     cal.get(Calendar.YEAR),
                                     cal.get(Calendar.MONTH),
                                     cal.get(Calendar.DAY_OF_MONTH)
-                                ).show()
+                                ).apply {
+                                    setTitle("Select start date")
+                                }.show()
                             } else {
                                 selectedPeriod = period
                             }
@@ -1790,11 +2106,13 @@ fun SupplierStatementScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = FlatTextPrimary
                                     )
-                                    Text(
-                                        text = "$shopCity · Ph $shopPhone",
-                                        fontSize = 11.5.sp,
-                                        color = FlatTextSecondary
-                                    )
+                                    if (shopSubtitleLine.isNotBlank()) {
+                                        Text(
+                                            text = shopSubtitleLine,
+                                            fontSize = 11.5.sp,
+                                            color = FlatTextSecondary
+                                        )
+                                    }
                                 }
                             }
 
@@ -1841,16 +2159,18 @@ fun SupplierStatementScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = FlatTextPrimary
                                 )
-                                val subGstin = buildString {
-                                    append(supplierCity)
-                                    if (supplierPhone.isNotBlank()) append(" · $supplierPhone")
-                                    if (supplierGstin.isNotBlank()) append(" · GSTIN $supplierGstin")
+                                val subGstin = listOfNotNull(
+                                    supplierCity.takeIf { it.isNotBlank() },
+                                    supplierPhone.takeIf { it.isNotBlank() },
+                                    supplierGstin.takeIf { it.isNotBlank() }?.let { "GSTIN $it" }
+                                ).joinToString(" · ")
+                                if (subGstin.isNotBlank()) {
+                                    Text(
+                                        text = subGstin,
+                                        fontSize = 11.5.sp,
+                                        color = FlatTextSecondary
+                                    )
                                 }
-                                Text(
-                                    text = subGstin,
-                                    fontSize = 11.5.sp,
-                                    color = FlatTextSecondary
-                                )
                             }
 
                             Column(horizontalAlignment = Alignment.End) {
@@ -2027,12 +2347,12 @@ fun SupplierStatementScreen(
                                 color = FlatTextSecondary
                             )
                             Text(
-                                text = CurrencyUtils.formatInr(summary.balancePayable),
+                                text = CurrencyUtils.formatInr(periodClosingBalance),
                                 fontSize = 24.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (summary.balancePayable > BigDecimal.ZERO) SupRed else SupGreen
+                                color = if (periodClosingBalance > BigDecimal.ZERO) SupRed else SupGreen
                             )
-                            if (summary.balancePayable > BigDecimal.ZERO) {
+                            if (periodClosingBalance > BigDecimal.ZERO) {
                                 Text(
                                     text = "Next due ${shortDateFmt.format(Date(nextDueDateMillis))}",
                                     fontSize = 11.5.sp,
@@ -2090,7 +2410,7 @@ private fun shareOrSaveSupplierStatement(
     preparedBy: String
 ) {
     try {
-        val dir = File(context.cacheDir, "bills").apply { mkdirs() }
+        val dir = File(context.cacheDir, "statements").apply { mkdirs() }
         val safeName = supplierName.replace(Regex("[^a-zA-Z0-9]"), "_").ifBlank { "Supplier" }
         val file = if (asPdf) {
             File(dir, "Statement_${safeName}.pdf")
@@ -2102,111 +2422,118 @@ private fun shareOrSaveSupplierStatement(
         val height = (520 + rows.size * 34).coerceAtLeast(842)
 
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-        canvas.drawColor(android.graphics.Color.WHITE)
+        try {
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.WHITE)
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Top green bar
-        paint.color = android.graphics.Color.parseColor("#0E6F43")
-        canvas.drawRect(0f, 0f, width.toFloat(), 10f, paint)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            // Top green bar
+            paint.color = android.graphics.Color.parseColor("#0E6F43")
+            canvas.drawRect(0f, 0f, width.toFloat(), 10f, paint)
 
-        // Shop header
-        paint.color = android.graphics.Color.parseColor("#0F172A")
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        paint.textSize = 18f
-        canvas.drawText(shopName, 32f, 46f, paint)
-
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-        paint.color = android.graphics.Color.parseColor("#64748B")
-        paint.textSize = 12f
-        canvas.drawText(shopSubtitle, 32f, 66f, paint)
-
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        paint.color = android.graphics.Color.parseColor("#0E6F43")
-        paint.textAlign = Paint.Align.RIGHT
-        paint.textSize = 14f
-        canvas.drawText("SUPPLIER STATEMENT", (width - 32).toFloat(), 46f, paint)
-
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-        paint.color = android.graphics.Color.parseColor("#64748B")
-        paint.textSize = 12f
-        canvas.drawText("Period: $periodLabel", (width - 32).toFloat(), 66f, paint)
-        paint.textAlign = Paint.Align.LEFT
-
-        // Supplier title
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        paint.color = android.graphics.Color.parseColor("#0F172A")
-        paint.textSize = 16f
-        canvas.drawText("Supplier: $supplierName", 32f, 106f, paint)
-
-        var y = 142f
-        paint.textSize = 12f
-        paint.color = android.graphics.Color.parseColor("#475569")
-        canvas.drawText("DATE", 32f, y, paint)
-        canvas.drawText("DETAILS", 105f, y, paint)
-        paint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("BILL", 400f, y, paint)
-        canvas.drawText("PAID", 475f, y, paint)
-        canvas.drawText("BALANCE", (width - 32).toFloat(), y, paint)
-        paint.textAlign = Paint.Align.LEFT
-
-        y += 12f
-        paint.color = android.graphics.Color.parseColor("#CBD5E1")
-        canvas.drawLine(32f, y, (width - 32).toFloat(), y, paint)
-        y += 24f
-
-        val numFmt = NumberFormat.getNumberInstance(Locale("en", "IN"))
-        rows.forEach { r ->
-            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            // Shop header
             paint.color = android.graphics.Color.parseColor("#0F172A")
-            canvas.drawText(r.dateText, 32f, y, paint)
-            val shortDet = if (r.detailsText.length > 34) r.detailsText.take(34) + "..." else r.detailsText
-            canvas.drawText(shortDet, 105f, y, paint)
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = 18f
+            canvas.drawText(shopName, 32f, 46f, paint)
 
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            paint.color = android.graphics.Color.parseColor("#64748B")
+            paint.textSize = 12f
+            canvas.drawText(shopSubtitle, 32f, 66f, paint)
+
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.color = android.graphics.Color.parseColor("#0E6F43")
             paint.textAlign = Paint.Align.RIGHT
-            r.billAmount?.let { canvas.drawText(formatStatementNumber(it, numFmt), 400f, y, paint) }
-            r.paidAmount?.let {
-                paint.color = android.graphics.Color.parseColor("#0E6F43")
-                canvas.drawText(formatStatementNumber(it, numFmt), 475f, y, paint)
-            }
+            paint.textSize = 14f
+            canvas.drawText("SUPPLIER STATEMENT", (width - 32).toFloat(), 46f, paint)
+
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            paint.color = android.graphics.Color.parseColor("#64748B")
+            paint.textSize = 12f
+            canvas.drawText("Period: $periodLabel", (width - 32).toFloat(), 66f, paint)
+            paint.textAlign = Paint.Align.LEFT
+
+            // Supplier title
             paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             paint.color = android.graphics.Color.parseColor("#0F172A")
-            canvas.drawText(formatStatementNumber(r.runningBalance, numFmt), (width - 32).toFloat(), y, paint)
+            paint.textSize = 16f
+            canvas.drawText("Supplier: $supplierName", 32f, 106f, paint)
+
+            var y = 142f
+            paint.textSize = 12f
+            paint.color = android.graphics.Color.parseColor("#475569")
+            canvas.drawText("DATE", 32f, y, paint)
+            canvas.drawText("DETAILS", 105f, y, paint)
+            paint.textAlign = Paint.Align.RIGHT
+            canvas.drawText("BILL", 400f, y, paint)
+            canvas.drawText("PAID", 475f, y, paint)
+            canvas.drawText("BALANCE", (width - 32).toFloat(), y, paint)
             paint.textAlign = Paint.Align.LEFT
-            y += 28f
-        }
 
-        canvas.drawLine(32f, y, (width - 32).toFloat(), y, paint)
-        y += 24f
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        canvas.drawText("Total", 105f, y, paint)
-        paint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(formatStatementNumber(totalBill, numFmt), 400f, y, paint)
-        canvas.drawText(formatStatementNumber(totalPaid, numFmt), 475f, y, paint)
+            y += 12f
+            paint.color = android.graphics.Color.parseColor("#CBD5E1")
+            canvas.drawLine(32f, y, (width - 32).toFloat(), y, paint)
+            y += 24f
 
-        y += 40f
-        paint.textSize = 18f
-        paint.color = android.graphics.Color.parseColor("#B91C1C")
-        canvas.drawText("Amount Payable: ${CurrencyUtils.formatInr(balancePayable)}", (width - 32).toFloat(), y, paint)
+            val numFmt = NumberFormat.getNumberInstance(Locale("en", "IN"))
+            rows.forEach { r ->
+                paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                canvas.drawText(r.dateText, 32f, y, paint)
+                val shortDet = if (r.detailsText.length > 34) r.detailsText.take(34) + "..." else r.detailsText
+                canvas.drawText(shortDet, 105f, y, paint)
 
-        y += 44f
-        paint.textAlign = Paint.Align.LEFT
-        paint.textSize = 11f
-        paint.color = android.graphics.Color.parseColor("#64748B")
-        canvas.drawText("Prepared by $preparedBy", 32f, y, paint)
-
-        if (asPdf) {
-            val pdfDoc = PdfDocument()
-            val pageInfo = PdfDocument.PageInfo.Builder(width, height, 1).create()
-            val page = pdfDoc.startPage(pageInfo)
-            page.canvas.drawBitmap(bitmap, 0f, 0f, null)
-            pdfDoc.finishPage(page)
-            FileOutputStream(file).use { out -> pdfDoc.writeTo(out) }
-            pdfDoc.close()
-        } else {
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                paint.textAlign = Paint.Align.RIGHT
+                r.billAmount?.let { canvas.drawText(formatStatementNumber(it, numFmt), 400f, y, paint) }
+                r.paidAmount?.let {
+                    paint.color = android.graphics.Color.parseColor("#0E6F43")
+                    canvas.drawText(formatStatementNumber(it, numFmt), 475f, y, paint)
+                }
+                paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                canvas.drawText(formatStatementNumber(r.runningBalance, numFmt), (width - 32).toFloat(), y, paint)
+                paint.textAlign = Paint.Align.LEFT
+                y += 28f
             }
+
+            canvas.drawLine(32f, y, (width - 32).toFloat(), y, paint)
+            y += 24f
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            canvas.drawText("Total", 105f, y, paint)
+            paint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(formatStatementNumber(totalBill, numFmt), 400f, y, paint)
+            canvas.drawText(formatStatementNumber(totalPaid, numFmt), 475f, y, paint)
+
+            y += 40f
+            paint.textSize = 18f
+            paint.color = android.graphics.Color.parseColor("#B91C1C")
+            canvas.drawText("Amount Payable: ${CurrencyUtils.formatInr(balancePayable)}", (width - 32).toFloat(), y, paint)
+
+            y += 44f
+            paint.textAlign = Paint.Align.LEFT
+            paint.textSize = 11f
+            paint.color = android.graphics.Color.parseColor("#64748B")
+            canvas.drawText("Prepared by $preparedBy", 32f, y, paint)
+
+            if (asPdf) {
+                val pdfDoc = PdfDocument()
+                try {
+                    val pageInfo = PdfDocument.PageInfo.Builder(width, height, 1).create()
+                    val page = pdfDoc.startPage(pageInfo)
+                    page.canvas.drawBitmap(bitmap, 0f, 0f, null)
+                    pdfDoc.finishPage(page)
+                    FileOutputStream(file).use { out -> pdfDoc.writeTo(out) }
+                } finally {
+                    pdfDoc.close()
+                }
+            } else {
+                FileOutputStream(file).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+            }
+        } finally {
+            bitmap.recycle()
         }
 
         if (!share) {
@@ -2218,11 +2545,15 @@ private fun shareOrSaveSupplierStatement(
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = if (asPdf) "application/pdf" else "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri("Supplier Statement", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Share Supplier Statement").apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         safeStartActivity(
             context,
-            Intent.createChooser(sendIntent, "Share Supplier Statement"),
+            chooser,
             "No app found to share statement"
         )
     } catch (_: Exception) {

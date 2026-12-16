@@ -20,8 +20,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -176,6 +179,10 @@ object OnboardingPreferences {
             .putString(KEY_BILL_PREFIX, billPrefix)
             .apply()
     }
+
+    fun clearAll(context: Context) {
+        prefs(context).edit().clear().apply()
+    }
 }
 
 /**
@@ -188,6 +195,7 @@ fun FirstTimeSetupWizardScreen(
     repository: CattleFeedRepository,
     currentUser: User?,
     initialStep: Int = 1,
+    isFreshShopRegistration: Boolean = false,
     onFinishSetup: (QuickStartDestination) -> Unit,
     onLaunchTour: () -> Unit,
     onBackOrCancel: (() -> Unit)? = null
@@ -212,54 +220,63 @@ fun FirstTimeSetupWizardScreen(
     }
 
     // Step 1 fields
-    var shopName by remember(settings) {
-        val current = settings?.shopName.orEmpty()
+    var shopName by remember(settings, isFreshShopRegistration) {
+        val current = if (isFreshShopRegistration) "" else settings?.shopName.orEmpty()
         mutableStateOf(
             if (current.isBlank() || current == "KhataWise Store" || current == "Pashu Aahar Store") "" else current
         )
     }
-    var selectedShopType by remember {
-        mutableStateOf(OnboardingPreferences.getShopType(context))
+    var selectedShopType by remember(isFreshShopRegistration) {
+        mutableStateOf(if (isFreshShopRegistration) "Feed & grain" else OnboardingPreferences.getShopType(context))
     }
     var ownerName by remember(resolvedOwnerName) {
         mutableStateOf(resolvedOwnerName)
     }
-    var mobileNumber by remember(settings, currentUser) {
-        val raw = settings?.shopPhone?.takeIf { it.isNotBlank() }
-            ?: currentUser?.phone.orEmpty()
+    var mobileNumber by remember(settings, currentUser, isFreshShopRegistration) {
+        val raw = if (isFreshShopRegistration) {
+            ""
+        } else {
+            settings?.shopPhone?.takeIf { it.isNotBlank() }
+                ?: currentUser?.phone.orEmpty()
+        }
         mutableStateOf(raw.removePrefix("+91").trim())
     }
-    var villageOrCity by remember(settings) {
-        val savedVillage = OnboardingPreferences.getVillageOrCity(context)
+    var villageOrCity by remember(settings, isFreshShopRegistration) {
+        val savedVillage = if (isFreshShopRegistration) "" else OnboardingPreferences.getVillageOrCity(context)
         mutableStateOf(
-            savedVillage.ifBlank { settings?.shopAddress.orEmpty() }
+            if (isFreshShopRegistration) "" else savedVillage.ifBlank { settings?.shopAddress.orEmpty() }
         )
     }
-    var fullAddress by remember {
-        mutableStateOf(OnboardingPreferences.getFullAddress(context))
+    var fullAddress by remember(isFreshShopRegistration) {
+        mutableStateOf(if (isFreshShopRegistration) "" else OnboardingPreferences.getFullAddress(context))
     }
 
     var step1Error by remember { mutableStateOf<String?>(null) }
 
     // Step 2 fields
-    var upiId by remember(settings) {
-        mutableStateOf(settings?.shopUpiId.orEmpty())
+    var upiId by remember(settings, isFreshShopRegistration) {
+        mutableStateOf(if (isFreshShopRegistration) "" else settings?.shopUpiId.orEmpty())
     }
-    var isUpiVerified by remember(settings) {
-        mutableStateOf(!settings?.shopUpiId.isNullOrBlank() && isValidUpiFormat(settings?.shopUpiId.orEmpty()))
+    var isUpiVerified by remember(settings, isFreshShopRegistration) {
+        mutableStateOf(
+            !isFreshShopRegistration &&
+                !settings?.shopUpiId.isNullOrBlank() &&
+                isValidUpiFormat(settings?.shopUpiId.orEmpty())
+        )
     }
     var upiValidationError by remember { mutableStateOf<String?>(null) }
 
-    var hasGstin by remember(settings) {
+    var hasGstin by remember(settings, isFreshShopRegistration) {
         mutableStateOf(
-            OnboardingPreferences.getHasGstin(context) || !settings?.shopGstin.isNullOrBlank()
+            !isFreshShopRegistration &&
+                (OnboardingPreferences.getHasGstin(context) || !settings?.shopGstin.isNullOrBlank())
         )
     }
-    var gstinInput by remember(settings) {
-        mutableStateOf(settings?.shopGstin.orEmpty())
+    var gstinInput by remember(settings, isFreshShopRegistration) {
+        mutableStateOf(if (isFreshShopRegistration) "" else settings?.shopGstin.orEmpty())
     }
-    var pricesIncludeGst by remember {
-        mutableStateOf(OnboardingPreferences.getPricesIncludeGst(context))
+    var pricesIncludeGst by remember(isFreshShopRegistration) {
+        mutableStateOf(if (isFreshShopRegistration) false else OnboardingPreferences.getPricesIncludeGst(context))
     }
     var billLanguage by remember(settings) {
         val saved = OnboardingPreferences.getBillLanguage(context)
@@ -267,8 +284,8 @@ fun FirstTimeSetupWizardScreen(
             if (settings?.language == "hi" && saved == "English") "हिंदी" else saved
         )
     }
-    var billPrefix by remember {
-        mutableStateOf(OnboardingPreferences.getBillPrefix(context))
+    var billPrefix by remember(isFreshShopRegistration) {
+        mutableStateOf(if (isFreshShopRegistration) "" else OnboardingPreferences.getBillPrefix(context))
     }
 
     val requiredFieldsMsg = tr(
@@ -306,24 +323,49 @@ fun FirstTimeSetupWizardScreen(
         )
         OnboardingPreferences.setSetupCompleted(context, true)
 
+        val finalWatchThreshold = settings?.watchThreshold ?: BigDecimal("2000")
+        val finalCriticalThreshold = settings?.criticalThreshold ?: BigDecimal("5000")
+        val finalGstin = if (hasGstin) gstinInput.trim() else ""
+        val finalUpiId = upiId.trim()
+        val finalOwnerName = ownerName.trim().ifEmpty { resolvedOwnerName }
+
         scope.launch {
             repository.updateStoreProfile(
                 shopName = finalShopName,
                 shopAddress = combinedAddress,
                 shopPhone = formattedPhone,
-                shopGstin = if (hasGstin) gstinInput.trim() else "",
-                shopUpiId = upiId.trim(),
-                watchThreshold = settings?.watchThreshold ?: BigDecimal("2000"),
-                criticalThreshold = settings?.criticalThreshold ?: BigDecimal("5000"),
+                shopGstin = finalGstin,
+                shopUpiId = finalUpiId,
+                watchThreshold = finalWatchThreshold,
+                criticalThreshold = finalCriticalThreshold,
                 performedByRole = currentUser?.role
             )
-            if (currentUser != null && ownerName.trim().isNotEmpty()) {
-                repository.updateAdminProfile(currentUser.id, ownerName.trim())
+            if (currentUser != null && finalOwnerName.isNotEmpty()) {
+                repository.updateAdminProfile(currentUser.id, finalOwnerName)
             }
             if (billLanguage == "हिंदी") {
                 repository.updateLanguage("hi")
             } else if (billLanguage == "English") {
                 repository.updateLanguage("en")
+            }
+
+            val adminUid = googleUser?.uid ?: currentUser?.id.orEmpty()
+            if (adminUid.isNotBlank()) {
+                val syncEngine = com.example.PashuAaharApp.instance.firestoreSyncEngine
+                syncEngine.pushRegisteredShopProfileNow(
+                    adminUid = adminUid,
+                    shopName = finalShopName,
+                    ownerName = finalOwnerName,
+                    accountEmail = resolvedEmail,
+                    shopPhone = formattedPhone,
+                    shopAddress = combinedAddress,
+                    shopGstin = finalGstin,
+                    shopUpiId = finalUpiId,
+                    watchThreshold = finalWatchThreshold.toDouble(),
+                    criticalThreshold = finalCriticalThreshold.toDouble()
+                )
+                syncEngine.startRealtimeListeners(adminUid)
+                syncEngine.triggerSync()
             }
         }
     }
@@ -339,6 +381,9 @@ fun FirstTimeSetupWizardScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(OnbPageBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         when (currentStep) {
@@ -1163,6 +1208,8 @@ fun WelcomeTourScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(OnbPageBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1850,6 +1897,7 @@ private fun SetupInputBox(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                     keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                     textStyle = TextStyle(
                         fontSize = 16.sp,

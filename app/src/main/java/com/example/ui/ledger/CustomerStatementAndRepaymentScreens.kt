@@ -7,6 +7,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -16,7 +17,11 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
+import java.net.URLEncoder
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -136,12 +141,15 @@ data class CustomerLedgerRow(
 fun buildCustomerLedgerRows(
     customer: Customer,
     sales: List<SaleEntry>,
-    payments: List<PaymentEntry>
+    payments: List<PaymentEntry>,
+    payerCoveredSales: List<SaleEntry> = emptyList(),
+    customersById: Map<String, Customer> = emptyMap()
 ): List<CustomerLedgerRow> {
     data class RawEvent(
         val id: String,
         val dateMillis: Long,
         val isBill: Boolean,
+        val isPayerCoveredForOther: Boolean = false,
         val bill: GroupedSaleBill? = null,
         val payment: PaymentEntry? = null
     )
@@ -152,7 +160,34 @@ fun buildCustomerLedgerRows(
         descending = false
     )
     groupedBills.forEach { b ->
-        events.add(RawEvent(id = "sale_${b.id}", dateMillis = b.date, isBill = true, bill = b))
+        events.add(
+            RawEvent(
+                id = "sale_${b.id}",
+                dateMillis = b.date,
+                isBill = true,
+                isPayerCoveredForOther = false,
+                bill = b
+            )
+        )
+    }
+    val groupedPayerCoveredBills = groupSalesIntoBills(
+        payerCoveredSales.filter {
+            !it.isDeleted && it.billStatus != "CANCELLED" &&
+                it.payerCustomerId == customer.id && it.customerId != customer.id &&
+                it.payerAmount > BigDecimal.ZERO
+        },
+        descending = false
+    )
+    groupedPayerCoveredBills.forEach { b ->
+        events.add(
+            RawEvent(
+                id = "payer_sale_${b.id}",
+                dateMillis = b.date,
+                isBill = true,
+                isPayerCoveredForOther = true,
+                bill = b
+            )
+        )
     }
     payments.filter { !it.isDeleted }.forEach { p ->
         events.add(RawEvent(id = "pay_${p.id}", dateMillis = p.date, isBill = false, payment = p))
@@ -185,33 +220,70 @@ fun buildCustomerLedgerRows(
             val billCode = b.billNumber.ifBlank {
                 b.id.filter { it.isDigit() }.takeLast(4).padStart(4, '0').ifBlank { "${1001 + idx}" }
             }
-            val dueOnBill = b.udhariAmount
-            runningBal = runningBal.add(dueOnBill)
-            val sub = when {
-                b.paidAmount > BigDecimal.ZERO && dueOnBill > BigDecimal.ZERO ->
-                    "Total ${CurrencyUtils.formatInr(b.totalSalePrice)} · paid ${CurrencyUtils.formatInr(b.paidAmount)}"
-                dueOnBill > BigDecimal.ZERO -> "Udhari bill"
-                else -> "Paid bill"
-            }
-            computedRows.add(
-                CustomerLedgerRow(
-                    id = ev.id,
-                    dateMillis = b.date,
-                    isBill = true,
-                    title = "Bill #$billCode",
-                    subtitle = sub,
-                    debitUdhari = dueOnBill,
-                    creditPaid = BigDecimal.ZERO,
-                    runningBalance = runningBal,
-                    billShortCode = billCode
+            if (ev.isPayerCoveredForOther) {
+                val coveredCustomerName = customersById[b.customerId]?.name?.takeIf { it.isNotBlank() } ?: "Customer"
+                val dueOnBill = b.payerAmount.max(BigDecimal.ZERO)
+                runningBal = runningBal.add(dueOnBill)
+                computedRows.add(
+                    CustomerLedgerRow(
+                        id = ev.id,
+                        dateMillis = b.date,
+                        isBill = true,
+                        title = "Bill #$billCode · $coveredCustomerName",
+                        subtitle = "Paid for $coveredCustomerName · Total ${CurrencyUtils.formatInr(b.totalSalePrice)}",
+                        debitUdhari = dueOnBill,
+                        creditPaid = BigDecimal.ZERO,
+                        runningBalance = runningBal,
+                        billShortCode = billCode
+                    )
                 )
-            )
+            } else {
+                val dueOnBill = b.udhariAmount
+                runningBal = runningBal.add(dueOnBill)
+                val sub = when {
+                    b.hasPayer -> {
+                        val payerName = customersById[b.payerCustomerId]?.name?.takeIf { it.isNotBlank() } ?: "Payer"
+                        com.example.ui.billing.PayerLogic.formatCustomerBillPayerSubline(
+                            payerName = payerName,
+                            totalSalePrice = b.totalSalePrice,
+                            payerAmount = b.payerAmount,
+                            paidAmount = b.paidAmount,
+                            udhariAmount = b.udhariAmount,
+                            paymentMode = b.primarySale.paymentMode
+                        )
+                    }
+                    b.paidAmount > BigDecimal.ZERO && dueOnBill > BigDecimal.ZERO ->
+                        "Total ${CurrencyUtils.formatInr(b.totalSalePrice)} · paid ${CurrencyUtils.formatInr(b.paidAmount)}"
+                    dueOnBill > BigDecimal.ZERO -> "Udhari bill"
+                    else -> "Paid bill"
+                }
+                computedRows.add(
+                    CustomerLedgerRow(
+                        id = ev.id,
+                        dateMillis = b.date,
+                        isBill = true,
+                        title = "Bill #$billCode",
+                        subtitle = sub,
+                        debitUdhari = dueOnBill,
+                        creditPaid = BigDecimal.ZERO,
+                        runningBalance = runningBal,
+                        billShortCode = billCode
+                    )
+                )
+            }
         } else if (!ev.isBill && ev.payment != null) {
             val p = ev.payment
             val recNum = p.id.filter { it.isDigit() }.takeLast(3).padStart(3, '0').ifBlank { "${290 + idx}" }
             val receiptCode = "R-$recNum"
-            val mode = extractPaymentModeFromNote(p.note)
-            runningBal = runningBal.subtract(p.amount).max(BigDecimal.ZERO)
+            val modeUpper = p.paymentMode.trim().uppercase()
+            val mode = when {
+                modeUpper.contains("BANK") -> "Bank"
+                modeUpper.contains("UPI") || modeUpper.contains("ONLINE") ||
+                    modeUpper.contains("GPAY") || modeUpper.contains("PHONEPE") || modeUpper.contains("PAYTM") -> "UPI"
+                modeUpper == "CASH" -> "Cash"
+                else -> extractPaymentModeFromNote(p.note)
+            }
+            runningBal = runningBal.subtract(p.amount)
             computedRows.add(
                 CustomerLedgerRow(
                     id = ev.id,
@@ -771,8 +843,16 @@ fun CustomerStatementScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    val encodedShopName = runCatching {
+                                        URLEncoder.encode(shopName, "UTF-8").replace("+", "%20")
+                                    }.getOrDefault(shopName)
+                                    val statementQrData = if (customer.totalUdhari > BigDecimal.ZERO) {
+                                        "upi://pay?pa=$shopUpi&pn=$encodedShopName&am=${customer.totalUdhari.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()}&cu=INR"
+                                    } else {
+                                        "upi://pay?pa=$shopUpi&pn=$encodedShopName&cu=INR"
+                                    }
                                     QrCodeView(
-                                        data = "upi://pay?pa=$shopUpi&pn=$shopName&am=${customer.totalUdhari.toPlainString()}&cu=INR",
+                                        data = statementQrData,
                                         modifier = Modifier.size(64.dp)
                                     )
                                     Column {
@@ -1178,70 +1258,113 @@ private fun shareOrSaveStatementPdf(
 ): File? {
     return try {
         val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
-        val page = doc.startPage(pageInfo)
-        val canvas = page.canvas
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        try {
+            val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            val page = doc.startPage(pageInfo)
+            val canvas = page.canvas
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        // Green top bar
-        paint.color = android.graphics.Color.parseColor("#0E6F43")
-        canvas.drawRect(0f, 0f, 595f, 12f, paint)
+            var pageNumber = 1
+            fun drawPageHeader(pageCanvas: Canvas, pageNum: Int): Float {
+                paint.color = android.graphics.Color.parseColor("#0E6F43")
+                pageCanvas.drawRect(0f, 0f, 595f, 12f, paint)
 
-        paint.color = android.graphics.Color.parseColor("#0F172A")
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        paint.textSize = 18f
-        canvas.drawText(shopName, 36f, 46f, paint)
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                paint.textSize = 18f
+                pageCanvas.drawText(shopName, 36f, 46f, paint)
 
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-        paint.textSize = 11f
-        paint.color = android.graphics.Color.parseColor("#64748B")
-        canvas.drawText("$shopAddress · Ph $shopPhone · UPI $shopUpi", 36f, 64f, paint)
+                paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                paint.textSize = 11f
+                paint.color = android.graphics.Color.parseColor("#64748B")
+                pageCanvas.drawText("$shopAddress · Ph $shopPhone · UPI $shopUpi", 36f, 64f, paint)
+                pageCanvas.drawText("Page $pageNum", 520f, 46f, paint)
 
-        paint.color = android.graphics.Color.parseColor("#0F172A")
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        paint.textSize = 14f
-        canvas.drawText("Customer: ${customer.name} (${customer.village})", 36f, 96f, paint)
-
-        var y = 130f
-        val dateFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
-        rows.takeLast(22).forEach { r ->
-            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-            paint.textSize = 11f
-            paint.color = android.graphics.Color.parseColor("#334155")
-            canvas.drawText(dateFmt.format(Date(r.dateMillis)), 36f, y, paint)
-            canvas.drawText(r.title, 110f, y, paint)
-            if (r.debitUdhari > BigDecimal.ZERO) {
-                canvas.drawText("+${CurrencyUtils.formatInr(r.debitUdhari)}", 330f, y, paint)
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                paint.textSize = 14f
+                pageCanvas.drawText("Customer: ${customer.name} (${customer.village})", 36f, 96f, paint)
+                return 130f
             }
-            if (r.creditPaid > BigDecimal.ZERO) {
-                canvas.drawText("-${CurrencyUtils.formatInr(r.creditPaid)}", 410f, y, paint)
+
+            val safeCustomerName = customer.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "customer" }
+            val dateFmt = SimpleDateFormat("dd MMM", Locale.getDefault())
+
+            var currentPage = page
+            var currentCanvas = canvas
+            var y = drawPageHeader(currentCanvas, pageNumber)
+
+            rows.forEach { r ->
+                if (y > 760f) {
+                    doc.finishPage(currentPage)
+                    pageNumber++
+                    currentPage = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+                    currentCanvas = currentPage.canvas
+                    y = drawPageHeader(currentCanvas, pageNumber)
+                }
+                paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                paint.textSize = 11f
+                paint.color = android.graphics.Color.parseColor("#334155")
+                currentCanvas.drawText(dateFmt.format(Date(r.dateMillis)), 36f, y, paint)
+                currentCanvas.drawText(r.title, 110f, y, paint)
+                if (r.debitUdhari > BigDecimal.ZERO) {
+                    currentCanvas.drawText("+${CurrencyUtils.formatInr(r.debitUdhari)}", 330f, y, paint)
+                }
+                if (r.creditPaid > BigDecimal.ZERO) {
+                    currentCanvas.drawText("-${CurrencyUtils.formatInr(r.creditPaid)}", 410f, y, paint)
+                }
+                currentCanvas.drawText(CurrencyUtils.formatInr(r.runningBalance), 495f, y, paint)
+                y += 22f
             }
-            canvas.drawText(CurrencyUtils.formatInr(r.runningBalance), 495f, y, paint)
-            y += 22f
+
+            if (y > 780f) {
+                doc.finishPage(currentPage)
+                pageNumber++
+                currentPage = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+                currentCanvas = currentPage.canvas
+                y = drawPageHeader(currentCanvas, pageNumber)
+            }
+
+            y += 16f
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = 16f
+            val isAdvanceBalance = customer.totalUdhari < BigDecimal.ZERO
+            paint.color = android.graphics.Color.parseColor(
+                when {
+                    isAdvanceBalance -> "#0E6F43"
+                    customer.totalUdhari > BigDecimal.ZERO -> "#B91C1C"
+                    else -> "#0F172A"
+                }
+            )
+            val footerSummary = if (isAdvanceBalance) {
+                "Advance Credit: ${CurrencyUtils.formatInr(customer.totalUdhari.abs())}"
+            } else {
+                "Total Outstanding: ${CurrencyUtils.formatInr(customer.totalUdhari)}"
+            }
+            currentCanvas.drawText(footerSummary, 36f, y, paint)
+
+            doc.finishPage(currentPage)
+            val dir = File(context.cacheDir, "statements").apply { mkdirs() }
+            val outFile = File(dir, "Statement_${safeCustomerName}.pdf")
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+
+            if (shareNow) {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = android.content.ClipData.newRawUri("Statement PDF", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(intent, "Share Statement PDF").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                com.example.util.safeStartActivity(context, chooser, "No app found to share statement PDF")
+            }
+            outFile
+        } finally {
+            doc.close()
         }
-
-        y += 16f
-        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        paint.textSize = 16f
-        paint.color = android.graphics.Color.parseColor("#B91C1C")
-        canvas.drawText("Total Outstanding: ${CurrencyUtils.formatInr(customer.totalUdhari)}", 36f, y, paint)
-
-        doc.finishPage(page)
-        val dir = File(context.cacheDir, "statements").apply { mkdirs() }
-        val outFile = File(dir, "Statement_${customer.name.replace(" ", "_")}.pdf")
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
-
-        if (shareNow) {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, "Share Statement PDF"))
-        }
-        outFile
     } catch (_: Exception) {
         null
     }
@@ -1256,10 +1379,12 @@ private fun shareOrSaveStatementImage(
     showEntries: Boolean,
     shareNow: Boolean
 ): File? {
+    var bmp: Bitmap? = null
     return try {
+        val visibleRows = if (showEntries) rows.takeLast(8) else emptyList()
         val width = 800
-        val height = if (showEntries) 920 else 560
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val height = if (showEntries) (460 + visibleRows.size * 60).coerceAtLeast(620) else 560
+        bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -1278,17 +1403,18 @@ private fun shareOrSaveStatementImage(
         paint.textSize = 24f
         canvas.drawText("Account statement · ${customer.name}", 48f, 125f, paint)
 
+        val isAdvanceBalance = customer.totalUdhari < BigDecimal.ZERO
         paint.textSize = 22f
-        canvas.drawText("Total outstanding", 48f, 195f, paint)
+        canvas.drawText(if (isAdvanceBalance) "Advance credit" else "Total outstanding", 48f, 195f, paint)
 
         paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         paint.textSize = 64f
-        canvas.drawText(CurrencyUtils.formatInr(customer.totalUdhari), 48f, 270f, paint)
+        canvas.drawText(CurrencyUtils.formatInr(customer.totalUdhari.abs()), 48f, 270f, paint)
 
         var y = 390f
         if (showEntries) {
             val fmt = SimpleDateFormat("d MMM", Locale.getDefault())
-            rows.forEach { r ->
+            visibleRows.forEach { r ->
                 paint.color = android.graphics.Color.parseColor("#0F172A")
                 paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
                 paint.textSize = 24f
@@ -1303,10 +1429,17 @@ private fun shareOrSaveStatementImage(
         paint.color = android.graphics.Color.parseColor("#64748B")
         paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
         paint.textSize = 22f
-        canvas.drawText("Pay by UPI: $shopUpi · Made with KhataWise", 48f, height - 48f, paint)
+        val footerText = if (shopUpi.isNotBlank()) {
+            "Pay by UPI: $shopUpi · Made with KhataWise"
+        } else {
+            "Made with KhataWise"
+        }
+        canvas.drawText(footerText, 48f, height - 48f, paint)
 
+        val safeCustomerName = customer.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "customer" }
+        val fileName = "Statement_${safeCustomerName}_${System.currentTimeMillis()}.png"
         val dir = File(context.cacheDir, "statements").apply { mkdirs() }
-        val outFile = File(dir, "Statement_${customer.name.replace(" ", "_")}.png")
+        val outFile = File(dir, fileName)
         FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
         if (shareNow) {
@@ -1314,13 +1447,40 @@ private fun shareOrSaveStatementImage(
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newRawUri("Statement Image", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, "Share Statement Image"))
+            val chooser = Intent.createChooser(intent, "Share Statement Image").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            com.example.util.safeStartActivity(context, chooser, "No app found to share statement image")
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/KhataWise")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val insertedUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (insertedUri != null) {
+                try {
+                    resolver.openOutputStream(insertedUri)?.use { out ->
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(insertedUri, values, null, null)
+                } catch (_: Exception) {
+                    resolver.delete(insertedUri, null, null)
+                }
+            }
         }
         outFile
     } catch (_: Exception) {
         null
+    } finally {
+        bmp?.recycle()
     }
 }
 
@@ -1342,6 +1502,8 @@ data class RecordedRepaymentReceipt(
 @Composable
 fun CollectUdhariScreen(
     customer: Customer,
+    settings: AppSettings? = null,
+    onSaveUpiAccounts: ((List<com.example.upi.SavedUpiAccount>) -> Unit)? = null,
     onCancel: () -> Unit,
     onConfirmCollect: (
         amount: BigDecimal,
@@ -1354,6 +1516,31 @@ fun CollectUdhariScreen(
 ) {
     val context = LocalContext.current
     BackHandler { onCancel() }
+
+    val savedUpiAccounts = remember(settings?.upiAccountsJson, settings?.shopUpiId, settings?.shopName) {
+        com.example.upi.UpiQrLogic.resolveEffectiveAccounts(
+            upiAccountsJson = settings?.upiAccountsJson,
+            legacyShopUpiId = settings?.shopUpiId,
+            shopName = settings?.shopName
+        )
+    }
+    var deviceDefaultUpiId by remember(context, savedUpiAccounts) {
+        mutableStateOf(com.example.upi.UpiDevicePrefs.getDefaultUpiAccountId(context))
+    }
+    var collectUpiOverrideId by remember { mutableStateOf<String?>(null) }
+    var showCollectUpiPicker by remember { mutableStateOf(false) }
+    var collectUpiPickerIsDefault by remember { mutableStateOf(false) }
+    var openCollectQrAfterPick by remember { mutableStateOf(false) }
+    var showCollectAddUpiForm by remember { mutableStateOf(false) }
+    var showCollectScanToPayQr by remember { mutableStateOf(false) }
+
+    val collectUpiResolution = remember(savedUpiAccounts, deviceDefaultUpiId) {
+        com.example.upi.UpiQrLogic.resolveDeviceActiveUpiAccount(savedUpiAccounts, deviceDefaultUpiId)
+    }
+    val activeCollectUpiAccount = remember(savedUpiAccounts, collectUpiOverrideId, collectUpiResolution) {
+        val override = collectUpiOverrideId?.let { id -> savedUpiAccounts.firstOrNull { it.id == id } }
+        override ?: (collectUpiResolution as? com.example.upi.ActiveUpiResolution.Ready)?.account
+    }
 
     val outstanding = customer.totalUdhari.max(BigDecimal.ZERO)
     val halfAmount = remember(outstanding) {
@@ -1388,6 +1575,7 @@ fun CollectUdhariScreen(
     val dateLabelFmt = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
     val timeLabelFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1559,6 +1747,7 @@ fun CollectUdhariScreen(
                                 }
                             },
                             singleLine = true,
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             textStyle = TextStyle(
                                 fontSize = 28.sp,
@@ -1676,6 +1865,31 @@ fun CollectUdhariScreen(
                     selectedIndex = paymentModes.indexOf(selectedMode).coerceAtLeast(0),
                     onSelect = { idx -> selectedMode = paymentModes[idx] }
                 )
+
+                if (selectedMode == "UPI") {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    com.example.ui.upi.OnlineUpiPaymentSection(
+                        accounts = savedUpiAccounts,
+                        selectedAccount = activeCollectUpiAccount,
+                        needsDeviceDefaultSelection = collectUpiResolution is com.example.upi.ActiveUpiResolution.NeedsDeviceDefaultSelection && collectUpiOverrideId == null,
+                        amount = parsedAmount,
+                        onChangeUpiClick = {
+                            collectUpiPickerIsDefault = collectUpiResolution is com.example.upi.ActiveUpiResolution.NeedsDeviceDefaultSelection && collectUpiOverrideId == null
+                            openCollectQrAfterPick = false
+                            showCollectUpiPicker = true
+                        },
+                        onAddUpiClick = { showCollectAddUpiForm = true },
+                        onShowQrClick = {
+                            if (activeCollectUpiAccount == null && savedUpiAccounts.isNotEmpty()) {
+                                collectUpiPickerIsDefault = true
+                                openCollectQrAfterPick = true
+                                showCollectUpiPicker = true
+                            } else {
+                                showCollectScanToPayQr = true
+                            }
+                        }
+                    )
+                }
             }
 
             // DATE & TIME
@@ -1820,6 +2034,7 @@ fun CollectUdhariScreen(
                             value = noteInput,
                             onValueChange = { noteInput = it },
                             singleLine = true,
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
                             textStyle = TextStyle(
                                 fontSize = 15.sp,
                                 color = KhataNavyText
@@ -1969,31 +2184,146 @@ fun CollectUdhariScreen(
                     modifier = Modifier.weight(1f)
                 )
 
-                KwPrimaryButton(
-                    text = "${tr("Collect", "वसूलें")} ${CurrencyUtils.formatInr(parsedAmount)}",
-                    enabled = parsedAmount > BigDecimal.ZERO,
-                    strongHaptic = true,
-                    onClick = {
-                        if (parsedAmount > BigDecimal.ZERO) {
-                            val promiseMillis = if (balanceAfter > BigDecimal.ZERO && setPromiseForRest) {
-                                customPromiseMillis
-                            } else null
-                            onConfirmCollect(
-                                parsedAmount,
-                                selectedMode,
-                                selectedDateMillis,
-                                noteInput.trim(),
-                                promiseMillis,
-                                sendWhatsappReceipt
-                            )
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1.4f)
-                        .testTag("collect_udhari_submit_btn")
-                )
+                val triggerCollectConfirm: () -> Unit = {
+                    if (parsedAmount > BigDecimal.ZERO) {
+                        val promiseMillis = if (balanceAfter > BigDecimal.ZERO && setPromiseForRest) {
+                            customPromiseMillis
+                        } else null
+                        onConfirmCollect(
+                            parsedAmount,
+                            selectedMode,
+                            selectedDateMillis,
+                            noteInput.trim(),
+                            promiseMillis,
+                            sendWhatsappReceipt
+                        )
+                    }
+                }
+
+                if (selectedMode == "UPI") {
+                    KwSecondaryButton(
+                        text = "${tr("Collect", "वसूलें")} ${CurrencyUtils.formatInr(parsedAmount)}",
+                        enabled = parsedAmount > BigDecimal.ZERO,
+                        onClick = triggerCollectConfirm,
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .testTag("collect_udhari_submit_btn")
+                    )
+                } else {
+                    KwPrimaryButton(
+                        text = "${tr("Collect", "वसूलें")} ${CurrencyUtils.formatInr(parsedAmount)}",
+                        enabled = parsedAmount > BigDecimal.ZERO,
+                        strongHaptic = true,
+                        onClick = triggerCollectConfirm,
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .testTag("collect_udhari_submit_btn")
+                    )
+                }
             }
         }
+    }
+
+    if (showCollectUpiPicker && savedUpiAccounts.isNotEmpty()) {
+        com.example.ui.upi.SelectUpiAccountSheet(
+            accounts = savedUpiAccounts,
+            selectedAccountId = activeCollectUpiAccount?.id,
+            deviceDefaultId = deviceDefaultUpiId,
+            isSettingDeviceDefault = collectUpiPickerIsDefault,
+            onSelect = { picked ->
+                if (collectUpiPickerIsDefault) {
+                    com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, picked.id)
+                    deviceDefaultUpiId = picked.id
+                }
+                collectUpiOverrideId = picked.id
+                showCollectUpiPicker = false
+                if (openCollectQrAfterPick) {
+                    openCollectQrAfterPick = false
+                    showCollectScanToPayQr = true
+                }
+            },
+            onAddNewUpiId = {
+                showCollectUpiPicker = false
+                openCollectQrAfterPick = false
+                showCollectAddUpiForm = true
+            },
+            onDismiss = {
+                showCollectUpiPicker = false
+                openCollectQrAfterPick = false
+            }
+        )
+    }
+
+    if (showCollectAddUpiForm) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showCollectAddUpiForm = false },
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            com.example.ui.upi.AddOrEditUpiIdScreen(
+                existingAccounts = savedUpiAccounts,
+                editingAccount = null,
+                isCurrentlyDefault = false,
+                defaultPayeeNameHint = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+                onSave = { label, upiId, payeeName, makeDefault ->
+                    val result = com.example.upi.UpiQrLogic.saveUpiAccount(
+                        accounts = savedUpiAccounts,
+                        currentDefaultId = deviceDefaultUpiId,
+                        editingId = null,
+                        label = label,
+                        upiId = upiId,
+                        payeeName = payeeName,
+                        makeDefault = makeDefault,
+                        nowMillis = System.currentTimeMillis(),
+                        newId = "upi_${java.util.UUID.randomUUID().toString().take(8)}"
+                    )
+                    com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, result.deviceDefaultId)
+                    deviceDefaultUpiId = result.deviceDefaultId
+                    collectUpiOverrideId = result.affectedAccount?.id
+                    onSaveUpiAccounts?.invoke(result.accounts)
+                    showCollectAddUpiForm = false
+                },
+                onBack = { showCollectAddUpiForm = false }
+            )
+        }
+    }
+
+    if (showCollectScanToPayQr) {
+        com.example.ui.upi.ScanToPayQrScreen(
+            subtitle = "Collect payment · ${customer.name}",
+            amount = parsedAmount,
+            accounts = savedUpiAccounts,
+            initialAccountId = activeCollectUpiAccount?.id,
+            defaultPayeeNameHint = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store",
+            onSaveAccounts = { updatedAccounts, newDefaultId ->
+                com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, newDefaultId)
+                deviceDefaultUpiId = newDefaultId
+                onSaveUpiAccounts?.invoke(updatedAccounts)
+            },
+            onPaymentReceived = {
+                showCollectScanToPayQr = false
+                if (parsedAmount > BigDecimal.ZERO) {
+                    val promiseMillis = if (balanceAfter > BigDecimal.ZERO && setPromiseForRest) {
+                        customPromiseMillis
+                    } else null
+                    onConfirmCollect(
+                        parsedAmount,
+                        "UPI",
+                        selectedDateMillis,
+                        noteInput.trim(),
+                        promiseMillis,
+                        sendWhatsappReceipt
+                    )
+                }
+            },
+            onDismiss = {
+                // Leaving without pressing Payment received saves NOTHING!
+                showCollectScanToPayQr = false
+            }
+        )
+    }
     }
 }
 

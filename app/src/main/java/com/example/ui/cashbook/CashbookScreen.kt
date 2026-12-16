@@ -29,9 +29,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -143,15 +145,27 @@ internal object CashbookManualPrefs {
     private const val KEY_ENTRIES = "manual_cashbook_entries_json"
     private const val KEY_OPENING_CASH = "default_opening_cash"
 
-    fun loadOpeningCash(context: Context): BigDecimal {
+    fun loadOpeningCash(context: Context, dayStartMillis: Long? = null): BigDecimal {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_OPENING_CASH, "4200") ?: "4200"
-        return raw.toBigDecimalOrNull() ?: BigDecimal("4200")
+        if (dayStartMillis != null) {
+            val dayRaw = prefs.getString("opening_cash_$dayStartMillis", null)
+            if (dayRaw != null) {
+                return dayRaw.toBigDecimalOrNull() ?: BigDecimal.ZERO
+            }
+        }
+        val raw = prefs.getString(KEY_OPENING_CASH, "0") ?: "0"
+        return raw.toBigDecimalOrNull() ?: BigDecimal.ZERO
     }
 
-    fun saveOpeningCash(context: Context, amount: BigDecimal) {
+    fun saveOpeningCash(context: Context, amount: BigDecimal, dayStartMillis: Long? = null) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_OPENING_CASH, amount.toPlainString()).apply()
+        val editor = prefs.edit()
+        if (dayStartMillis != null) {
+            editor.putString("opening_cash_$dayStartMillis", amount.toPlainString())
+        } else {
+            editor.putString(KEY_OPENING_CASH, amount.toPlainString())
+        }
+        editor.apply()
     }
 
     fun loadManualEntries(context: Context): List<CashbookEntry> {
@@ -226,7 +240,15 @@ fun CashbookScreen(
     val dayMs = 24L * 60L * 60L * 1000L
     val todayStart = remember { ShopAnalytics.getStartOfTodayMillis(System.currentTimeMillis()) }
     var selectedDayStart by remember { mutableLongStateOf(todayStart) }
-    val selectedDayEnd = selectedDayStart + dayMs - 1L
+    val selectedDayEnd = remember(selectedDayStart) {
+        java.util.Calendar.getInstance().apply {
+            timeInMillis = selectedDayStart
+            set(java.util.Calendar.HOUR_OF_DAY, 23)
+            set(java.util.Calendar.MINUTE, 59)
+            set(java.util.Calendar.SECOND, 59)
+            set(java.util.Calendar.MILLISECOND, 999)
+        }.timeInMillis
+    }
 
     var selectedFilter by remember { mutableStateOf(CashbookFilter.ALL) }
     var manualRefreshTick by remember { mutableIntStateOf(0) }
@@ -237,8 +259,8 @@ fun CashbookScreen(
     var showEditOpeningDialog by remember { mutableStateOf(false) }
     var activeSubScreen by remember { mutableStateOf<String?>(null) } // "CLOSE_DAY", "DAY_CLOSED", "EXPENSE_CATEGORIES"
 
-    val baseOpeningCash = remember(manualRefreshTick) {
-        CashbookManualPrefs.loadOpeningCash(context)
+    val baseOpeningCash = remember(manualRefreshTick, selectedDayStart) {
+        CashbookManualPrefs.loadOpeningCash(context, selectedDayStart)
     }
 
     val manualEntries = remember(manualRefreshTick) {
@@ -254,18 +276,20 @@ fun CashbookScreen(
         list.addAll(manualEntries)
 
         // Auto Sale Cash Received (consolidated per bill, physical cash only)
+        val globalBillNoMap = com.example.model.buildConsolidatedBillNoMap(sales)
         val groupedCashBills = com.example.model.groupSalesIntoBills(
             sales.filter {
                 !it.isDeleted &&
                     it.billStatus != "CANCELLED" &&
-                    !it.paymentMode.equals("UPI", ignoreCase = true) &&
-                    !it.paymentMode.equals("BANK", ignoreCase = true)
+                    !com.example.reports.ReportsDataEngine.isNonPhysicalCashMode(it.paymentMode)
             },
             descending = false
         )
         groupedCashBills.filter { it.paidAmount > BigDecimal.ZERO }.forEach { bill ->
             val customerName = customerMap[bill.customerId] ?: "Walk-in"
-            val shortBillNo = bill.billNumber.ifBlank { (bill.date % 10000).toString().padStart(4, '0') }
+            val shortBillNo = bill.primarySale.billNumber.ifBlank {
+                globalBillNoMap[bill.id] ?: bill.billNumber.ifBlank { (bill.date % 10000).toString().padStart(4, '0') }
+            }
             list.add(
                 CashbookEntry(
                     id = "sale_${bill.id}",
@@ -281,13 +305,12 @@ fun CashbookScreen(
             )
         }
 
-        // Auto Customer Udhari Repayments (physical cash only)
+        // Auto Customer Udhari Repayments (physical cash only; exclude synthetic non-cash cancelled-bill credits)
         payments.filter {
             !it.isDeleted &&
                 it.amount > BigDecimal.ZERO &&
-                !it.paymentMode.equals("UPI", ignoreCase = true) &&
-                !it.paymentMode.equals("BANK", ignoreCase = true) &&
-                !it.note.contains("UPI", ignoreCase = true)
+                !it.note.startsWith("Credit from cancelled Bill", ignoreCase = true) &&
+                !com.example.reports.ReportsDataEngine.isNonPhysicalCashMode(it.paymentMode, it.note)
         }.forEach { p ->
             val customerName = customerMap[p.customerId] ?: "Customer"
             list.add(
@@ -305,8 +328,12 @@ fun CashbookScreen(
             )
         }
 
-        // Purchase Invoice Cash Paid (exclude deleted invoices)
-        invoices.filter { !it.isDeleted && it.paidAmount > BigDecimal.ZERO }.forEach { inv ->
+        // Purchase Invoice Cash Paid (physical cash only; UPI/Bank invoices are tracked in upiBankToday)
+        invoices.filter {
+            !it.isDeleted &&
+                it.paidAmount > BigDecimal.ZERO &&
+                !com.example.reports.ReportsDataEngine.isNonPhysicalCashMode(null, it.notes)
+        }.forEach { inv ->
             list.add(
                 CashbookEntry(
                     id = "inv_${inv.id}",
@@ -322,19 +349,18 @@ fun CashbookScreen(
             )
         }
 
-        // Direct Supplier Payments (physical cash only, exclude deleted)
+        // Direct Supplier Payments (Physical cash only — UPI/Bank/Cheque are excluded from physical drawer)
         supplierPayments.filter {
             !it.isDeleted &&
                 it.amount > BigDecimal.ZERO &&
-                !it.paymentMode.contains("UPI", ignoreCase = true) &&
-                !it.paymentMode.contains("BANK", ignoreCase = true)
+                !com.example.reports.ReportsDataEngine.isNonPhysicalCashMode(it.paymentMode, it.note)
         }.forEach { sp ->
             list.add(
                 CashbookEntry(
                     id = "sp_${sp.id}",
                     date = sp.date,
                     title = "Supplier · ${sp.wholesalerName}",
-                    subtitle = "Part payment · ${timeFormat.format(Date(sp.date))}",
+                    subtitle = "Cash · ${timeFormat.format(Date(sp.date))}",
                     amount = sp.amount,
                     isCashIn = false,
                     tag = "SUPPLIER PAYMENT",
@@ -361,30 +387,35 @@ fun CashbookScreen(
         baseOpeningCash.add(dayCashIn).subtract(dayCashOut)
     }
 
-    val upiBankToday = remember(sales, payments, supplierPayments, selectedDayStart, selectedDayEnd) {
+    val upiBankToday = remember(sales, payments, invoices, supplierPayments, selectedDayStart, selectedDayEnd) {
         val upiSalesIn = sales.filter {
             !it.isDeleted &&
                 it.billStatus != "CANCELLED" &&
                 it.date in selectedDayStart..selectedDayEnd &&
-                (it.paymentMode.equals("UPI", ignoreCase = true) || it.paymentMode.equals("BANK", ignoreCase = true))
+                com.example.reports.ReportsDataEngine.isUpiOrBankMode(it.paymentMode)
         }.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.paidAmount) }
 
         val upiPaymentsIn = payments.filter {
             !it.isDeleted &&
+                !it.note.startsWith("Credit from cancelled Bill", ignoreCase = true) &&
                 it.date in selectedDayStart..selectedDayEnd &&
-                (it.paymentMode.equals("UPI", ignoreCase = true) ||
-                    it.paymentMode.equals("BANK", ignoreCase = true) ||
-                    it.note.contains("UPI", ignoreCase = true))
+                com.example.reports.ReportsDataEngine.isUpiOrBankMode(it.paymentMode, it.note)
         }.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.amount) }
+
+        val upiInvoicesOut = invoices.filter {
+            !it.isDeleted &&
+                it.paidAmount > BigDecimal.ZERO &&
+                it.date in selectedDayStart..selectedDayEnd &&
+                com.example.reports.ReportsDataEngine.isUpiOrBankMode(null, it.notes)
+        }.fold(BigDecimal.ZERO) { acc, inv -> acc.add(inv.paidAmount) }
 
         val upiSupplierOut = supplierPayments.filter {
             !it.isDeleted &&
                 it.date in selectedDayStart..selectedDayEnd &&
-                (it.paymentMode.contains("UPI", ignoreCase = true) ||
-                    it.paymentMode.contains("BANK", ignoreCase = true))
+                com.example.reports.ReportsDataEngine.isUpiOrBankMode(it.paymentMode, it.note)
         }.fold(BigDecimal.ZERO) { acc, sp -> acc.add(sp.amount) }
 
-        upiSalesIn.add(upiPaymentsIn).subtract(upiSupplierOut)
+        upiSalesIn.add(upiPaymentsIn).subtract(upiInvoicesOut).subtract(upiSupplierOut)
     }
 
     val filteredEntries = remember(dayEntries, selectedFilter) {
@@ -399,7 +430,7 @@ fun CashbookScreen(
     val headerDateLabel = remember(selectedDayStart, todayStart) {
         val fmt = SimpleDateFormat("d MMM yyyy", Locale.ENGLISH)
         val datePart = fmt.format(Date(selectedDayStart))
-        val diffDays = ((todayStart - selectedDayStart) / dayMs).toInt()
+        val diffDays = ShopAnalytics.calendarDaysBetween(selectedDayStart, todayStart)
         when (diffDays) {
             0 -> "Today · $datePart"
             1 -> "Yesterday · $datePart"
@@ -431,8 +462,11 @@ fun CashbookScreen(
         dayBills.fold(BigDecimal.ZERO) { acc, b -> acc.add(b.udhariAmount) }
     }
     val dayCollectionsReceived = remember(payments, selectedDayStart, selectedDayEnd) {
-        payments.filter { !it.isDeleted && it.date in selectedDayStart..selectedDayEnd }
-            .fold(BigDecimal.ZERO) { acc, p -> acc.add(p.amount) }
+        payments.filter {
+            !it.isDeleted &&
+                !it.note.startsWith("Credit from cancelled Bill", ignoreCase = true) &&
+                it.date in selectedDayStart..selectedDayEnd
+        }.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.amount) }
     }
 
     val monthStartMillis = remember {
@@ -467,7 +501,19 @@ fun CashbookScreen(
                 onDayClosed = { record, carryForward ->
                     ExpenseCategoryStore.saveClosedDay(context, record)
                     if (carryForward) {
-                        CashbookManualPrefs.saveOpeningCash(context, record.countedCash)
+                        val nextDayStart = java.util.Calendar.getInstance().apply {
+                            timeInMillis = selectedDayStart
+                            add(java.util.Calendar.DAY_OF_MONTH, 1)
+                            set(java.util.Calendar.HOUR_OF_DAY, 0)
+                            set(java.util.Calendar.MINUTE, 0)
+                            set(java.util.Calendar.SECOND, 0)
+                            set(java.util.Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                        CashbookManualPrefs.saveOpeningCash(
+                            context = context,
+                            amount = record.countedCash,
+                            dayStartMillis = nextDayStart
+                        )
                     }
                     manualRefreshTick++
                     activeSubScreen = "DAY_CLOSED"
@@ -494,7 +540,7 @@ fun CashbookScreen(
                 collectionsReceived = dayCollectionsReceived,
                 upiReceived = upiBankToday
             )
-            val isAdmin = currentUser?.role == com.example.model.Role.ADMINISTRATOR || currentUser == null
+            val isAdmin = currentUser?.role == com.example.model.Role.ADMINISTRATOR
             DayClosedSummaryScreen(
                 record = record,
                 isAdmin = isAdmin,
@@ -658,9 +704,11 @@ fun CashbookScreen(
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, reportText)
                             }
-                            try {
-                                context.startActivity(Intent.createChooser(shareIntent, "Export Cashbook"))
-                            } catch (_: Exception) {}
+                            com.example.util.safeStartActivity(
+                                context,
+                                Intent.createChooser(shareIntent, "Export Cashbook"),
+                                "No app found to export cashbook"
+                            )
                         },
                         shape = RoundedCornerShape(13.dp),
                         color = FlatDarkCard,
@@ -703,7 +751,16 @@ fun CashbookScreen(
                             modifier = Modifier
                                 .size(24.dp)
                                 .clip(CircleShape)
-                                .clickable { selectedDayStart -= dayMs }
+                                .clickable {
+                                    selectedDayStart = java.util.Calendar.getInstance().apply {
+                                        timeInMillis = selectedDayStart
+                                        add(java.util.Calendar.DAY_OF_MONTH, -1)
+                                        set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                        set(java.util.Calendar.MINUTE, 0)
+                                        set(java.util.Calendar.SECOND, 0)
+                                        set(java.util.Calendar.MILLISECOND, 0)
+                                    }.timeInMillis
+                                }
                                 .testTag("cashbook_prev_day_btn")
                         )
 
@@ -726,8 +783,16 @@ fun CashbookScreen(
                                 .size(24.dp)
                                 .clip(CircleShape)
                                 .clickable(enabled = canGoForward) {
-                                    if (selectedDayStart + dayMs <= todayStart) {
-                                        selectedDayStart += dayMs
+                                    val nextDay = java.util.Calendar.getInstance().apply {
+                                        timeInMillis = selectedDayStart
+                                        add(java.util.Calendar.DAY_OF_MONTH, 1)
+                                        set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                        set(java.util.Calendar.MINUTE, 0)
+                                        set(java.util.Calendar.SECOND, 0)
+                                        set(java.util.Calendar.MILLISECOND, 0)
+                                    }.timeInMillis
+                                    if (nextDay <= todayStart) {
+                                        selectedDayStart = nextDay
                                     }
                                 }
                                 .testTag("cashbook_next_day_btn")
@@ -1100,14 +1165,38 @@ fun CashbookScreen(
     }
 
     if (showDatePicker) {
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDayStart)
+        val initialUtcMillis = remember(selectedDayStart) {
+            val localCal = java.util.Calendar.getInstance().apply { timeInMillis = selectedDayStart }
+            java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(
+                    localCal.get(java.util.Calendar.YEAR),
+                    localCal.get(java.util.Calendar.MONTH),
+                    localCal.get(java.util.Calendar.DAY_OF_MONTH),
+                    0, 0, 0
+                )
+            }.timeInMillis
+        }
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        pickerState.selectedDateMillis?.let { picked ->
-                            selectedDayStart = ShopAnalytics.getStartOfTodayMillis(picked)
+                        pickerState.selectedDateMillis?.let { pickedUtc ->
+                            val utcCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                                timeInMillis = pickedUtc
+                            }
+                            val localStart = java.util.Calendar.getInstance().apply {
+                                set(
+                                    utcCal.get(java.util.Calendar.YEAR),
+                                    utcCal.get(java.util.Calendar.MONTH),
+                                    utcCal.get(java.util.Calendar.DAY_OF_MONTH),
+                                    0, 0, 0
+                                )
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }.timeInMillis
+                            selectedDayStart = localStart.coerceAtMost(todayStart)
                         }
                         showDatePicker = false
                     }
@@ -1236,7 +1325,11 @@ private fun CashbookEntryRow(entry: CashbookEntry) {
                     }
                 }
                 Text(
-                    text = entry.subtitle,
+                    text = if (!entry.receiptUri.isNullOrBlank()) {
+                        "${entry.subtitle} · Receipt"
+                    } else {
+                        entry.subtitle
+                    },
                     fontSize = 12.5.sp,
                     color = FlatTextSecondary,
                     maxLines = 1,
@@ -1271,7 +1364,7 @@ private fun AddCashEntryDialog(
     ) -> Unit
 ) {
     var isCashIn by remember { mutableStateOf(initialIsCashIn) }
-    var amountInput by remember { mutableStateOf("500") }
+    var amountInput by remember { mutableStateOf("") }
 
     val context = LocalContext.current
     val cashOutCategories = remember {
@@ -1296,6 +1389,12 @@ private fun AddCashEntryDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             attachedReceiptUri = uri
         }
     }
@@ -1325,11 +1424,16 @@ private fun AddCashEntryDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 20.dp),
             shape = RoundedCornerShape(24.dp),
             color = FlatDarkCard,

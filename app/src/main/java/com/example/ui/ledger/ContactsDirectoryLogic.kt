@@ -80,15 +80,14 @@ fun contactAlphaHeaderForName(name: String): String {
 }
 
 /**
- * Formats the plain directory subtitle: `"S/o father · village"` (no amounts, no status pills).
+ * Formats the plain directory subtitle: `"S/o father · village"` (respecting W/o, D/o, C/o prefixes and title-casing).
  */
 fun formatContactDirectorySubLine(customer: Customer): String {
     val parts = mutableListOf<String>()
-    val father = customer.fatherName.trim()
-    val village = customer.village.trim()
-    if (father.isNotEmpty()) {
-        val prefixed = if (father.startsWith("S/o", ignoreCase = true)) father else "S/o $father"
-        parts.add(prefixed)
+    val relation = com.example.ui.components.formatRelationName(customer.fatherName)
+    val village = com.example.ui.components.normalizeDisplayName(customer.village)
+    if (relation.isNotEmpty()) {
+        parts.add(relation)
     }
     if (village.isNotEmpty()) {
         parts.add(village)

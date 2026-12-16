@@ -21,12 +21,14 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     object Purchases : Screen("purchases", "Supplier ledger", Icons.Default.LocalShipping)
     object DailyRates : Screen("daily_rates", "Today's rates", Icons.Default.LocalOffer)
     object Reports : Screen("reports", "Reports", Icons.Default.Assessment)
+    object AllReports : Screen("all_reports", "All reports", Icons.Default.Assessment)
     object Cashbook : Screen("cashbook", "Cashbook")
     object Bills : Screen("bills", "Bills")
     object Inventory : Screen("inventory", "Inventory")
     object Collections : Screen("collections", "Collections")
     object StaffManagement : Screen("staff_management", "Staff & Devices")
     object Setup : Screen("setup", "Staff setup")
+    object QuickQr : Screen("quick_qr", "QR Code")
     object CustomerDetail : Screen("customer_detail/{customerId}", "Customer ledger") {
         fun createRoute(customerId: String) = "customer_detail/$customerId"
     }

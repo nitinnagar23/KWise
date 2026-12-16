@@ -8,23 +8,26 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Backspace
@@ -33,7 +36,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +52,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.CattleFeedRepository
@@ -59,8 +63,12 @@ import com.example.util.BiometricAuthManager
 import com.example.util.SecurityUtils
 import com.example.util.findFragmentActivity
 import com.example.util.tr
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 internal val LoginBrandGreen: Color get() = kw(0xFF0E6F43)
@@ -71,6 +79,7 @@ internal val LoginSubtleText: Color get() = kw(0xFF525866)
 internal val LoginCardBorder: Color get() = kw(0xFFE2E8F0)
 internal val LoginNavyAvatarBg: Color get() = Color(0xFF14305E)
 internal val LoginSoftBadgeBg: Color get() = kw(0xFFE8ECF4)
+
 @Composable
 internal fun PinUnlockFullScreen(
     repository: CattleFeedRepository,
@@ -85,8 +94,9 @@ internal fun PinUnlockFullScreen(
 
     BackHandler { onDismiss() }
 
-    var selectedUser by remember(users) {
-        mutableStateOf(users.firstOrNull { !it.isDeleted } ?: users.firstOrNull())
+    val activeSelectableUsers = remember(users) { users.filter { !it.isDeleted && it.isActive } }
+    var selectedUser by remember(activeSelectableUsers) {
+        mutableStateOf(activeSelectableUsers.firstOrNull())
     }
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
@@ -120,75 +130,104 @@ internal fun PinUnlockFullScreen(
         "Use Fingerprint or Face Unlock to open your shop register",
         "अपना दुकान रजिस्टर खोलने के लिए फिंगरप्रिंट या फेस अनलॉक का उपयोग करें"
     )
+    val deactivatedUserMsg = tr(
+        "This account is deactivated. Contact your shop admin.",
+        "यह खाता निष्क्रिय है। कृपया दुकान एडमिन से संपर्क करें।"
+    )
 
     fun verifyPinNow(enteredPin: String) {
         if (isVerifying || enteredPin.length < 4) return
         isVerifying = true
         scope.launch {
-            val activeUsers = repository.getActiveUsersList()
-            val primaryTarget = selectedUser ?: activeUsers.firstOrNull()
-            val deviceLockoutKey = "device_pin_unlock"
-            val userLockoutKey = primaryTarget?.id ?: deviceLockoutKey
-
-            if (SecurityUtils.isPinLockedOut(deviceLockoutKey) || SecurityUtils.isPinLockedOut(userLockoutKey)) {
-                val remSec = maxOf(
-                    SecurityUtils.getRemainingLockoutSeconds(deviceLockoutKey),
-                    SecurityUtils.getRemainingLockoutSeconds(userLockoutKey)
-                )
-                pinError = String.format(Locale.getDefault(), lockedMsgTemplate, remSec)
-                pinInput = ""
-                isVerifying = false
-                return@launch
-            }
-
-            // P-4 & S-3: Offload 120,000-iteration PBKDF2 to Dispatchers.Default and verify against the selected user
-            val matchedUser: User? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                val target = primaryTarget
-                if (target != null && target.pinHash.isNotBlank() && SecurityUtils.verifyPin(enteredPin, target.pinHash)) {
-                    target
-                } else {
-                    null
+            try {
+                val activeUsers = repository.getActiveUsersList().filter { !it.isDeleted && it.isActive }
+                val primaryTarget = selectedUser?.let { sel -> activeUsers.firstOrNull { it.id == sel.id } }
+                    ?: activeUsers.firstOrNull()
+                if (primaryTarget == null) {
+                    pinError = deactivatedUserMsg
+                    pinInput = ""
+                    return@launch
                 }
-            }
+                val deviceLockoutKey = "device_pin_unlock"
+                val userLockoutKey = primaryTarget.id
 
-            if (matchedUser != null) {
-                SecurityUtils.resetLockout(deviceLockoutKey, context)
-                SecurityUtils.resetLockout(userLockoutKey, context)
-                SecurityUtils.resetLockout(matchedUser.id, context)
-                repository.setActiveUser(matchedUser.id)
-                pinInput = ""
-                isVerifying = false
-                onUnlockSuccess()
-            } else {
-                val deviceRes = SecurityUtils.recordFailedPinAttempt(
-                    userId = deviceLockoutKey,
-                    context = context
-                )
-                val userRes = if (userLockoutKey != deviceLockoutKey) {
-                    SecurityUtils.recordFailedPinAttempt(
-                        userId = userLockoutKey,
+                if (SecurityUtils.isPinLockedOut(deviceLockoutKey) || SecurityUtils.isPinLockedOut(userLockoutKey)) {
+                    val remSec = maxOf(
+                        SecurityUtils.getRemainingLockoutSeconds(deviceLockoutKey),
+                        SecurityUtils.getRemainingLockoutSeconds(userLockoutKey)
+                    )
+                    pinError = runCatching {
+                        String.format(Locale.getDefault(), lockedMsgTemplate, remSec)
+                    }.getOrElse { "Locked for ${remSec}s." }
+                    pinInput = ""
+                    return@launch
+                }
+
+                // Offload 120,000-iteration PBKDF2 to Dispatchers.Default
+                val matchedUser: User? = withContext(Dispatchers.Default) {
+                    if (primaryTarget.isActive && !primaryTarget.isDeleted &&
+                        primaryTarget.pinHash.isNotBlank() &&
+                        SecurityUtils.verifyPin(enteredPin, primaryTarget.pinHash)
+                    ) {
+                        primaryTarget
+                    } else {
+                        null
+                    }
+                }
+
+                if (matchedUser != null) {
+                    withContext(Dispatchers.IO + NonCancellable) {
+                        SecurityUtils.resetLockout(deviceLockoutKey, context)
+                        SecurityUtils.resetLockout(userLockoutKey, context)
+                        SecurityUtils.resetLockout(matchedUser.id, context)
+                        repository.setActiveUser(matchedUser.id)
+                    }
+                    isVerifying = false
+                    onUnlockSuccess()
+                    return@launch
+                } else {
+                    val deviceRes = SecurityUtils.recordFailedPinAttempt(
+                        userId = deviceLockoutKey,
                         context = context
                     )
-                } else {
-                    deviceRes
+                    val userRes = if (userLockoutKey != deviceLockoutKey) {
+                        SecurityUtils.recordFailedPinAttempt(
+                            userId = userLockoutKey,
+                            context = context
+                        )
+                    } else {
+                        deviceRes
+                    }
+                    val locked = deviceRes.isLockedOut || userRes.isLockedOut
+                    val remSec = maxOf(deviceRes.remainingLockoutSeconds, userRes.remainingLockoutSeconds)
+                    pinError = if (locked) {
+                        runCatching {
+                            String.format(Locale.getDefault(), lockedMsgTemplate, remSec)
+                        }.getOrElse { "Locked for ${remSec}s." }
+                    } else {
+                        incorrectPinMsg
+                    }
+                    delay(180L)
+                    pinInput = ""
                 }
-                val locked = deviceRes.isLockedOut || userRes.isLockedOut
-                val remSec = maxOf(deviceRes.remainingLockoutSeconds, userRes.remainingLockoutSeconds)
-                pinError = if (locked) {
-                    String.format(Locale.getDefault(), lockedMsgTemplate, remSec)
-                } else {
-                    incorrectPinMsg
-                }
-                delay(180L)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                pinError = incorrectPinMsg
                 pinInput = ""
+            } finally {
                 isVerifying = false
             }
         }
     }
 
-    LaunchedEffect(pinInput) {
-        if (pinInput.length == 4) {
-            verifyPinNow(pinInput)
+    fun onDigitTapped(digit: String) {
+        if (isVerifying || pinInput.length >= 4) return
+        pinError = null
+        val updated = pinInput + digit
+        pinInput = updated
+        if (updated.length == 4) {
+            verifyPinNow(updated)
         }
     }
 
@@ -205,14 +244,22 @@ internal fun PinUnlockFullScreen(
                     )
                 )
             )
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
         // Hidden BasicTextField to maintain compatibility with any test targeting "offline_pin_input"
         BasicTextField(
             value = pinInput,
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(com.example.ui.theme.KwPrimary),
             onValueChange = { input ->
-                val digits = input.filter { it.isDigit() }.take(4)
-                pinInput = digits
-                pinError = null
+                if (!isVerifying) {
+                    val digits = input.filter { it.isDigit() }.take(4)
+                    pinInput = digits
+                    pinError = null
+                    if (digits.length == 4) {
+                        verifyPinNow(digits)
+                    }
+                }
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
             modifier = Modifier
@@ -221,306 +268,363 @@ internal fun PinUnlockFullScreen(
                 .testTag("offline_pin_input")
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Top Row with optional Back button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .testTag("pin_unlock_back_btn"),
-                    shape = RoundedCornerShape(12.dp),
-                    color = KwSurface,
-                    border = BorderStroke(1.dp, LoginCardBorder)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = LoginNavyText,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val compactHeight = maxHeight < 640.dp
+            val mediumHeight = maxHeight < 720.dp
+            val keySize: Dp = when {
+                compactHeight -> 56.dp
+                mediumHeight -> 64.dp
+                else -> 70.dp
             }
+            val rowGap: Dp = when {
+                compactHeight -> 8.dp
+                mediumHeight -> 12.dp
+                else -> 14.dp
+            }
+            val colGap: Dp = if (maxWidth < 350.dp) 18.dp else 24.dp
+            val avatarSize: Dp = if (compactHeight) 56.dp else 68.dp
+            val keyFontSp = if (compactHeight) 22.sp else 25.sp
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Initials Circle Avatar ("PC")
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(74.dp)
-                    .clip(CircleShape)
-                    .background(kw(0xFFE1E8F0)),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = if (compactHeight) 10.dp else 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = userInitials,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = LoginNavyAvatarBg
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // "Welcome back, Pooja"
-            Text(
-                text = tr("Welcome back, $firstName", "वापसी पर स्वागत है, $firstName"),
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-                color = LoginNavyText,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Role Pill · Shop Name ("Cashier · Grocery Store")
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = LoginSoftBadgeBg
-                ) {
-                    Text(
-                        text = roleLabel,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = LoginNavyText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                    )
-                }
-                Text(
-                    text = "  ·  $resolvedShopName",
-                    fontSize = 13.5.sp,
-                    color = LoginSubtleText,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            val selectableUsers = remember(users) { users.filter { !it.isDeleted } }
-            if (selectableUsers.size > 1) {
-                Spacer(modifier = Modifier.height(12.dp))
+                // 1. Top Row with Back button
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    selectableUsers.take(4).forEach { candidate ->
-                        val isChosen = candidate.id == selectedUser?.id
-                        Surface(
-                            onClick = {
-                                selectedUser = candidate
-                                pinInput = ""
-                                pinError = null
-                            },
-                            shape = RoundedCornerShape(50),
-                            color = if (isChosen) LoginBrandGreen else KwSurface,
-                            border = BorderStroke(1.dp, if (isChosen) LoginBrandGreen else LoginCardBorder)
-                        ) {
-                            Text(
-                                text = candidate.name.ifBlank { "User" },
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isChosen) Color.White else LoginNavyText,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    Surface(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("pin_unlock_back_btn"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = KwSurface,
+                        border = BorderStroke(1.dp, LoginCardBorder)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = LoginNavyText,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(26.dp))
-
-            // 4 PIN Dots Indicator
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                for (i in 0 until 4) {
-                    val isFilled = i < pinInput.length
+                // 2. Center Profile + PIN Dots + Status
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(18.dp)
+                            .size(avatarSize)
                             .clip(CircleShape)
-                            .background(if (isFilled) LoginBrandGreen else Color.Transparent)
-                            .border(
-                                width = 2.dp,
-                                color = LoginBrandGreen,
-                                shape = CircleShape
-                            )
+                            .background(kw(0xFFE1E8F0)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = userInitials,
+                            fontSize = if (compactHeight) 20.sp else 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LoginNavyAvatarBg
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(if (compactHeight) 8.dp else 12.dp))
+
+                    Text(
+                        text = tr("Welcome back, $firstName", "वापसी पर स्वागत है, $firstName"),
+                        fontSize = if (compactHeight) 20.sp else 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LoginNavyText,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
 
-            Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-            // "Enter your 4-digit PIN" or error message
-            Text(
-                text = pinError ?: tr("Enter your 4-digit PIN", "अपना 4-अंकीय पिन दर्ज करें"),
-                fontSize = 13.5.sp,
-                color = if (pinError != null) kw(0xFFDC2626) else LoginSubtleText,
-                fontWeight = if (pinError != null) FontWeight.Bold else FontWeight.SemiBold,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            // 4x3 Circular Numeric Keypad
-            val digitRows = listOf(
-                listOf("1", "2", "3"),
-                listOf("4", "5", "6"),
-                listOf("7", "8", "9")
-            )
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                digitRows.forEach { rowDigits ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = LoginSoftBadgeBg
+                        ) {
+                            Text(
+                                text = roleLabel,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LoginNavyText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = "  ·  $resolvedShopName",
+                            fontSize = 13.sp,
+                            color = LoginSubtleText,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (activeSelectableUsers.size > 1) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            activeSelectableUsers.forEach { candidate ->
+                                val isChosen = candidate.id == selectedUser?.id
+                                Surface(
+                                    onClick = {
+                                        selectedUser = candidate
+                                        pinInput = ""
+                                        pinError = null
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isChosen) LoginBrandGreen else KwSurface,
+                                    border = BorderStroke(1.dp, if (isChosen) LoginBrandGreen else LoginCardBorder)
+                                ) {
+                                    Text(
+                                        text = candidate.name.ifBlank { "User" },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isChosen) Color.White else LoginNavyText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(if (compactHeight) 14.dp else 18.dp))
+
+                    // 4 PIN Dots Indicator
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        rowDigits.forEach { digit ->
+                        for (i in 0 until 4) {
+                            val isFilled = i < pinInput.length
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isFilled) LoginBrandGreen else Color.Transparent)
+                                    .border(
+                                        width = 2.dp,
+                                        color = LoginBrandGreen,
+                                        shape = CircleShape
+                                    )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = when {
+                                isVerifying -> tr("Verifying PIN...", "पिन की जांच हो रही है...")
+                                pinError != null -> pinError!!
+                                else -> tr("Enter your 4-digit PIN", "अपना 4-अंकीय पिन दर्ज करें")
+                            },
+                            fontSize = 13.sp,
+                            color = if (pinError != null) kw(0xFFDC2626) else LoginSubtleText,
+                            fontWeight = if (pinError != null) FontWeight.Bold else FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // 3. Keypad + Footer
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 12.dp)
+                ) {
+                    val digitRows = listOf(
+                        listOf("1", "2", "3"),
+                        listOf("4", "5", "6"),
+                        listOf("7", "8", "9")
+                    )
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(rowGap)
+                    ) {
+                        digitRows.forEach { rowDigits ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(colGap),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                rowDigits.forEach { digit ->
+                                    PinKeypadCircleButton(
+                                        size = keySize,
+                                        onClick = { onDigitTapped(digit) },
+                                        testTag = "pin_key_$digit"
+                                    ) {
+                                        Text(
+                                            text = digit,
+                                            fontSize = keyFontSp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LoginNavyText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom Row: Biometric | 0 | Backspace
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(colGap),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             PinKeypadCircleButton(
+                                size = keySize,
                                 onClick = {
-                                    if (pinInput.length < 4 && !isVerifying) {
-                                        pinError = null
-                                        pinInput += digit
+                                    if (fragmentActivity != null) {
+                                        val deviceLockoutKey = "device_pin_unlock"
+                                        val userLockoutKey = selectedUser?.id ?: deviceLockoutKey
+                                        if (SecurityUtils.isPinLockedOut(deviceLockoutKey) || SecurityUtils.isPinLockedOut(userLockoutKey)) {
+                                            val remSec = maxOf(
+                                                SecurityUtils.getRemainingLockoutSeconds(deviceLockoutKey),
+                                                SecurityUtils.getRemainingLockoutSeconds(userLockoutKey)
+                                            )
+                                            pinError = runCatching {
+                                                String.format(Locale.getDefault(), lockedMsgTemplate, remSec)
+                                            }.getOrElse { "Locked for ${remSec}s." }
+                                        } else {
+                                            BiometricAuthManager.authenticate(
+                                                activity = fragmentActivity,
+                                                title = biometricTitle,
+                                                subtitle = biometricSubtitle,
+                                                onSuccess = {
+                                                    scope.launch {
+                                                        try {
+                                                            val liveActive = repository.getActiveUsersList().filter { !it.isDeleted && it.isActive }
+                                                            val target = selectedUser?.let { sel -> liveActive.firstOrNull { it.id == sel.id } }
+                                                                ?: liveActive.firstOrNull()
+                                                            if (target == null) {
+                                                                pinError = "This account is deactivated. Contact your shop admin."
+                                                                return@launch
+                                                            }
+                                                            if (SecurityUtils.isPinLockedOut(deviceLockoutKey) || SecurityUtils.isPinLockedOut(target.id)) {
+                                                                val remSec = maxOf(
+                                                                    SecurityUtils.getRemainingLockoutSeconds(deviceLockoutKey),
+                                                                    SecurityUtils.getRemainingLockoutSeconds(target.id)
+                                                                )
+                                                                pinError = runCatching {
+                                                                    String.format(Locale.getDefault(), lockedMsgTemplate, remSec)
+                                                                }.getOrElse { "Locked for ${remSec}s." }
+                                                                return@launch
+                                                            }
+                                                            withContext(Dispatchers.IO + NonCancellable) {
+                                                                repository.setActiveUser(target.id)
+                                                            }
+                                                            onUnlockSuccess()
+                                                        } catch (_: Throwable) {}
+                                                    }
+                                                },
+                                                onError = { err ->
+                                                    pinError = err
+                                                }
+                                            )
+                                        }
                                     }
                                 },
-                                testTag = "pin_key_$digit"
+                                testTag = "biometric_unlock_btn"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Fingerprint,
+                                    contentDescription = "Biometric Unlock",
+                                    tint = LoginBrandGreen,
+                                    modifier = Modifier.size(if (compactHeight) 24.dp else 28.dp)
+                                )
+                            }
+
+                            PinKeypadCircleButton(
+                                size = keySize,
+                                onClick = { onDigitTapped("0") },
+                                testTag = "pin_key_0"
                             ) {
                                 Text(
-                                    text = digit,
-                                    fontSize = 26.sp,
+                                    text = "0",
+                                    fontSize = keyFontSp,
                                     fontWeight = FontWeight.Bold,
                                     color = LoginNavyText
                                 )
                             }
-                        }
-                    }
-                }
 
-                // Bottom Row: Biometric | 0 | Backspace
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Left: Biometric / Fingerprint icon button
-                    PinKeypadCircleButton(
-                        onClick = {
-                            if (fragmentActivity != null) {
-                                BiometricAuthManager.authenticate(
-                                    activity = fragmentActivity,
-                                    title = biometricTitle,
-                                    subtitle = biometricSubtitle,
-                                    onSuccess = {
-                                        scope.launch {
-                                            val target = selectedUser ?: repository.getActiveUsersList().firstOrNull()
-                                            if (target != null) {
-                                                SecurityUtils.resetLockout("device_pin_unlock", context)
-                                                SecurityUtils.resetLockout(target.id, context)
-                                                repository.setActiveUser(target.id)
-                                                onUnlockSuccess()
-                                            }
-                                        }
-                                    },
-                                    onError = { err ->
-                                        pinError = err
+                            PinKeypadCircleButton(
+                                size = keySize,
+                                onClick = {
+                                    if (pinInput.isNotEmpty() && !isVerifying) {
+                                        pinError = null
+                                        pinInput = pinInput.dropLast(1)
                                     }
+                                },
+                                testTag = "pin_key_backspace"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                                    contentDescription = "Backspace",
+                                    tint = kw(0xFF475569),
+                                    modifier = Modifier.size(if (compactHeight) 21.dp else 24.dp)
                                 )
                             }
-                        },
-                        testTag = "biometric_unlock_btn"
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Fingerprint,
-                            contentDescription = "Biometric Unlock",
-                            tint = LoginBrandGreen,
-                            modifier = Modifier.size(30.dp)
-                        )
+                        }
                     }
 
-                    // Middle: 0
-                    PinKeypadCircleButton(
-                        onClick = {
-                            if (pinInput.length < 4 && !isVerifying) {
-                                pinError = null
-                                pinInput += "0"
+                    Text(
+                        text = tr(
+                            "Forgot PIN? Ask your admin to reset it",
+                            "पिन भूल गए? इसे रीसेट करने के लिए अपने एडमिन से कहें"
+                        ),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LoginBrandGreen,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                Toast.makeText(context, forgotPinToastMsg, Toast.LENGTH_SHORT).show()
+                                onDismiss()
                             }
-                        },
-                        testTag = "pin_key_0"
-                    ) {
-                        Text(
-                            text = "0",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = LoginNavyText
-                        )
-                    }
-
-                    // Right: Backspace
-                    PinKeypadCircleButton(
-                        onClick = {
-                            if (pinInput.isNotEmpty() && !isVerifying) {
-                                pinError = null
-                                pinInput = pinInput.dropLast(1)
-                            }
-                        },
-                        testTag = "pin_key_backspace"
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Backspace,
-                            contentDescription = "Backspace",
-                            tint = kw(0xFF475569),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("forgot_pin_btn")
+                    )
                 }
             }
-
-            Spacer(modifier = Modifier.weight(1f))
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Footer: "Forgot PIN? Ask your admin to reset it"
-            Text(
-                text = tr(
-                    "Forgot PIN? Ask your admin to reset it",
-                    "पिन भूल गए? इसे रीसेट करने के लिए अपने एडमिन से कहें"
-                ),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = LoginBrandGreen,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable {
-                        Toast.makeText(context, forgotPinToastMsg, Toast.LENGTH_SHORT).show()
-                        onDismiss()
-                    }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("forgot_pin_btn")
-            )
         }
     }
 }
 
 @Composable
 private fun PinKeypadCircleButton(
+    size: Dp,
     onClick: () -> Unit,
     testTag: String,
     content: @Composable () -> Unit
@@ -528,7 +632,7 @@ private fun PinKeypadCircleButton(
     Surface(
         onClick = onClick,
         modifier = Modifier
-            .size(76.dp)
+            .size(size)
             .testTag(testTag),
         shape = CircleShape,
         color = KwSurface,

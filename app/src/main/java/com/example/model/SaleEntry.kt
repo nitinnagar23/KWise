@@ -25,6 +25,8 @@ data class SaleEntry(
     val billStatus: String = "ACTIVE", // ACTIVE, EDITED, RETURNED, CANCELLED
     val billNumber: String = "",
     val paymentMode: String = "CASH",
+    val payerCustomerId: String = "",
+    val payerAmount: BigDecimal = BigDecimal.ZERO,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false,
@@ -47,7 +49,10 @@ data class GroupedSaleBill(
 
     val totalSalePrice: BigDecimal = items.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalSalePrice) }
     val paidAmount: BigDecimal = items.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.paidAmount) }
-    val udhariAmount: BigDecimal = totalSalePrice.subtract(paidAmount).max(BigDecimal.ZERO)
+    val payerCustomerId: String = items.firstNotNullOfOrNull { it.payerCustomerId.takeIf { pid -> pid.isNotBlank() } } ?: ""
+    val payerAmount: BigDecimal = items.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.payerAmount) }
+    val udhariAmount: BigDecimal = totalSalePrice.subtract(paidAmount).subtract(payerAmount).max(BigDecimal.ZERO)
+    val hasPayer: Boolean = payerCustomerId.isNotBlank() && payerAmount > BigDecimal.ZERO
     val returnedKg: BigDecimal = items.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.returnedKg) }
     val totalQuantityKg: BigDecimal = items.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.quantityKg) }
 
@@ -63,8 +68,8 @@ data class GroupedSaleBill(
     }
 
     val paymentStatus: PaymentStatus = when {
-        paidAmount >= totalSalePrice && totalSalePrice > BigDecimal.ZERO -> PaymentStatus.PAID
-        paidAmount > BigDecimal.ZERO -> PaymentStatus.PARTIAL
+        paidAmount.add(payerAmount) >= totalSalePrice && totalSalePrice > BigDecimal.ZERO -> PaymentStatus.PAID
+        paidAmount.add(payerAmount) > BigDecimal.ZERO -> PaymentStatus.PARTIAL
         else -> PaymentStatus.UNPAID
     }
 
@@ -74,6 +79,8 @@ data class GroupedSaleBill(
         quantityKg = totalQuantityKg,
         totalSalePrice = totalSalePrice,
         paidAmount = paidAmount,
+        payerCustomerId = payerCustomerId,
+        payerAmount = payerAmount,
         udhariAmount = udhariAmount,
         paymentStatus = paymentStatus,
         returnedKg = returnedKg,
@@ -154,4 +161,33 @@ fun buildConsolidatedBillNoMap(sales: List<SaleEntry>): Map<String, String> {
         }
     }
     return map
+}
+
+/**
+ * Computes the next strictly monotonic sequential bill number (starting at 1001) by reconciling:
+ * - the stored counter in `AppSettings.nextBillNumber`
+ * - the highest numeric `billNumber` across all known sales (including soft-deleted bills so numbers are never reused)
+ * - the total number of distinct active consolidated bills (so legacy blank-billNumber sales never collide)
+ */
+fun computeNextSequentialBillNumber(
+    existingSales: List<SaleEntry>,
+    storedNextBillNumber: Int?
+): Int {
+    val baseline = (storedNextBillNumber ?: 1001).coerceAtLeast(1001)
+    if (existingSales.isEmpty()) return baseline
+
+    var maxNumericBill = 0
+    for (sale in existingSales) {
+        val parsed = sale.billNumber.trim().removePrefix("#").toIntOrNull()
+        if (parsed != null && parsed in 1..99_999_999 && parsed > maxNumericBill) {
+            maxNumericBill = parsed
+        }
+    }
+
+    val activeSales = existingSales.filter { !it.isDeleted }
+    val distinctActiveBills = groupSalesIntoBills(activeSales, descending = false).size
+    val nextFromMax = if (maxNumericBill > 0) maxNumericBill + 1 else 1001
+    val nextFromCount = 1001 + distinctActiveBills
+
+    return maxOf(1001, baseline, nextFromMax, nextFromCount)
 }

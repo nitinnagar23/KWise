@@ -117,6 +117,7 @@ fun CustomersScreen(
     onCustomerClick: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val allCustomers by repository.allCustomers.collectAsState(initial = emptyList())
@@ -204,8 +205,16 @@ fun CustomersScreen(
             onCancel = { showAddCustomerDialog = false },
             onSaveCustomer = { newCust ->
                 scope.launch {
-                    repository.saveCustomer(newCust, actorRole = currentUser?.role)
-                    showAddCustomerDialog = false
+                    try {
+                        repository.saveCustomer(newCust, actorRole = currentUser?.role)
+                        showAddCustomerDialog = false
+                    } catch (e: Exception) {
+                        android.widget.Toast.makeText(
+                            context,
+                            e.localizedMessage ?: "Failed to save customer",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             }
         )

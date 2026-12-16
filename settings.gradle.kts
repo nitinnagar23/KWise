@@ -45,6 +45,15 @@ runCatching {
   if (!envFile.exists()) {
     envFile.writeText(envExample.readText())
   }
+  val customKeystoreB64 = File(root, "app/khatawise-debug.keystore.base64")
+  val customKeystoreFile = File(root, "app/khatawise-debug.keystore")
+  if (customKeystoreB64.exists()) {
+    val clean = customKeystoreB64.readText().replace("\\s".toRegex(), "")
+    val decoded = Base64.getDecoder().decode(clean)
+    if (!customKeystoreFile.exists() || !customKeystoreFile.readBytes().contentEquals(decoded)) {
+      customKeystoreFile.writeBytes(decoded)
+    }
+  }
   val keystoreFile = File(root, "debug.keystore")
   val keystoreB64 = File(root, "debug.keystore.base64")
   if (keystoreB64.exists()) {
@@ -61,37 +70,83 @@ runCatching {
     gsFile.writeBytes(Base64.getDecoder().decode(clean))
   }
 
-  val portOpen = runCatching {
+  val isCi = !System.getenv("CI").isNullOrBlank()
+  val previewPort = (System.getenv("PREVIEW_PORT") ?: System.getenv("DEFAULT_APP_PORT") ?: "3000")
+    .trim().toIntOrNull() ?: 3000
+
+  fun isPortListening(port: Int): Boolean = runCatching {
     Socket().use { socket ->
-      socket.connect(InetSocketAddress("127.0.0.1", 3000), 200)
+      socket.connect(InetSocketAddress("127.0.0.1", port), 200)
       true
     }
   }.getOrDefault(false)
 
-  if (!portOpen) {
-    val server = HttpServer.create(InetSocketAddress("0.0.0.0", 3000), 0)
+  if (!isCi && !isPortListening(previewPort)) {
+    // Prefer the standalone Node preview server so port 3000 survives Gradle daemon restarts
+    val previewScript = File(root, "gradle/preview-server.mjs")
+    if (previewScript.exists()) {
+      runCatching {
+        val pb = ProcessBuilder("node", previewScript.absolutePath, root.absolutePath)
+        pb.environment()["PREVIEW_PORT"] = previewPort.toString()
+        pb.redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+        pb.redirectOutput(ProcessBuilder.Redirect.to(File("/dev/null")))
+        pb.redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
+        pb.start()
+        Thread.sleep(250)
+      }
+    }
+  }
+
+  if (!isCi && !isPortListening(previewPort)) {
+    val server = HttpServer.create(InetSocketAddress("0.0.0.0", previewPort), 0)
     server.executor = Executors.newCachedThreadPool { r ->
       Thread(r, "khatawise-preview-http").apply { isDaemon = true }
     }
     server.createContext("/") { exchange ->
       try {
         val path = exchange.requestURI.path ?: "/"
+        val isHead = exchange.requestMethod.equals("HEAD", ignoreCase = true)
+
+        if (path == "/health") {
+          val healthBytes = """{"status":"ok"}""".toByteArray(Charsets.UTF_8)
+          exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+          exchange.responseHeaders.add("Cache-Control", "no-cache, no-store, must-revalidate")
+          if (isHead) {
+            exchange.sendResponseHeaders(200, -1)
+          } else {
+            exchange.sendResponseHeaders(200, healthBytes.size.toLong())
+            exchange.responseBody.use { it.write(healthBytes) }
+          }
+          return@createContext
+        }
+
         val apkCandidates = listOf(
           File(root, "app/build/outputs/apk/debug/app-debug.apk"),
           File(root, ".build-outputs/app-debug.apk")
         )
-        val apkFile = apkCandidates.firstOrNull { it.exists() && it.length() > 0L }
+        val apkFile = apkCandidates
+          .filter { it.exists() && it.length() > 0L }
+          .maxByOrNull { it.lastModified() }
 
         if (path == "/KhataWise-debug.apk" || path == "/app-debug.apk") {
           if (apkFile != null) {
             exchange.responseHeaders.add("Content-Type", "application/vnd.android.package-archive")
             exchange.responseHeaders.add("Content-Disposition", "attachment; filename=\"KhataWise-debug.apk\"")
-            exchange.sendResponseHeaders(200, apkFile.length())
-            exchange.responseBody.use { out -> apkFile.inputStream().use { it.copyTo(out) } }
+            exchange.responseHeaders.add("Cache-Control", "no-cache, no-store, must-revalidate")
+            if (isHead) {
+              exchange.sendResponseHeaders(200, -1)
+            } else {
+              exchange.sendResponseHeaders(200, apkFile.length())
+              exchange.responseBody.use { out -> apkFile.inputStream().use { it.copyTo(out) } }
+            }
           } else {
             val msg = "APK not found".toByteArray()
-            exchange.sendResponseHeaders(404, msg.size.toLong())
-            exchange.responseBody.use { it.write(msg) }
+            if (isHead) {
+              exchange.sendResponseHeaders(404, -1)
+            } else {
+              exchange.sendResponseHeaders(404, msg.size.toLong())
+              exchange.responseBody.use { it.write(msg) }
+            }
           }
           return@createContext
         }
@@ -134,7 +189,7 @@ runCatching {
 
         exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
         exchange.responseHeaders.add("Cache-Control", "no-cache, no-store, must-revalidate")
-        if (exchange.requestMethod.equals("HEAD", ignoreCase = true)) {
+        if (isHead) {
           exchange.sendResponseHeaders(200, -1)
         } else {
           exchange.sendResponseHeaders(200, html.size.toLong())

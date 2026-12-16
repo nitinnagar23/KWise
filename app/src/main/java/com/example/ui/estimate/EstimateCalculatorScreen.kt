@@ -187,11 +187,16 @@ fun EstimateCalculatorScreen(
     var editTarget by remember { mutableStateOf<CalcEditTarget?>(null) }
 
     val canOverrideRate = can(currentUser?.role, Permission.OVERRIDE_BILL_RATE)
-    val gstEnabled = settings?.shopGstin?.isNotBlank() == true
+    val extraPrefs = remember(context) { com.example.ui.settings.SettingsExtraPrefsStore(context) }
+    val gstEnabled = extraPrefs.hasGstin && settings?.shopGstin?.isNotBlank() == true
     val shopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise"
+    val hiddenFromBillingIds by com.example.ui.inventory.InventoryMetaPrefs.hiddenFromBillingFlow.collectAsState()
+    LaunchedEffect(context) {
+        com.example.ui.inventory.InventoryMetaPrefs.getHiddenFromBillingIds(context)
+    }
 
-    val activeProducts = remember(products, allSales) {
-        val active = products.filter { !it.isDeleted }
+    val activeProducts = remember(products, allSales, hiddenFromBillingIds) {
+        val active = products.filter { !it.isDeleted && it.id !in hiddenFromBillingIds }
         if (allSales.isEmpty()) {
             active.sortedBy { it.feedName.lowercase(Locale.ROOT) }
         } else {
@@ -1038,7 +1043,11 @@ fun EstimateCalculatorScreen(
                             unitType = option.unitType,
                             unitQtyStr = adjustedQty,
                             unitPriceOverrideStr = "",
-                            snapshotUnitRate = option.ratePerUnit
+                            snapshotUnitRate = option.ratePerUnit,
+                            isLocked = false,
+                            lockedWeightKg = null,
+                            lockedBags = null,
+                            lockedAmount = null
                         )
                     }
                     unitSheetLineId = null

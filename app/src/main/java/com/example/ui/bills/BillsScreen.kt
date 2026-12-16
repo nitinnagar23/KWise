@@ -160,8 +160,14 @@ fun UnifiedBillInspectorOverlay(
         sales.find { it.id == activeSaleId } ?: primarySale
     }
 
+    val allUsers by repository.allUsers.collectAsState(initial = emptyList())
+    val securityPrefs = remember(context) { com.example.security.AppSecurityPreferences.getInstance(context) }
+
     var saleToEdit by remember { mutableStateOf<SaleEntry?>(null) }
     var saleToReturn by remember { mutableStateOf<SaleEntry?>(null) }
+    var pendingAdminPinAction by remember { mutableStateOf<String?>(null) }
+    var adminPinInput by remember { mutableStateOf("") }
+    var adminPinError by remember { mutableStateOf<String?>(null) }
 
     val toastCancelMsg = tr("Bill deleted & stock restored", "बिल हटाया गया और स्टॉक वापस किया गया")
 
@@ -251,15 +257,24 @@ fun UnifiedBillInspectorOverlay(
             val billDiscount = extraMeta?.billDiscountRupees ?: BigDecimal.ZERO
             val billDiscountPct = extraMeta?.billDiscountPercent
             val gstTax = extraMeta?.gstTaxRupees ?: BigDecimal.ZERO
-            val netBillAdj = shipping.add(gstTax).subtract(billDiscount)
+            val gstInclusive = extraMeta?.gstInclusive ?: false
+            val netBillAdj = shipping.add(if (gstInclusive) BigDecimal.ZERO else gstTax).subtract(billDiscount)
 
             val metaLineBySaleId = remember(extraMeta) {
                 extraMeta?.lines?.associateBy { it.saleId }.orEmpty()
             }
             val previewLines = remember(siblingItems, productMap, metaLineBySaleId, netBillAdj) {
+                val adjTargetIndex = if (netBillAdj.compareTo(BigDecimal.ZERO) != 0 && siblingItems.isNotEmpty()) {
+                    val matchedIdx = siblingItems.indexOfFirst { s ->
+                        val base = s.pricePerKgAtSale.multiply(s.quantityKg).setScale(0, RoundingMode.HALF_UP)
+                        val diff = s.totalSalePrice.setScale(0, RoundingMode.HALF_UP).subtract(base)
+                        diff.subtract(netBillAdj.setScale(0, RoundingMode.HALF_UP)).abs() <= BigDecimal("2")
+                    }
+                    if (matchedIdx >= 0) matchedIdx else siblingItems.lastIndex
+                } else -1
                 siblingItems.mapIndexed { idx, itemSale ->
                     val prod = productMap[itemSale.productId]
-                    val adjOnLine = if (idx == siblingItems.lastIndex) netBillAdj else BigDecimal.ZERO
+                    val adjOnLine = if (idx == adjTargetIndex) netBillAdj else BigDecimal.ZERO
                     com.example.ui.billing.reconcileSaleLineForPreview(
                         sale = itemSale,
                         product = prod,
@@ -275,7 +290,13 @@ fun UnifiedBillInspectorOverlay(
                 .setScale(0, RoundingMode.HALF_UP)
             val billPaid = siblingItems.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.paidAmount) }
                 .setScale(0, RoundingMode.HALF_UP)
-            val billUdhari = billTotal.subtract(billPaid).max(BigDecimal.ZERO)
+            val billPayerAmount = siblingItems.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.payerAmount) }
+                .setScale(0, RoundingMode.HALF_UP)
+            val billPayerCustomerId = siblingItems.firstOrNull { it.payerCustomerId.isNotBlank() }?.payerCustomerId.orEmpty()
+            val billPayerName = if (billPayerCustomerId.isNotBlank()) {
+                customerMap[billPayerCustomerId]?.name.orEmpty()
+            } else ""
+            val billUdhari = billTotal.subtract(billPaid).subtract(billPayerAmount).max(BigDecimal.ZERO)
 
             val billAuditLogs = remember(auditLogs, siblingItems) {
                 val ids = siblingItems.map { it.id }.toSet()
@@ -284,18 +305,19 @@ fun UnifiedBillInspectorOverlay(
 
             val billData = remember(
                 siblingItems, previewLines, customer, productMap, shortBillNo,
-                itemsSubtotal, shipping, billDiscount, billDiscountPct, gstTax,
-                billTotal, billPaid, billUdhari, extraMeta, currentUser, isWalkIn
+                itemsSubtotal, shipping, billDiscount, billDiscountPct, gstTax, gstInclusive,
+                billTotal, billPaid, billPayerAmount, billPayerCustomerId, billPayerName,
+                billUdhari, extraMeta, currentUser, isWalkIn
             ) {
                 val billItems = siblingItems.mapIndexed { idx, itemSale ->
                     val p = productMap[itemSale.productId]
                     val previewLine = previewLines.getOrNull(idx)
-                    val bagsCount = if (p != null && p.kgPerBag.compareTo(BigDecimal.ZERO) > 0 && !p.isLooseOnly &&
+                    val bagsCount = if (p != null && !p.isLooseOnly && p.kgPerBag > BigDecimal.ONE &&
                         itemSale.quantityKg.remainder(p.kgPerBag).compareTo(BigDecimal.ZERO) == 0
                     ) {
                         itemSale.quantityKg.divide(p.kgPerBag, 0, RoundingMode.DOWN).toInt()
                     } else 0
-                    val bagWeight = if (p != null) p.kgPerBag.multiply(BigDecimal(bagsCount)) else BigDecimal.ZERO
+                    val bagWeight = if (p != null && bagsCount > 0) p.kgPerBag.multiply(BigDecimal(bagsCount)) else BigDecimal.ZERO
                     val looseKg = (itemSale.quantityKg - bagWeight).max(BigDecimal.ZERO)
                     val metaLine = metaLineBySaleId[itemSale.id]
                     BillItem(
@@ -327,31 +349,35 @@ fun UnifiedBillInspectorOverlay(
                     billDiscountAmount = billDiscount,
                     billDiscountPercent = billDiscountPct,
                     gstTaxAmount = gstTax,
+                    gstInclusive = gstInclusive,
                     paymentMode = extraMeta?.paymentMethod ?: currentSale.paymentMode,
                     dueDateMillis = extraMeta?.dueDateMillis ?: customer?.promiseDate,
                     customerFatherName = if (isWalkIn) "" else (customer?.fatherName ?: ""),
                     isWalkInCash = isWalkIn,
-                    roundOffAmount = extraMeta?.roundOffRupees ?: BigDecimal.ZERO
+                    roundOffAmount = extraMeta?.roundOffRupees ?: BigDecimal.ZERO,
+                    payerCustomerId = billPayerCustomerId,
+                    payerName = billPayerName,
+                    payerAmount = billPayerAmount
                 )
             }
 
-            com.example.ui.billing.BillPreviewScreen(
-                bill = billData,
-                previewLines = previewLines,
-                customer = customer,
-                isCustomerOverdue = customer?.id?.let { overdueCustomerIds.contains(it) } == true,
-                shopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise",
-                shopUpiId = settings?.shopUpiId.orEmpty(),
-                showSavedBanner = false,
-                privateNotes = extraMeta?.privateNotes.orEmpty(),
-                auditLogs = billAuditLogs,
-                isCancelled = currentSale.billStatus == "CANCELLED",
-                onBack = onClose,
-                onEdit = { saleToEdit = currentSale },
-                onReturnItems = { saleToReturn = currentSale },
-                onDeleteBill = {
-                    val actor = currentUser ?: User(id = "admin", name = "Admin", role = Role.ADMINISTRATOR, pinHash = "")
-                    scope.launch {
+            val requireAdminPin = remember(allUsers, securityPrefs) {
+                securityPrefs.currentConfig.adminPinForDeletesReturns &&
+                    (securityPrefs.currentConfig.sensitivePinHash.isNotBlank() ||
+                        allUsers.any { it.role == Role.ADMINISTRATOR && !it.isDeleted && it.isActive && it.pinHash.isNotBlank() })
+            }
+            val signInFirstMsg = tr("Please sign in first", "कृपया पहले लॉग इन करें")
+            val unableToDeleteBillMsg = tr("Unable to delete bill", "बिल हटाया नहीं जा सका")
+            val incorrectAdminPinMsg = tr("Incorrect Admin PIN", "गलत एडमिन PIN")
+
+            fun executeDeleteBill() {
+                val actor = currentUser
+                if (actor == null) {
+                    Toast.makeText(context, signInFirstMsg, Toast.LENGTH_SHORT).show()
+                    return
+                }
+                scope.launch {
+                    try {
                         repository.cancelSaleBill(
                             saleId = currentSale.id,
                             reason = "Deleted by ${actor.name}",
@@ -365,9 +391,134 @@ fun UnifiedBillInspectorOverlay(
                         )
                         Toast.makeText(context, toastCancelMsg, Toast.LENGTH_SHORT).show()
                         onClose()
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            context,
+                            e.message ?: unableToDeleteBillMsg,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+
+            com.example.ui.billing.BillPreviewScreen(
+                bill = billData,
+                previewLines = previewLines,
+                customer = customer,
+                isCustomerOverdue = customer?.id?.let { overdueCustomerIds.contains(it) } == true,
+                shopName = settings?.shopName?.ifBlank { "KhataWise" } ?: "KhataWise",
+                shopUpiId = settings?.shopUpiId.orEmpty(),
+                shopAddress = settings?.shopAddress.orEmpty(),
+                shopPhone = settings?.shopPhone.orEmpty(),
+                shopGstin = settings?.shopGstin.orEmpty(),
+                showSavedBanner = false,
+                privateNotes = extraMeta?.privateNotes.orEmpty(),
+                auditLogs = billAuditLogs,
+                isCancelled = currentSale.billStatus == "CANCELLED",
+                onBack = onClose,
+                onEdit = { saleToEdit = currentSale },
+                onReturnItems = {
+                    if (requireAdminPin) {
+                        adminPinInput = ""
+                        adminPinError = null
+                        pendingAdminPinAction = "RETURN"
+                    } else {
+                        saleToReturn = currentSale
+                    }
+                },
+                onDeleteBill = {
+                    if (requireAdminPin) {
+                        adminPinInput = ""
+                        adminPinError = null
+                        pendingAdminPinAction = "DELETE"
+                    } else {
+                        executeDeleteBill()
                     }
                 }
             )
+
+            if (pendingAdminPinAction != null) {
+                val isDeleteAction = pendingAdminPinAction == "DELETE"
+                AlertDialog(
+                    onDismissRequest = {
+                        pendingAdminPinAction = null
+                        adminPinInput = ""
+                        adminPinError = null
+                    },
+                    containerColor = FlatDarkCard,
+                    title = {
+                        Text(
+                            text = if (isDeleteAction) tr("Enter Admin PIN to delete bill", "बिल हटाने के लिए एडमिन PIN दर्ज करें")
+                            else tr("Enter Admin PIN to process return", "वापसी के लिए एडमिन PIN दर्ज करें"),
+                            fontWeight = FontWeight.Bold,
+                            color = FlatTextPrimary
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = adminPinInput,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(4)
+                                    adminPinInput = digits
+                                    adminPinError = null
+                                },
+                                label = { Text(tr("4-digit Admin PIN", "4-अंकों का एडमिन PIN")) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (adminPinError != null) {
+                                Text(
+                                    text = adminPinError!!,
+                                    color = BillsRed,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            enabled = adminPinInput.length == 4,
+                            onClick = {
+                                val valid = (securityPrefs.currentConfig.sensitivePinHash.isNotBlank() &&
+                                    securityPrefs.verifyCurrentSensitivePin(adminPinInput)) ||
+                                    allUsers.any { admin ->
+                                        admin.role == Role.ADMINISTRATOR &&
+                                            !admin.isDeleted &&
+                                            admin.isActive &&
+                                            admin.pinHash.isNotBlank() &&
+                                            com.example.util.SecurityUtils.verifyPin(adminPinInput, admin.pinHash)
+                                    }
+                                if (!valid) {
+                                    adminPinError = incorrectAdminPinMsg
+                                } else {
+                                    val action = pendingAdminPinAction
+                                    pendingAdminPinAction = null
+                                    adminPinInput = ""
+                                    adminPinError = null
+                                    if (action == "DELETE") {
+                                        executeDeleteBill()
+                                    } else {
+                                        saleToReturn = currentSale
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = if (isDeleteAction) BillsRed else BillsGreen)
+                        ) {
+                            Text(tr("Verify", "सत्यापित करें"), color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            pendingAdminPinAction = null
+                            adminPinInput = ""
+                            adminPinError = null
+                        }) {
+                            Text(tr("Cancel", "रद्द करें"), color = FlatTextSecondary)
+                        }
+                    }
+                )
+            }
         }
     }
 }
@@ -1135,8 +1286,17 @@ private fun BillDetailAndAuditScreen(
     val billPaid = remember(siblingItems) {
         siblingItems.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.paidAmount) }
     }
-    val billUdhari = remember(siblingItems) {
-        siblingItems.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.udhariAmount) }
+    val billPayerAmount = remember(siblingItems) {
+        siblingItems.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.payerAmount) }
+    }
+    val billPayerCustomerId = remember(siblingItems) {
+        siblingItems.firstOrNull { it.payerCustomerId.isNotBlank() }?.payerCustomerId.orEmpty()
+    }
+    val billPayerName = remember(billPayerCustomerId, customerMap) {
+        if (billPayerCustomerId.isNotBlank()) customerMap[billPayerCustomerId]?.name.orEmpty() else ""
+    }
+    val billUdhari = remember(billTotal, billPaid, billPayerAmount) {
+        billTotal.subtract(billPaid).subtract(billPayerAmount).max(BigDecimal.ZERO)
     }
 
     val billAuditLogs = remember(auditLogs, siblingItems) {
@@ -1151,26 +1311,35 @@ private fun BillDetailAndAuditScreen(
     val (primaryBadgeLabel, primaryBadgeBg, primaryBadgeText) = when {
         isCancelled -> Triple("Cancelled", BillsRedSoft, BillsRed)
         isReturned -> Triple("Returned", BillsAmberSoft, BillsAmber)
+        billUdhari.compareTo(BigDecimal.ZERO) == 0 && billPayerAmount > BigDecimal.ZERO -> Triple("Paid · Payer", BillsGreenSoft, BillsGreen)
         billUdhari.compareTo(BigDecimal.ZERO) == 0 -> Triple("Paid · Cash", BillsGreenSoft, BillsGreen)
-        billPaid > BigDecimal.ZERO -> Triple("Part udhari", com.example.ui.theme.KwUdhariPillBg, com.example.ui.theme.KwUdhari)
+        billPaid > BigDecimal.ZERO || billPayerAmount > BigDecimal.ZERO -> Triple("Part udhari", com.example.ui.theme.KwUdhariPillBg, com.example.ui.theme.KwUdhari)
         else -> Triple("Udhari", com.example.ui.theme.KwUdhariPillBg, com.example.ui.theme.KwUdhari)
     }
 
-    val billDataForShare = remember(siblingItems, customer, productMap, shortBillNo, billTotal, billPaid, billUdhari, currentUser) {
+    val billDataForShare = remember(siblingItems, customer, productMap, shortBillNo, billTotal, billPaid, billPayerAmount, billPayerCustomerId, billPayerName, billUdhari, currentUser) {
         val billItems = siblingItems.map { itemSale ->
             val p = productMap[itemSale.productId]
-            val bagsCount = if (p != null && p.kgPerBag.compareTo(BigDecimal.ZERO) > 0 && !p.isLooseOnly) {
+            val bagsCount = if (p != null && !p.isLooseOnly && p.kgPerBag > BigDecimal.ONE &&
+                itemSale.quantityKg.remainder(p.kgPerBag).compareTo(BigDecimal.ZERO) == 0
+            ) {
                 itemSale.quantityKg.divide(p.kgPerBag, 0, RoundingMode.DOWN).toInt()
             } else 0
-            val bagWeight = if (p != null) p.kgPerBag.multiply(BigDecimal(bagsCount)) else BigDecimal.ZERO
+            val bagWeight = if (p != null && bagsCount > 0) p.kgPerBag.multiply(BigDecimal(bagsCount)) else BigDecimal.ZERO
             val looseKg = (itemSale.quantityKg - bagWeight).max(BigDecimal.ZERO)
+            val actualUnitPrice = if (bagsCount > 0 && looseKg.signum() == 0 && p != null) {
+                itemSale.pricePerKgAtSale.multiply(p.kgPerBag).setScale(0, RoundingMode.HALF_UP)
+            } else {
+                itemSale.pricePerKgAtSale.setScale(0, RoundingMode.HALF_UP)
+            }
             BillItem(
                 feedName = p?.feedName ?: "Feed Product",
                 bags = bagsCount,
                 looseKg = looseKg,
                 totalKg = itemSale.quantityKg,
                 pricePerKg = itemSale.pricePerKgAtSale,
-                itemTotal = itemSale.totalSalePrice
+                itemTotal = itemSale.totalSalePrice,
+                unitPrice = actualUnitPrice
             )
         }
         BillData(
@@ -1185,12 +1354,15 @@ private fun BillDetailAndAuditScreen(
             udhariAmount = billUdhari,
             previousUdhari = customer?.totalUdhari ?: BigDecimal.ZERO,
             newTotalUdhari = customer?.totalUdhari ?: BigDecimal.ZERO,
-            staffName = currentUser?.name ?: "Rakesh"
+            staffName = currentUser?.name?.takeIf { it.isNotBlank() } ?: "Owner",
+            payerCustomerId = billPayerCustomerId,
+            payerName = billPayerName,
+            payerAmount = billPayerAmount
         )
     }
 
     val staffDisplay = remember(currentUser) {
-        val name = currentUser?.name?.takeIf { it.isNotBlank() } ?: "Rakesh"
+        val name = currentUser?.name?.takeIf { it.isNotBlank() } ?: "Owner"
         val roleLabel = if (currentUser?.role == Role.STAFF) "Staff" else "Owner"
         "$name ($roleLabel)"
     }
@@ -1740,7 +1912,7 @@ private fun customerInitials(name: String): String {
 }
 
 internal fun formatSaleItemQuantity(quantityKg: BigDecimal, product: Product?): String {
-    if (product != null && !product.isLooseOnly && product.kgPerBag > BigDecimal.ZERO) {
+    if (product != null && !product.isLooseOnly && product.kgPerBag > BigDecimal.ONE) {
         val bags = quantityKg.divide(product.kgPerBag, 0, RoundingMode.DOWN).toInt()
         val remainder = quantityKg.subtract(product.kgPerBag.multiply(BigDecimal(bags)))
         if (bags > 0 && remainder.compareTo(BigDecimal.ZERO) == 0) {
@@ -1755,18 +1927,26 @@ private fun formatProductDisplayName(product: Product?): String {
 }
 
 private fun formatItemQuantityAndRateLine(sale: SaleEntry, product: Product?): String {
-    if (product != null && !product.isLooseOnly && product.kgPerBag > BigDecimal.ZERO) {
+    if (product != null && !product.isLooseOnly && product.kgPerBag > BigDecimal.ONE) {
         val bags = sale.quantityKg.divide(product.kgPerBag, 0, RoundingMode.DOWN).toInt()
         val remainder = sale.quantityKg.subtract(product.kgPerBag.multiply(BigDecimal(bags)))
         if (bags > 0 && remainder.compareTo(BigDecimal.ZERO) == 0) {
-            val bagRate = sale.totalSalePrice.divide(BigDecimal(bags), 0, RoundingMode.HALF_UP)
+            val bagRate = if (sale.pricePerKgAtSale > BigDecimal.ZERO) {
+                sale.pricePerKgAtSale.multiply(product.kgPerBag).setScale(0, RoundingMode.HALF_UP)
+            } else {
+                sale.totalSalePrice.divide(BigDecimal(bags), 0, RoundingMode.HALF_UP)
+            }
             val bagLabel = if (bags == 1) "1 bag" else "$bags bags"
             return "$bagLabel × ${CurrencyUtils.formatInr(bagRate, false)}"
         }
     }
-    val ratePerKg = if (sale.quantityKg > BigDecimal.ZERO) {
+    val ratePerKg = if (sale.pricePerKgAtSale > BigDecimal.ZERO) {
+        sale.pricePerKgAtSale.setScale(0, RoundingMode.HALF_UP)
+    } else if (sale.quantityKg > BigDecimal.ZERO) {
         sale.totalSalePrice.divide(sale.quantityKg, 0, RoundingMode.HALF_UP)
-    } else sale.pricePerKgAtSale
+    } else {
+        BigDecimal.ZERO
+    }
     return "${CurrencyUtils.formatWeight(sale.quantityKg)} kg × ${CurrencyUtils.formatInr(ratePerKg, false)} per kg"
 }
 

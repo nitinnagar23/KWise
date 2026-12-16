@@ -420,5 +420,383 @@ class BugFixRegressionTest {
         assertTrue(wa.contains("Received · Unpaid"))
         assertFalse(wa.contains("₹28.00"))
     }
+
+    @Test
+    fun upiQrLogic_deserializesEscapedJsonValuesSafely() {
+        val accounts = listOf(
+            com.example.upi.SavedUpiAccount(
+                id = "acc_1",
+                label = """Counter "upiId":"fake@upi", Main""",
+                upiId = "realshop@okaxis",
+                payeeName = """Gurjar "Feed" Store""",
+                createdAt = 1_700_000_000_000L
+            )
+        )
+        val serialized = com.example.upi.UpiQrLogic.serializeAccounts(accounts)
+        val parsed = com.example.upi.UpiQrLogic.deserializeAccounts(serialized)
+        assertEquals(1, parsed.size)
+        assertEquals("realshop@okaxis", parsed.first().upiId)
+        assertEquals("""Counter "upiId":"fake@upi", Main""", parsed.first().label)
+        assertEquals("""Gurjar "Feed" Store""", parsed.first().payeeName)
+        assertEquals(1_700_000_000_000L, parsed.first().createdAt)
+    }
+
+    @Test
+    fun currencyUtils_formatInrHandlesNaNAndInfinityWithoutCrash() {
+        assertEquals("₹0", com.example.util.CurrencyUtils.formatInr(Double.NaN))
+        assertEquals("₹0", com.example.util.CurrencyUtils.formatInr(Double.POSITIVE_INFINITY))
+        assertEquals("₹0", com.example.util.CurrencyUtils.formatInr(Double.NEGATIVE_INFINITY))
+    }
+
+    @Test
+    fun reportExportBuilders_isNilRatedFeedProductIdentifiesNilRatedVsTaxable() {
+        val looseItem = Product(id = "p0", feedName = "Loose Churi", isLooseOnly = true)
+        val bran = Product(id = "p1", feedName = "Wheat Bran Choker", isLooseOnly = false)
+        val makka = Product(id = "p2", feedName = "Makka Dalia", isLooseOnly = false)
+        val khal = Product(id = "p3", feedName = "Mustard Khal", isLooseOnly = false)
+        val mineral = Product(id = "p4", feedName = "Mineral Mixture Supplement", isLooseOnly = false)
+        assertTrue(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(looseItem))
+        assertTrue(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(bran))
+        assertTrue(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(makka))
+        assertFalse(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(khal))
+        assertFalse(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(mineral))
+    }
+
+    @Test
+    fun reportsDataEngine_cashbookExcludesSyntheticCancelledBillCreditWhileCustomerStatementRetainsIt() {
+        val now = 1_750_000_000_000L
+        val range = com.example.reports.ReportDateRange(
+            fromStartMillis = now - 60_000L,
+            toEndMillis = now + 60_000L,
+            displayText = "Today",
+            fileTag = "Today"
+        )
+        val customer = Customer(id = "c1", name = "Ramesh", phone = "9876543210", village = "Gohra")
+        val realPayment = com.example.model.PaymentEntry(
+            id = "pay_real",
+            date = now,
+            customerId = "c1",
+            amount = BigDecimal("500.00"),
+            note = "Cash repayment",
+            collectedByUserId = "admin",
+            paymentMode = "CASH"
+        )
+        val syntheticCancelCredit = com.example.model.PaymentEntry(
+            id = "pay_cancel_credit",
+            date = now,
+            customerId = "c1",
+            amount = BigDecimal("1200.00"),
+            linkedSaleId = "sale_1",
+            note = "Credit from cancelled Bill #1005",
+            collectedByUserId = "admin",
+            paymentMode = "CASH"
+        )
+
+        val cashbookRows = com.example.reports.ReportsDataEngine.extractCanonicalCashbookRows(
+            allSales = emptyList(),
+            allPayments = listOf(realPayment, syntheticCancelCredit),
+            allInvoices = emptyList(),
+            allSupplierPayments = emptyList(),
+            manualEntries = emptyList(),
+            customersById = mapOf(customer.id to customer),
+            range = range
+        )
+        assertEquals(1, cashbookRows.size)
+        assertEquals("pay_pay_real", cashbookRows.first().id)
+        assertEquals(0, BigDecimal("500.00").compareTo(cashbookRows.first().moneyIn))
+
+        val statement = com.example.reports.ReportsDataEngine.buildCustomerStatement(
+            customer = customer,
+            allSales = emptyList(),
+            allPayments = listOf(realPayment, syntheticCancelCredit),
+            range = range,
+            customersById = mapOf(customer.id to customer)
+        )
+        // Customer statement must retain both the cash repayment and the cancelled-bill credit (₹500 + ₹1,200 = ₹1,700)
+        assertEquals(0, BigDecimal("1700.00").compareTo(statement.totalPayments))
+    }
+
+    @Test
+    fun appVersionLogic_supportsZeroMajorBetaProgressionAndMonotonicBuildCodes() {
+        val v010 = com.example.util.AppVersionLogic.parse("0.1.0")
+        assertTrue(v010.isBeta)
+        assertEquals("0.1.0", v010.fullName)
+        assertEquals(1_000_000, v010.toAndroidVersionCode(0))
+        assertEquals(1_000_012, v010.toAndroidVersionCode(12))
+
+        val v020 = v010.bump(com.example.util.AppVersionLogic.BumpType.MINOR)
+        assertEquals("0.2.0", v020.fullName)
+        assertTrue(v020.isBeta)
+        assertEquals(2_000_000, v020.toAndroidVersionCode(0))
+
+        val v021 = v020.bump(com.example.util.AppVersionLogic.BumpType.PATCH)
+        assertEquals("0.2.1", v021.fullName)
+        assertTrue(v021.isBeta)
+        assertEquals(2_010_005, v021.toAndroidVersionCode(5))
+
+        val v100 = v021.bump(com.example.util.AppVersionLogic.BumpType.MAJOR)
+        assertEquals("1.0.0", v100.fullName)
+        assertFalse(v100.isBeta)
+        assertEquals(100_000_006, v100.toAndroidVersionCode(6))
+
+        // Strictly monotonic ordering and guaranteed upgrade over legacy versionCode = 2
+        assertTrue(v010.toAndroidVersionCode(0) > 2)
+        assertTrue(v010.toAndroidVersionCode(12) > v010.toAndroidVersionCode(0))
+        assertTrue(v020.toAndroidVersionCode(0) > v010.toAndroidVersionCode(9999))
+        assertTrue(v021.toAndroidVersionCode(0) > v020.toAndroidVersionCode(9999))
+        assertTrue(v100.toAndroidVersionCode(0) > v021.toAndroidVersionCode(9999))
+
+        // Active BuildConfig reflects zero-major beta starting at 0.1.0
+        assertEquals("0.1.0", BuildConfig.VERSION_NAME)
+        assertEquals(1_000_000, BuildConfig.VERSION_CODE)
+        assertEquals(
+            "KhataWise · v0.1.0 (Beta) · Build 1000000",
+            com.example.util.AppVersionLogic.formatDisplayLabel(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        )
+    }
+
+    @Test
+    fun inventoryModels_formatRelativeDateLabelHandlesYearRollover() {
+        val jan1 = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.JANUARY, 1, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val dec31 = java.util.Calendar.getInstance().apply {
+            set(2025, java.util.Calendar.DECEMBER, 31, 18, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val dec30 = java.util.Calendar.getInstance().apply {
+            set(2025, java.util.Calendar.DECEMBER, 30, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        assertEquals("Today", com.example.ui.inventory.formatRelativeDateLabel(jan1, jan1))
+        assertEquals("Yesterday", com.example.ui.inventory.formatRelativeDateLabel(dec31, jan1))
+        assertEquals("30 Dec", com.example.ui.inventory.formatRelativeDateLabel(dec30, jan1))
+    }
+
+    @Test
+    fun shopAnalytics_reorderSuggestionsHandlesZeroKgPerBagAndCalendarHelpers() {
+        val malformedBagProduct = Product(
+            id = "bad-bag-prod",
+            feedName = "Misconfigured Khal",
+            kgPerBag = BigDecimal.ZERO,
+            currentStockKg = BigDecimal("20"),
+            sellingPricePerKg = BigDecimal("30"),
+            isLooseOnly = false
+        )
+        val suggestions = com.example.util.ShopAnalytics.computeReorderSuggestions(
+            products = listOf(malformedBagProduct),
+            sales = emptyList()
+        )
+        assertEquals(1, suggestions.size)
+        assertTrue(suggestions.first().suggestedOrderKg >= BigDecimal("100"))
+        assertEquals(0, suggestions.first().suggestedBags)
+
+        val jan1 = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.JANUARY, 1, 9, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val dec31 = com.example.util.ShopAnalytics.addCalendarDays(jan1, -1, hourOfDay = 12)
+        val jan8 = com.example.util.ShopAnalytics.addCalendarDays(jan1, 7, hourOfDay = 12)
+        assertEquals(1, com.example.util.ShopAnalytics.calendarDaysBetween(dec31, jan1))
+        assertEquals(7, com.example.util.ShopAnalytics.calendarDaysBetween(jan1, jan8))
+    }
+
+    @Test
+    fun appSecurityLogic_shouldLockAppOnResumeFailsClosedOnClockRollback() {
+        val baseConfig = com.example.security.AppSecurityConfig(
+            appLockEnabled = true,
+            appLockPinHash = "hashed_pin",
+            appLockTimeout = com.example.security.AppLockTimeout.FIVE_MINUTES
+        )
+        // Normal elapsed time below timeout -> stays unlocked
+        assertFalse(
+            com.example.security.AppSecurityLogic.shouldLockAppOnResume(
+                config = baseConfig,
+                lastBackgroundedAtMs = 100_000L,
+                nowMs = 120_000L
+            )
+        )
+        // Clock rolled backwards (nowMs < lastBackgroundedAtMs) -> must fail closed and re-lock
+        assertTrue(
+            com.example.security.AppSecurityLogic.shouldLockAppOnResume(
+                config = baseConfig,
+                lastBackgroundedAtMs = 100_000L,
+                nowMs = 50_000L
+            )
+        )
+        assertTrue(
+            com.example.security.AppSecurityLogic.shouldLockAppOnResume(
+                config = baseConfig.copy(appLockTimeout = com.example.security.AppLockTimeout.ONE_MINUTE),
+                lastBackgroundedAtMs = 100_000L,
+                nowMs = 99_999L
+            )
+        )
+        // NEVER timeout still remains unlocked even on clock rollback
+        assertFalse(
+            com.example.security.AppSecurityLogic.shouldLockAppOnResume(
+                config = baseConfig.copy(appLockTimeout = com.example.security.AppLockTimeout.NEVER),
+                lastBackgroundedAtMs = 100_000L,
+                nowMs = 50_000L
+            )
+        )
+    }
+
+    @Test
+    fun customerAccountHistory_openingAdvanceCreditSettlesCreditBillsFifo() {
+        val customer = Customer(
+            id = "c_adv",
+            name = "Suresh",
+            phone = "9812345678",
+            village = "Gohra",
+            phonesJson = """{"openingUdhari":"-500"}""",
+            totalUdhari = BigDecimal("700")
+        )
+        val bill1Sale = com.example.model.SaleEntry(
+            id = "s_adv_1",
+            customerId = "c_adv",
+            productId = "p1",
+            quantityKg = BigDecimal("10"),
+            pricePerKgAtSale = BigDecimal("40"),
+            costPerKgAtSale = BigDecimal("35"),
+            totalSalePrice = BigDecimal("400"),
+            paidAmount = BigDecimal.ZERO,
+            udhariAmount = BigDecimal("400"),
+            paymentStatus = com.example.model.PaymentStatus.UNPAID,
+            soldByUserId = "u1",
+            billNumber = "1001",
+            date = 1_750_000_000_000L
+        )
+        val bill2Sale = com.example.model.SaleEntry(
+            id = "s_adv_2",
+            customerId = "c_adv",
+            productId = "p1",
+            quantityKg = BigDecimal("20"),
+            pricePerKgAtSale = BigDecimal("40"),
+            costPerKgAtSale = BigDecimal("35"),
+            totalSalePrice = BigDecimal("800"),
+            paidAmount = BigDecimal.ZERO,
+            udhariAmount = BigDecimal("800"),
+            paymentStatus = com.example.model.PaymentStatus.UNPAID,
+            soldByUserId = "u1",
+            billNumber = "1002",
+            date = 1_750_086_400_000L
+        )
+        val groupedBills = listOf(
+            com.example.model.GroupedSaleBill(primarySale = bill1Sale, items = listOf(bill1Sale), billNumber = "1001"),
+            com.example.model.GroupedSaleBill(primarySale = bill2Sale, items = listOf(bill2Sale), billNumber = "1002")
+        )
+
+        val snapshot = com.example.ui.ledger.buildCustomerAccountHistory(
+            customer = customer,
+            groupedBills = groupedBills,
+            payments = emptyList(),
+            billNoMap = mapOf("s_adv_1" to "1001", "s_adv_2" to "1002"),
+            isCustomerOverdue = false
+        )
+
+        val bill1 = snapshot.billsDesc.first { it.shortBillNo == "1001" }
+        val bill2 = snapshot.billsDesc.first { it.shortBillNo == "1002" }
+        // Opening ₹500 advance fully clears ₹400 bill #1001 and applies ₹100 to ₹800 bill #1002 -> ₹700 due
+        assertEquals(0, BigDecimal.ZERO.compareTo(bill1.remainingDue))
+        assertEquals(com.example.ui.ledger.CustomerBillDisplayStatus.CLEARED_LATER, bill1.displayStatus)
+        assertEquals(0, BigDecimal("700").compareTo(bill2.remainingDue))
+        assertEquals(0, BigDecimal("700").compareTo(snapshot.billsSummary.totalDue))
+    }
+
+    @Test
+    fun billGenerator_formatsNegativeBalancesAsAdvanceCreditForCustomerAndSupplier() {
+        val advanceBill = BillData(
+            billNumber = "INV/2026/01",
+            date = 1_700_000_000_000L,
+            customerName = "Mohan",
+            customerFatherName = "",
+            customerPhone = "9811001122",
+            customerVillage = "Gohra",
+            items = listOf(
+                BillItem(
+                    feedName = "Makka",
+                    bags = 1,
+                    looseKg = BigDecimal.ZERO,
+                    totalKg = BigDecimal("50"),
+                    pricePerKg = BigDecimal("25"),
+                    itemTotal = BigDecimal("1250"),
+                    unitPrice = BigDecimal("1250")
+                )
+            ),
+            itemsSubtotal = BigDecimal("1250"),
+            subtotal = BigDecimal("1250"),
+            paidAmount = BigDecimal("1500"),
+            udhariAmount = BigDecimal.ZERO,
+            previousUdhari = BigDecimal.ZERO,
+            newTotalUdhari = BigDecimal("-250"),
+            paymentMode = "CASH",
+            staffName = "Owner"
+        )
+        val waText = BillGenerator.generateWhatsAppText(advanceBill, "KhataWise")
+        assertTrue(waText.contains("Advance credit:"))
+        assertTrue(waText.contains("₹250"))
+        assertFalse(waText.contains("-₹250"))
+        assertFalse(waText.contains("New udhari total"))
+
+        val supplierAdvance = com.example.model.SupplierKhataSummary(
+            wholesalerName = "Aggarwal Feeds",
+            wholesalerPhone = "9811223344",
+            totalPurchases = BigDecimal("10000"),
+            totalPaid = BigDecimal("11500"),
+            balancePayable = BigDecimal("-1500")
+        )
+        val supplierText = BillGenerator.generateSupplierKhataWhatsAppText(supplierAdvance, emptyList())
+        assertTrue(supplierText.contains("ADVANCE PAID"))
+        assertTrue(supplierText.contains("₹1,500"))
+        assertFalse(supplierText.contains("ALL DUES CLEARED"))
+    }
+
+    @Test
+    fun reportsDataEngine_paymentModeDetectionHandlesBankOnlineChequeNotes() {
+        assertEquals("UPI", com.example.reports.ReportsDataEngine.normalizeModeLabel("ONLINE"))
+        assertEquals("UPI", com.example.reports.ReportsDataEngine.normalizeModeLabel(null, "Paid via [UPI]"))
+        assertEquals("Bank", com.example.reports.ReportsDataEngine.normalizeModeLabel(null, "[BANK] NEFT transfer"))
+        assertEquals("Cheque", com.example.reports.ReportsDataEngine.normalizeModeLabel(null, "Cheque #12345"))
+        assertEquals("Cash", com.example.reports.ReportsDataEngine.normalizeModeLabel(null, "Paid in counter cash"))
+
+        assertTrue(com.example.reports.ReportsDataEngine.isUpiOrBankMode("ONLINE"))
+        assertTrue(com.example.reports.ReportsDataEngine.isUpiOrBankMode(null, "[BANK] RTGS"))
+        assertFalse(com.example.reports.ReportsDataEngine.isUpiOrBankMode(null, "Cheque #99"))
+        assertTrue(com.example.reports.ReportsDataEngine.isNonPhysicalCashMode(null, "Cheque #99"))
+        assertFalse(com.example.reports.ReportsDataEngine.isNonPhysicalCashMode("CASH", "Counter cash"))
+
+        val now = 1_750_000_000_000L
+        val range = com.example.reports.ReportDateRange(
+            fromStartMillis = now - 60_000L,
+            toEndMillis = now + 60_000L,
+            displayText = "Today",
+            fileTag = "Today"
+        )
+        val bankInvoice = com.example.model.PurchaseInvoice(
+            id = "inv_bank_1",
+            invoiceNumber = "PUR-88",
+            date = now,
+            wholesalerName = "Aggarwal Feeds",
+            totalInvoiceCost = BigDecimal("5000"),
+            paidAmount = BigDecimal("5000"),
+            balanceAmount = BigDecimal.ZERO,
+            notes = "[BANK] NEFT #5541"
+        )
+        val rows = com.example.reports.ReportsDataEngine.extractCanonicalCashbookRows(
+            allSales = emptyList(),
+            allPayments = emptyList(),
+            allInvoices = listOf(bankInvoice),
+            allSupplierPayments = emptyList(),
+            manualEntries = emptyList(),
+            customersById = emptyMap(),
+            range = range
+        )
+        assertEquals(1, rows.size)
+        assertEquals("Bank", rows.first().modeLabel)
+    }
 }
+
+
 

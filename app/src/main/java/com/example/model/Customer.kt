@@ -117,6 +117,39 @@ data class Customer(
         return raw.toBigDecimalOrNull()?.takeIf { it.compareTo(BigDecimal.ZERO) != 0 } ?: BigDecimal.ZERO
     }
 
+    fun getPayerPerCustomerLimit(): BigDecimal? {
+        val raw = runCatching { parseMetaObject()?.optString("payerPerCustomerLimit", "")?.trim() }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: Regex(""""payerPerCustomerLimit"\s*:\s*"([^"]*)"""").find(phonesJson)?.groupValues?.get(1)?.trim()
+            ?: ""
+        return raw.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }
+    }
+
+    fun getPayerTotalLimit(): BigDecimal? {
+        val raw = runCatching { parseMetaObject()?.optString("payerTotalLimit", "")?.trim() }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: Regex(""""payerTotalLimit"\s*:\s*"([^"]*)"""").find(phonesJson)?.groupValues?.get(1)?.trim()
+            ?: ""
+        return raw.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }
+    }
+
+    /**
+     * Custom month-end day (1..31) for payer limits, or null for calendar month last day (default).
+     */
+    fun getPayerMonthEndDay(): Int? {
+        val fromJson = runCatching {
+            val obj = parseMetaObject() ?: return@runCatching null
+            if (!obj.has("payerMonthEndDay") || obj.isNull("payerMonthEndDay")) return@runCatching null
+            obj.optInt("payerMonthEndDay", -1).takeIf { it in 1..31 }
+        }.getOrNull()
+        if (fromJson != null) return fromJson
+        val raw = Regex(""""payerMonthEndDay"\s*:\s*(\d+)""").find(phonesJson)?.groupValues?.get(1)
+        return raw?.toIntOrNull()?.takeIf { it in 1..31 }
+    }
+
+    fun hasAnyPayerLimit(): Boolean =
+        getPayerPerCustomerLimit() != null || getPayerTotalLimit() != null
+
     fun getInitials(): String {
         val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         return when {
@@ -153,8 +186,14 @@ data class Customer(
             reminderChannel: String = "WhatsApp",
             notes: String = "",
             promisedAmount: BigDecimal? = null,
-            openingUdhari: BigDecimal = BigDecimal.ZERO
+            openingUdhari: BigDecimal = BigDecimal.ZERO,
+            payerPerCustomerLimit: BigDecimal? = null,
+            payerTotalLimit: BigDecimal? = null,
+            payerMonthEndDay: Int? = null
         ): String {
+            val cleanPerCustomerLimit = payerPerCustomerLimit?.takeIf { it > BigDecimal.ZERO }
+            val cleanTotalLimit = payerTotalLimit?.takeIf { it > BigDecimal.ZERO }
+            val cleanMonthEndDay = payerMonthEndDay?.takeIf { it in 1..31 }
             try {
                 val root = JSONObject()
                 val arr = JSONArray()
@@ -176,6 +215,15 @@ data class Customer(
                 }
                 if (openingUdhari.compareTo(BigDecimal.ZERO) != 0) {
                     root.put("openingUdhari", openingUdhari.stripTrailingZeros().toPlainString())
+                }
+                if (cleanPerCustomerLimit != null) {
+                    root.put("payerPerCustomerLimit", cleanPerCustomerLimit.stripTrailingZeros().toPlainString())
+                }
+                if (cleanTotalLimit != null) {
+                    root.put("payerTotalLimit", cleanTotalLimit.stripTrailingZeros().toPlainString())
+                }
+                if (cleanMonthEndDay != null) {
+                    root.put("payerMonthEndDay", cleanMonthEndDay)
                 }
                 val serialized = root.toString()
                 if (!serialized.isNullOrBlank() && serialized.startsWith("{")) {
@@ -200,6 +248,15 @@ data class Customer(
             }
             if (openingUdhari.compareTo(BigDecimal.ZERO) != 0) {
                 parts.add(""""openingUdhari":"${openingUdhari.stripTrailingZeros().toPlainString()}"""")
+            }
+            if (cleanPerCustomerLimit != null) {
+                parts.add(""""payerPerCustomerLimit":"${cleanPerCustomerLimit.stripTrailingZeros().toPlainString()}"""")
+            }
+            if (cleanTotalLimit != null) {
+                parts.add(""""payerTotalLimit":"${cleanTotalLimit.stripTrailingZeros().toPlainString()}"""")
+            }
+            if (cleanMonthEndDay != null) {
+                parts.add(""""payerMonthEndDay":$cleanMonthEndDay""")
             }
             return "{${parts.joinToString(",")}}"
         }

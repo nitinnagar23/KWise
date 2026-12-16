@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
@@ -29,17 +30,68 @@ class KhataWiseApp : Application(), Application.ActivityLifecycleCallbacks {
 
     private var startedActivityCount = 0
     private var isConfigChangeInFlight = false
+    private var lastBackgroundedAtMs = 0L
 
     companion object {
         lateinit var instance: KhataWiseApp
             private set
 
-        // App-level security state: locked whenever app goes to background (ignoring config changes)
-        private val _isPurchasesUnlocked = MutableStateFlow(false)
-        val isPurchasesUnlocked = _isPurchasesUnlocked.asStateFlow()
+        // App Opening Lock runtime state (always starts locked on cold launch)
+        private val _isAppUnlocked = MutableStateFlow(false)
+        val isAppUnlocked = _isAppUnlocked.asStateFlow()
+
+        fun setAppUnlocked(unlocked: Boolean) {
+            _isAppUnlocked.value = unlocked
+        }
+
+        // Sensitive Areas (Reports, Suppliers/Purchases, Cashbook) runtime lock state
+        private val _isSensitiveUnlocked = MutableStateFlow(false)
+        val isSensitiveUnlocked = _isSensitiveUnlocked.asStateFlow()
+
+        // Backward-compatible alias for Purchases unlock state
+        val isPurchasesUnlocked = _isSensitiveUnlocked.asStateFlow()
+
+        fun setSensitiveUnlocked(unlocked: Boolean) {
+            _isSensitiveUnlocked.value = unlocked
+        }
 
         fun setPurchasesUnlocked(unlocked: Boolean) {
-            _isPurchasesUnlocked.value = unlocked
+            _isSensitiveUnlocked.value = unlocked
+        }
+
+        fun lockAllSessions() {
+            _isAppUnlocked.value = false
+            _isSensitiveUnlocked.value = false
+        }
+
+        fun reschedulePeriodicSync(context: android.content.Context) {
+            try {
+                val appContext = context.applicationContext
+                val workManager = WorkManager.getInstance(appContext)
+                val extraPrefs = com.example.ui.settings.SettingsExtraPrefsStore(appContext)
+                if (!extraPrefs.autoSync) {
+                    workManager.cancelUniqueWork("khatawise_periodic_sync")
+                    return
+                }
+                val networkType = if (extraPrefs.syncWifiOnly) {
+                    NetworkType.UNMETERED
+                } else {
+                    NetworkType.CONNECTED
+                }
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(networkType)
+                    .build()
+                val syncRequest = PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS)
+                    .setConstraints(constraints)
+                    .build()
+                workManager.enqueueUniquePeriodicWork(
+                    "khatawise_periodic_sync",
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    syncRequest
+                )
+            } catch (_: Exception) {
+                // WorkManager fallback
+            }
         }
     }
 
@@ -47,21 +99,23 @@ class KhataWiseApp : Application(), Application.ActivityLifecycleCallbacks {
         super.onCreate()
         instance = this
         try {
-            com.google.firebase.FirebaseApp.initializeApp(this)
-            // S-5: Initialize Firebase App Check (PlayIntegrity in release, Debug provider in debug) when available
-            val appCheckClass = Class.forName("com.google.firebase.appcheck.FirebaseAppCheck")
-            val appCheckInstance = appCheckClass.getMethod("getInstance").invoke(null)
-            val factoryClassName = if (com.example.BuildConfig.DEBUG) {
-                "com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory"
-            } else {
-                "com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory"
-            }
-            val factoryClass = Class.forName(factoryClassName)
-            val factoryInstance = factoryClass.getMethod("getInstance").invoke(null)
-            val providerFactoryInterface = Class.forName("com.google.firebase.appcheck.AppCheckProviderFactory")
-            appCheckClass.getMethod("installAppCheckProviderFactory", providerFactoryInterface)
-                .invoke(appCheckInstance, factoryInstance)
+            com.example.ui.settings.SettingsExtraPrefsStore.syncDisplayState(this)
         } catch (_: Throwable) {}
+        try {
+            com.google.firebase.FirebaseApp.initializeApp(this)
+            val appCheck = com.google.firebase.appcheck.FirebaseAppCheck.getInstance()
+            if (com.example.BuildConfig.DEBUG) {
+                val debugFactoryClass = Class.forName("com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory")
+                val debugFactory = debugFactoryClass.getMethod("getInstance").invoke(null) as com.google.firebase.appcheck.AppCheckProviderFactory
+                appCheck.installAppCheckProviderFactory(debugFactory)
+            } else {
+                appCheck.installAppCheckProviderFactory(
+                    com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory.getInstance()
+                )
+            }
+        } catch (t: Throwable) {
+            android.util.Log.e("KhataWiseApp", "Firebase App Check initialization failed", t)
+        }
         AppDatabase.getInstance(this)
         repository = CattleFeedRepository(this)
         try {
@@ -72,6 +126,9 @@ class KhataWiseApp : Application(), Application.ActivityLifecycleCallbacks {
             // Initialize FirestoreSyncEngine so AuthStateListener and realtime listeners attach immediately
             firestoreSyncEngine
         } catch (_: Throwable) {}
+        try {
+            com.example.callerpopup.CallerPhoneIndexStore.getInstance(this).rebuildFromDatabaseAsync()
+        } catch (_: Throwable) {}
 
         registerActivityLifecycleCallbacks(this)
         createNotificationChannels()
@@ -81,8 +138,23 @@ class KhataWiseApp : Application(), Application.ActivityLifecycleCallbacks {
     override fun onActivityStarted(activity: Activity) {
         if (isConfigChangeInFlight) {
             isConfigChangeInFlight = false
-        } else {
-            startedActivityCount++
+            return
+        }
+        val wasInBackground = startedActivityCount == 0
+        startedActivityCount++
+        if (wasInBackground && lastBackgroundedAtMs > 0L) {
+            try {
+                val cfg = com.example.security.AppSecurityPreferences.getInstance(this).currentConfig
+                if (com.example.security.AppSecurityLogic.shouldLockAppOnResume(
+                        config = cfg,
+                        lastBackgroundedAtMs = lastBackgroundedAtMs,
+                        nowMs = SystemClock.elapsedRealtime()
+                    )
+                ) {
+                    _isAppUnlocked.value = false
+                }
+            } catch (_: Throwable) {}
+            lastBackgroundedAtMs = 0L
         }
     }
 
@@ -94,9 +166,19 @@ class KhataWiseApp : Application(), Application.ActivityLifecycleCallbacks {
         }
         startedActivityCount--
         if (startedActivityCount <= 0) {
-            // App went to background: Immediately lock protected screen as required
-            _isPurchasesUnlocked.value = false
             startedActivityCount = 0
+            lastBackgroundedAtMs = SystemClock.elapsedRealtime()
+            // App went to background: immediately lock sensitive areas (Reports, Suppliers, Cashbook)
+            _isSensitiveUnlocked.value = false
+            try {
+                val cfg = com.example.security.AppSecurityPreferences.getInstance(this).currentConfig
+                if (cfg.appLockEnabled &&
+                    (cfg.appLockPinHash.isNotBlank() || cfg.appLockBiometricEnabled) &&
+                    cfg.appLockTimeout == com.example.security.AppLockTimeout.IMMEDIATE
+                ) {
+                    _isAppUnlocked.value = false
+                }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -122,22 +204,6 @@ class KhataWiseApp : Application(), Application.ActivityLifecycleCallbacks {
     }
 
     private fun schedulePeriodicSync() {
-        try {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
-            val syncRequest = PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS)
-                .setConstraints(constraints)
-                .build()
-
-            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-                "khatawise_periodic_sync",
-                ExistingPeriodicWorkPolicy.KEEP,
-                syncRequest
-            )
-        } catch (_: Exception) {
-            // WorkManager fallback
-        }
+        reschedulePeriodicSync(this)
     }
 }

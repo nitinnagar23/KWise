@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,12 +53,16 @@ import androidx.compose.ui.unit.sp
 import com.example.model.PurchaseInvoice
 import com.example.model.SupplierKhataSummary
 import com.example.model.SupplierPayment
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import com.example.purchases.SuppliersLogic
 import com.example.ui.theme.FlatDarkBg
 import com.example.ui.theme.FlatDarkBorder
 import com.example.ui.theme.FlatDarkCard
 import com.example.ui.theme.FlatTextMuted
 import com.example.ui.theme.FlatTextPrimary
 import com.example.ui.theme.FlatTextSecondary
+import com.example.ui.theme.TabularNumsFeature
 import com.example.util.CurrencyUtils
 import com.example.util.tr
 import java.math.BigDecimal
@@ -75,7 +80,7 @@ fun PurchaseBillsTabView(
     var selectedFilter by remember { mutableStateOf("All") } // All, Unpaid, Paid
     var searchQuery by remember { mutableStateOf("") }
     val shortDateFormat = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
-    val monthHeaderFormat = remember { SimpleDateFormat("MMMM", Locale.getDefault()) }
+    val monthHeaderFormat = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
 
     val billNoMap = remember(invoices) {
         val asc = invoices.sortedBy { it.date }
@@ -100,7 +105,7 @@ fun PurchaseBillsTabView(
 
             val matchesFilter = when (selectedFilter) {
                 "Unpaid" -> inv.balanceAmount > BigDecimal.ZERO
-                "Paid" -> inv.balanceAmount.compareTo(BigDecimal.ZERO) == 0
+                "Paid" -> inv.balanceAmount <= BigDecimal.ZERO
                 else -> true
             }
 
@@ -250,11 +255,12 @@ fun PurchaseBillsTabView(
             }
         }
 
-        // Bottom-right + Purchase bill FAB matching Suppliers · Purchase bills.pdf
+        // Bottom-right + Purchase bill FAB
         FloatingActionButton(
             onClick = onAddPurchaseBillClick,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
                 .padding(20.dp)
                 .testTag("add_purchase_fab"),
             containerColor = SupGreen,
@@ -307,7 +313,7 @@ internal fun PurchaseBillRowCard(
         }
     }
 
-    val isPaid = invoice.balanceAmount.compareTo(BigDecimal.ZERO) == 0
+    val isPaid = invoice.balanceAmount <= BigDecimal.ZERO
     val isPartPaid = !isPaid && invoice.paidAmount > BigDecimal.ZERO
     val badgeText = when {
         isPaid -> tr("Paid", "भुगतान")
@@ -334,6 +340,17 @@ internal fun PurchaseBillRowCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val itemsDesc = remember(invoice) {
+                val list = invoice.getItems()
+                if (list.isEmpty()) {
+                    "Items"
+                } else {
+                    list.joinToString(", ") { item ->
+                        if (item.bags > 0) "${item.feedName} × ${SuppliersLogic.formatCountPlural(item.bags, "bag", "bags")}"
+                        else "${item.feedName} × ${CurrencyUtils.formatWeight(item.totalKg)} kg"
+                    }
+                }
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -344,12 +361,13 @@ internal fun PurchaseBillRowCard(
                     text = invoice.wholesalerName,
                     fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
+                    lineHeight = 21.sp,
                     color = FlatTextPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = subtitleText,
+                    text = "#$shortNo · $shortDate · $itemsDesc" + if (extraCharges > BigDecimal.ZERO && showDueInPartPaid) " · charges ${CurrencyUtils.formatInr(extraCharges)}" else "",
                     fontSize = 13.sp,
                     color = FlatTextSecondary,
                     maxLines = 2,
@@ -363,8 +381,12 @@ internal fun PurchaseBillRowCard(
             ) {
                 Text(
                     text = CurrencyUtils.formatInr(invoice.totalInvoiceCost),
-                    fontSize = 16.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = TabularNumsFeature,
+                        textAlign = TextAlign.End
+                    ),
                     color = FlatTextPrimary
                 )
                 Surface(
@@ -392,9 +414,9 @@ fun SupplierPaymentsTabView(
     onPaymentClick: (SupplierPayment) -> Unit,
     onAddPaymentClick: () -> Unit
 ) {
-    var selectedModeFilter by remember { mutableStateOf("All") } // All, Cash, UPI
+    var selectedModeFilter by remember { mutableStateOf("All") } // All, Cash, UPI, Bank
     val shortDateFormat = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
-    val monthFormat = remember { SimpleDateFormat("MMMM", Locale.getDefault()) }
+    val monthFormat = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
 
     val thirtyDaysAgo = remember {
         System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
@@ -411,11 +433,11 @@ fun SupplierPaymentsTabView(
     val payments30DaysCount = remember(payments, invoices, thirtyDaysAgo) {
         val payCnt = payments.count { it.date >= thirtyDaysAgo }
         val invPaidCnt = invoices.count { it.date >= thirtyDaysAgo && it.paidAmount > BigDecimal.ZERO }
-        (payCnt + invPaidCnt).coerceAtLeast(payments.size)
+        payCnt + invPaidCnt
     }
 
     val totalStillToPay = remember(supplierSummaries) {
-        supplierSummaries.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.balancePayable) }
+        supplierSummaries.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.balancePayable.max(BigDecimal.ZERO)) }
     }
     val suppliersToPayCount = remember(supplierSummaries) {
         supplierSummaries.count { it.balancePayable > BigDecimal.ZERO }
@@ -423,9 +445,11 @@ fun SupplierPaymentsTabView(
 
     val filteredPayments = remember(payments, selectedModeFilter) {
         payments.sortedByDescending { it.date }.filter { p ->
+            val modeUpper = p.paymentMode.trim().uppercase(Locale.ROOT)
             when (selectedModeFilter) {
-                "Cash" -> p.paymentMode.equals("CASH", ignoreCase = true)
-                "UPI" -> p.paymentMode.equals("UPI", ignoreCase = true)
+                "Cash" -> modeUpper == "CASH" || modeUpper.isBlank()
+                "UPI" -> modeUpper == "UPI" || modeUpper == "ONLINE"
+                "Bank" -> modeUpper == "BANK" || modeUpper == "BANK_TRANSFER" || modeUpper == "CHEQUE"
                 else -> true
             }
         }
@@ -497,7 +521,7 @@ fun SupplierPaymentsTabView(
                                 color = SupGreen
                             )
                             Text(
-                                text = "$payments30DaysCount payments",
+                                text = if (payments30DaysCount == 1) "1 payment" else "$payments30DaysCount payments",
                                 fontSize = 12.5.sp,
                                 color = FlatTextSecondary
                             )
@@ -530,7 +554,7 @@ fun SupplierPaymentsTabView(
                                 color = if (totalStillToPay > BigDecimal.ZERO) SupRed else SupGreen
                             )
                             Text(
-                                text = "$suppliersToPayCount suppliers",
+                                text = if (suppliersToPayCount == 1) "1 supplier" else "$suppliersToPayCount suppliers",
                                 fontSize = 12.5.sp,
                                 color = FlatTextSecondary
                             )
@@ -539,9 +563,9 @@ fun SupplierPaymentsTabView(
                 }
             }
 
-            // Filter chips: All | Cash | UPI
+            // Filter chips: All | Cash | UPI | Bank
             item {
-                val modeFilters = listOf("All", "Cash", "UPI")
+                val modeFilters = listOf("All", "Cash", "UPI", "Bank")
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -603,8 +627,16 @@ fun SupplierPaymentsTabView(
                     }
 
                     items(groupList, key = { it.id }) { payment ->
-                        val isUpi = payment.paymentMode.equals("UPI", ignoreCase = true)
-                        val modeLabel = if (isUpi) "UPI" else "Cash"
+                        val modeUpper = payment.paymentMode.trim().uppercase(Locale.ROOT)
+                        val isUpi = modeUpper == "UPI" || modeUpper == "ONLINE"
+                        val isBank = modeUpper == "BANK" || modeUpper == "BANK_TRANSFER"
+                        val isCheque = modeUpper == "CHEQUE"
+                        val modeLabel = when {
+                            isUpi -> "UPI"
+                            isBank -> "Bank"
+                            isCheque -> "Cheque"
+                            else -> "Cash"
+                        }
                         val noteDesc = payment.note.ifBlank { "part payment" }
                         val dateStr = shortDateFormat.format(Date(payment.date))
 
@@ -651,15 +683,16 @@ fun SupplierPaymentsTabView(
                                             text = payment.wholesalerName,
                                             fontSize = 15.5.sp,
                                             fontWeight = FontWeight.Bold,
+                                            lineHeight = 21.sp,
                                             color = FlatTextPrimary,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = "$modeLabel · $dateStr · $noteDesc",
                                             fontSize = 13.sp,
                                             color = FlatTextSecondary,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -671,19 +704,23 @@ fun SupplierPaymentsTabView(
                                 ) {
                                     Text(
                                         text = "−${CurrencyUtils.formatInr(payment.amount)}",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        style = TextStyle(
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = TabularNumsFeature,
+                                            textAlign = TextAlign.End
+                                        ),
                                         color = SupGreen
                                     )
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = if (isUpi) SupBlueSoft else SupGreenSoft
+                                        color = if (isUpi || isBank || isCheque) SupBlueSoft else SupGreenSoft
                                     ) {
                                         Text(
                                             text = modeLabel,
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isUpi) SupBlue else SupGreen,
+                                            color = if (isUpi || isBank || isCheque) SupBlue else SupGreen,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                         )
                                     }
@@ -695,11 +732,12 @@ fun SupplierPaymentsTabView(
             }
         }
 
-        // Bottom-right + Payment FAB matching Suppliers · Payments.pdf
+        // Bottom-right + Payment FAB
         FloatingActionButton(
             onClick = onAddPaymentClick,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
                 .padding(20.dp)
                 .testTag("add_supplier_payment_fab"),
             containerColor = SupGreen,

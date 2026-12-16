@@ -112,19 +112,117 @@ fun kwAmountColorForState(state: KwMoneyState): Color = when (state) {
     KwMoneyState.OVERDUE -> KwOverdue
 }
 
+private val RELATION_PREFIX_REGEX = Regex("""^(s/o|w/o|d/o|c/o)\s+(.+)$""", RegexOption.IGNORE_CASE)
+
+/**
+ * Normalizes Latin-script names into clean title case while preserving Devanagari/other scripts
+ * and multi-word spacing (e.g. "kajal" -> "Kajal", "tikam nagar" -> "Tikam Nagar").
+ */
+fun normalizeDisplayName(raw: String): String {
+    val trimmed = raw.trim().replace(Regex("\\s+"), " ")
+    if (trimmed.isEmpty()) return ""
+    return trimmed.split(" ").joinToString(" ") { word ->
+        if (word.isEmpty()) return@joinToString word
+        val hasUppercaseInterior = word.drop(1).any { it.isUpperCase() }
+        if (hasUppercaseInterior) {
+            // Preserve intentional mixed/uppercase tokens like "McDonald" or "SBI"
+            word.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ENGLISH) else it.toString() }
+        } else {
+            word.lowercase(java.util.Locale.ENGLISH).replaceFirstChar {
+                if (it.isLowerCase()) it.titlecase(java.util.Locale.ENGLISH) else it.toString()
+            }
+        }
+    }
+}
+
+val RELATION_PREFIX_OPTIONS: List<String> = listOf("S/o", "W/o", "D/o", "C/o")
+
+/**
+ * Splits a stored father/guardian string into a canonical prefix ("S/o", "W/o", "D/o", "C/o")
+ * and bare person name for editing in forms.
+ */
+fun splitRelationPrefix(rawFatherOrGuardian: String): Pair<String, String> {
+    val cleaned = rawFatherOrGuardian.trim().replace(Regex("\\s+"), " ")
+    if (cleaned.isEmpty()) return "S/o" to ""
+    val match = RELATION_PREFIX_REGEX.matchEntire(cleaned)
+    return if (match != null) {
+        val canonicalPrefix = when (match.groupValues[1].lowercase(java.util.Locale.ENGLISH)) {
+            "w/o" -> "W/o"
+            "d/o" -> "D/o"
+            "c/o" -> "C/o"
+            else -> "S/o"
+        }
+        canonicalPrefix to match.groupValues[2].trim()
+    } else {
+        "S/o" to cleaned
+    }
+}
+
+/**
+ * Encodes a prefix + guardian name for backwards-compatible storage in Customer.fatherName.
+ * Default "S/o" stores the normalized bare name; "W/o", "D/o", "C/o" persist the prefix.
+ */
+fun encodeRelationName(prefix: String, rawGuardianName: String): String {
+    val normalizedName = normalizeDisplayName(rawGuardianName)
+    if (normalizedName.isEmpty()) return ""
+    val canonicalPrefix = when (prefix.trim().lowercase(java.util.Locale.ENGLISH)) {
+        "w/o" -> "W/o"
+        "d/o" -> "D/o"
+        "c/o" -> "C/o"
+        else -> "S/o"
+    }
+    return if (canonicalPrefix == "S/o") normalizedName else "$canonicalPrefix $normalizedName"
+}
+
+/**
+ * Formats a relation/guardian name with canonical prefix ("S/o", "W/o", "D/o", "C/o")
+ * and title-cased name (e.g. "kajal" -> "S/o Kajal", "w/o ramesh" -> "W/o Ramesh").
+ */
+fun formatRelationName(rawFatherOrGuardian: String): String {
+    val cleaned = rawFatherOrGuardian.trim().replace(Regex("\\s+"), " ")
+    if (cleaned.isEmpty()) return ""
+    val (canonicalPrefix, rawPersonName) = splitRelationPrefix(cleaned)
+    val personName = normalizeDisplayName(rawPersonName)
+    return if (personName.isEmpty()) "" else "$canonicalPrefix $personName"
+}
+
+/**
+ * Deterministic muted warm pastel tint pair (background, foreground) for customer avatars
+ * so adjacent customers with identical initials (e.g. Rahul & Ramu -> RA) stay visually distinct.
+ */
+fun customerAvatarColors(name: String, isDarkTheme: Boolean): Pair<Color, Color> {
+    val lightPalette = listOf(
+        Color(0xFFF3EBDC) to Color(0xFF7A561E), // Warm wheat gold
+        Color(0xFFE3F0E8) to Color(0xFF1F6A4A), // Soft sage
+        Color(0xFFF5E6E1) to Color(0xFF914830), // Muted terracotta blush
+        Color(0xFFE4ECF4) to Color(0xFF2B567C), // Soft slate blue
+        Color(0xFFEEE8F4) to Color(0xFF5D437B)  // Muted plum lavender
+    )
+    val darkPalette = listOf(
+        Color(0xFF2D271C) to Color(0xFFE5C486), // Warm wheat dark
+        Color(0xFF1E2D26) to Color(0xFF7FD1A6), // Soft sage dark
+        Color(0xFF31221E) to Color(0xFFE8A48A), // Terracotta dark
+        Color(0xFF1E2934) to Color(0xFF93BCE0), // Slate blue dark
+        Color(0xFF292233) to Color(0xFFC5A8E6)  // Plum lavender dark
+    )
+    val palette = if (isDarkTheme) darkPalette else lightPalette
+    val key = name.trim().lowercase(java.util.Locale.ENGLISH)
+    val index = ((key.hashCode() and 0x7FFFFFFF) % palette.size)
+    return palette[index]
+}
+
 /**
  * Guidelines v2.1 §10 — Customer row Line 2:
- * Put "S/o" father's name first, then village (e.g. "S/o Tikam Nagar · Gohra")
- * so the father's name is never truncated ahead of the village.
+ * Put relation ("S/o" / "W/o" / "D/o" / "C/o") name first, then village (e.g. "S/o Tikam Nagar · Gohra")
+ * so the guardian's name is never truncated ahead of the village.
  */
 fun formatCustomerSubLine(fatherName: String, village: String, phone: String = ""): String {
     val parts = mutableListOf<String>()
-    val cleanFather = fatherName.trim()
-    val cleanVillage = village.trim()
+    val formattedRelation = formatRelationName(fatherName)
+    val cleanVillage = normalizeDisplayName(village)
     val cleanPhone = phone.trim()
-    if (cleanFather.isNotEmpty()) {
-        val prefixed = if (cleanFather.startsWith("S/o", ignoreCase = true)) cleanFather else "S/o $cleanFather"
-        parts.add(prefixed)
+    if (formattedRelation.isNotEmpty()) {
+        parts.add(formattedRelation)
     }
     if (cleanVillage.isNotEmpty()) {
         parts.add(cleanVillage)
@@ -405,7 +503,10 @@ fun KwQuietButton(
 fun KwStatusPill(
     state: KwMoneyState,
     label: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    selected: Boolean = false
 ) {
     val (fg, bg, border, icon) = when (state) {
         KwMoneyState.CLEAR -> StatusPillQuad(KwClear, KwClearPillBg, KwClearPillBorder, Icons.Default.CheckCircle)
@@ -413,29 +514,41 @@ fun KwStatusPill(
         KwMoneyState.OVERDUE -> StatusPillQuad(KwOverdue, KwOverduePillBg, KwOverduePillBorder, Icons.Default.Warning)
     }
     val textStyle = TextStyle(
-        fontSize = 12.5.sp,
+        fontSize = if (compact) 11.5.sp else 12.5.sp,
         fontWeight = FontWeight.SemiBold,
-        lineHeight = 19.sp,
+        lineHeight = if (compact) 16.sp else 19.sp,
         fontFeatureSettings = TabularNumsFeature
     ).forBilingualText(label)
 
+    val effectiveBorder = if (selected) BorderStroke(1.5.dp, fg) else BorderStroke(1.dp, border)
+    val clickableMod = if (onClick != null) {
+        modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick)
+    } else {
+        modifier
+    }
+
     Surface(
-        modifier = modifier,
+        modifier = clickableMod,
         shape = RoundedCornerShape(50),
         color = bg,
-        border = BorderStroke(1.dp, border),
+        border = effectiveBorder,
         shadowElevation = 0.dp
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 3.dp else 4.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(if (compact) 12.5.dp else 14.dp)
             )
             Text(
                 text = label,

@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material3.Button
@@ -80,6 +83,7 @@ import com.example.ui.theme.KwUdhariPillBg
 import com.example.ui.theme.KwUdhariPillBorder
 import com.example.ui.theme.TabularNumsFeature
 import com.example.util.CurrencyUtils
+import com.example.util.ShopAnalytics
 import com.example.util.tr
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -170,8 +174,7 @@ internal fun SetPromiseDateDialog(
         whatsappReminder: Boolean
     ) -> Unit
 ) {
-    val dayMs = 24L * 60L * 60L * 1000L
-    val defaultTomorrowMillis = startOfToday + dayMs + (12L * 60L * 60L * 1000L)
+    val defaultTomorrowMillis = ShopAnalytics.addCalendarDays(startOfToday, 1, hourOfDay = 12)
 
     var selectedDateMillis by remember {
         mutableLongStateOf(
@@ -180,7 +183,7 @@ internal fun SetPromiseDateDialog(
     }
 
     val selectedQuickOption = remember(selectedDateMillis, startOfToday) {
-        val diffDays = ((selectedDateMillis - startOfToday) / dayMs).toInt()
+        val diffDays = ShopAnalytics.calendarDaysBetween(startOfToday, selectedDateMillis)
         when (diffDays) {
             0 -> QuickPromiseOption.TODAY
             1 -> QuickPromiseOption.TOMORROW
@@ -206,11 +209,16 @@ internal fun SetPromiseDateDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 20.dp),
             shape = RoundedCornerShape(24.dp),
             color = FlatDarkCard,
@@ -360,9 +368,11 @@ internal fun SetPromiseDateDialog(
                                 Surface(
                                     onClick = {
                                         if (option.daysOffset != null) {
-                                            selectedDateMillis = startOfToday +
-                                                (option.daysOffset * dayMs) +
-                                                (12L * 60L * 60L * 1000L)
+                                            selectedDateMillis = ShopAnalytics.addCalendarDays(
+                                                startOfToday,
+                                                option.daysOffset,
+                                                hourOfDay = 12
+                                            )
                                         } else {
                                             showCalendarPicker = true
                                         }
@@ -570,14 +580,38 @@ internal fun SetPromiseDateDialog(
     }
 
     if (showCalendarPicker) {
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = selectedDateMillis)
+        val initialUtcMillis = remember(selectedDateMillis) {
+            val localCal = Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
+            Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                set(Calendar.YEAR, localCal.get(Calendar.YEAR))
+                set(Calendar.MONTH, localCal.get(Calendar.MONTH))
+                set(Calendar.DAY_OF_MONTH, localCal.get(Calendar.DAY_OF_MONTH))
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
         DatePickerDialog(
             onDismissRequest = { showCalendarPicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        pickerState.selectedDateMillis?.let { picked ->
-                            selectedDateMillis = picked
+                        pickerState.selectedDateMillis?.let { pickedUtc ->
+                            val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                                timeInMillis = pickedUtc
+                            }
+                            val localCal = Calendar.getInstance().apply {
+                                set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+                                set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+                                set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+                                set(Calendar.HOUR_OF_DAY, 9)
+                                set(Calendar.MINUTE, 0)
+                                set(Calendar.SECOND, 0)
+                                set(Calendar.MILLISECOND, 0)
+                            }
+                            selectedDateMillis = localCal.timeInMillis
                         }
                         showCalendarPicker = false
                     }
@@ -599,6 +633,9 @@ internal fun SetPromiseDateDialog(
 @Composable
 fun CollectPaymentDialog(
     customer: Customer,
+    savedUpiAccounts: List<com.example.upi.SavedUpiAccount> = emptyList(),
+    defaultPayeeNameHint: String = "KhataWise Store",
+    onSaveUpiAccounts: ((List<com.example.upi.SavedUpiAccount>) -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirmCollect: (amount: BigDecimal, note: String, customDateMillis: Long?) -> Unit
 ) {
@@ -606,6 +643,9 @@ fun CollectPaymentDialog(
         customers = listOf(customer),
         initialCustomer = customer,
         allowCustomerChange = false,
+        savedUpiAccounts = savedUpiAccounts,
+        defaultPayeeNameHint = defaultPayeeNameHint,
+        onSaveUpiAccounts = onSaveUpiAccounts,
         onDismiss = onDismiss,
         onConfirmPayment = { _, amount, note, customDateMillis ->
             onConfirmCollect(amount, note, customDateMillis)
@@ -619,29 +659,70 @@ fun UnifiedRecordPaymentDialog(
     customers: List<Customer>,
     initialCustomer: Customer? = null,
     allowCustomerChange: Boolean = true,
+    overdueCustomerIds: Set<String> = emptySet(),
+    savedUpiAccounts: List<com.example.upi.SavedUpiAccount> = emptyList(),
+    defaultPayeeNameHint: String = "KhataWise Store",
+    onSaveUpiAccounts: ((List<com.example.upi.SavedUpiAccount>) -> Unit)? = null,
+    initialAmountInput: String? = null,
+    initialPayMode: String = "CASH",
+    initialNoteInput: String = "",
+    initialCustomDateMillis: Long? = null,
+    onOpenScanToPayQr: ((customer: Customer, amount: BigDecimal, amountText: String, initialAccountId: String?, noteText: String, finalNote: String, customDateMillis: Long?) -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirmPayment: (customer: Customer, amount: BigDecimal, note: String, customDateMillis: Long?) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val udhariCustomers = remember(customers) {
-        val withDue = customers.filter { !it.isDeleted && it.totalUdhari > BigDecimal.ZERO }
-            .sortedByDescending { it.totalUdhari }
-        if (withDue.isNotEmpty()) withDue else customers.filter { !it.isDeleted }
-    }
-    var selectedCustomer by remember(initialCustomer, udhariCustomers) {
-        mutableStateOf(initialCustomer ?: udhariCustomers.firstOrNull())
-    }
-    var showCustomerPicker by remember { mutableStateOf(false) }
-    var customerSearch by remember { mutableStateOf("") }
-    var amountInput by remember(selectedCustomer?.id) {
-        val due = selectedCustomer?.totalUdhari ?: BigDecimal.ZERO
-        mutableStateOf(
-            if (due > BigDecimal.ZERO) due.setScale(0, RoundingMode.HALF_UP).toPlainString() else ""
+    val eligibleCustomers = remember(customers) {
+        customers.filter { c ->
+            !c.isDeleted &&
+                c.id != "walk_in_customer" &&
+                !c.name.equals("Walk-in Customer", ignoreCase = true) &&
+                !c.name.equals("Walk-in Cash Customer", ignoreCase = true)
+        }.sortedWith(
+            compareByDescending<Customer> { it.totalUdhari }
+                .thenBy { it.name.lowercase() }
         )
     }
-    var payMode by remember { mutableStateOf("CASH") } // CASH or UPI
-    var noteInput by remember { mutableStateOf("") }
-    var customDateMillis by remember { mutableStateOf<Long?>(null) }
+    var selectedCustomer by remember(initialCustomer?.id, eligibleCustomers) {
+        mutableStateOf(
+            initialCustomer?.let { init -> eligibleCustomers.firstOrNull { it.id == init.id } ?: init }
+                ?: eligibleCustomers.firstOrNull { it.totalUdhari > BigDecimal.ZERO }
+                ?: eligibleCustomers.firstOrNull()
+        )
+    }
+    var showCustomerPicker by remember { mutableStateOf(false) }
+    var amountInput by remember(selectedCustomer?.id, initialAmountInput) {
+        if (initialAmountInput != null && selectedCustomer?.id == initialCustomer?.id) {
+            mutableStateOf(initialAmountInput)
+        } else {
+            val due = selectedCustomer?.totalUdhari ?: BigDecimal.ZERO
+            mutableStateOf(
+                if (due > BigDecimal.ZERO) due.setScale(0, RoundingMode.HALF_UP).toPlainString() else ""
+            )
+        }
+    }
+    var payMode by remember(initialPayMode) { mutableStateOf(initialPayMode) } // CASH or UPI
+    var noteInput by remember(initialNoteInput) { mutableStateOf(initialNoteInput) }
+    var customDateMillis by remember(initialCustomDateMillis) { mutableStateOf(initialCustomDateMillis) }
+
+    // UPI QR account selection state
+    var deviceDefaultUpiId by remember(context, savedUpiAccounts) {
+        mutableStateOf(com.example.upi.UpiDevicePrefs.getDefaultUpiAccountId(context))
+    }
+    var upiOverrideId by remember { mutableStateOf<String?>(null) }
+    var showUpiPicker by remember { mutableStateOf(false) }
+    var upiPickerIsDefault by remember { mutableStateOf(false) }
+    var openQrAfterUpiPick by remember { mutableStateOf(false) }
+    var showAddUpiForm by remember { mutableStateOf(false) }
+    var showFallbackQrDialog by remember { mutableStateOf(false) }
+
+    val upiResolution = remember(savedUpiAccounts, deviceDefaultUpiId) {
+        com.example.upi.UpiQrLogic.resolveDeviceActiveUpiAccount(savedUpiAccounts, deviceDefaultUpiId)
+    }
+    val activeUpiAccount = remember(savedUpiAccounts, upiOverrideId, upiResolution) {
+        val override = upiOverrideId?.let { id -> savedUpiAccounts.firstOrNull { it.id == id } }
+        override ?: (upiResolution as? com.example.upi.ActiveUpiResolution.Ready)?.account
+    }
 
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
     val timeFormatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
@@ -650,11 +731,16 @@ fun UnifiedRecordPaymentDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .systemBarsPadding()
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 20.dp),
             shape = RoundedCornerShape(24.dp),
             color = FlatDarkCard,
@@ -728,104 +814,124 @@ fun UnifiedRecordPaymentDialog(
                                     fontWeight = FontWeight.Bold,
                                     color = FlatTextSecondary
                                 )
-                                Text(
-                                    text = if (showCustomerPicker) tr("Hide", "छुपाएं") else tr("Change", "बदलें"),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ColBrandGreen,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showCustomerPicker = !showCustomerPicker }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                                if (selectedCustomer != null) {
+                                    Text(
+                                        text = tr("Change", "बदलें"),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ColBrandGreen,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { showCustomerPicker = true }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
 
-                            if (showCustomerPicker || selectedCustomer == null) {
-                                OutlinedTextField(
-                                    value = customerSearch,
-                                    onValueChange = { customerSearch = it },
-                                    placeholder = { Text(tr("Search customer…", "ग्राहक खोजें…"), fontSize = 13.5.sp) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = FlatDarkBg,
-                                        unfocusedContainerColor = FlatDarkBg,
-                                        focusedBorderColor = ColBrandGreen,
-                                        unfocusedBorderColor = FlatDarkBorder,
-                                        focusedTextColor = FlatTextPrimary,
-                                        unfocusedTextColor = FlatTextPrimary
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                val filtered = remember(udhariCustomers, customerSearch) {
-                                    if (customerSearch.isBlank()) udhariCustomers.take(8)
-                                    else udhariCustomers.filter {
-                                        it.name.contains(customerSearch.trim(), ignoreCase = true) ||
-                                            it.village.contains(customerSearch.trim(), ignoreCase = true)
-                                    }.take(8)
-                                }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                            val cust = selectedCustomer
+                            Surface(
+                                onClick = { showCustomerPicker = true },
+                                shape = RoundedCornerShape(14.dp),
+                                color = FlatDarkBg,
+                                border = BorderStroke(1.dp, FlatDarkBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("collect_payment_customer_picker_btn")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    filtered.forEach { c ->
-                                        val isPicked = selectedCustomer?.id == c.id
-                                        Surface(
-                                            onClick = {
-                                                selectedCustomer = c
-                                                showCustomerPicker = false
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isPicked) ColBrandGreen else FlatDarkBg,
-                                            border = BorderStroke(1.dp, if (isPicked) ColBrandGreen else FlatDarkBorder)
+                                    if (cust != null) {
+                                        val initials = remember(cust.name) {
+                                            cust.name.trim()
+                                                .split(Regex("\\s+"))
+                                                .filter { it.isNotBlank() }
+                                                .take(2)
+                                                .joinToString("") { it.first().uppercaseChar().toString() }
+                                                .ifBlank { "C" }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(ColBrandGreen.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = if (c.totalUdhari > BigDecimal.ZERO) {
-                                                    "${c.name} · ${CurrencyUtils.formatInr(c.totalUdhari)}"
-                                                } else c.name,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (isPicked) Color.White else FlatTextPrimary,
+                                                text = initials,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ColBrandGreen
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = cust.name,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = FlatTextPrimary,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val subtitleText = com.example.ui.components.formatCustomerSubLine(
+                                                fatherName = cust.fatherName,
+                                                village = cust.village
+                                            )
+                                            if (subtitleText.isNotBlank()) {
+                                                Text(
+                                                    text = subtitleText,
+                                                    fontSize = 12.5.sp,
+                                                    color = FlatTextSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = if (cust.totalUdhari > BigDecimal.ZERO) {
+                                                    CurrencyUtils.formatInr(cust.totalUdhari)
+                                                } else tr("Clear", "क्लियर"),
+                                                style = TextStyle(
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = TabularNumsFeature
+                                                ),
+                                                color = if (cust.totalUdhari > BigDecimal.ZERO) KwUdhari else ColBrandGreen
+                                            )
+                                            if (cust.totalUdhari > BigDecimal.ZERO) {
+                                                Text(
+                                                    text = tr("Due", "बकाया"),
+                                                    fontSize = 11.sp,
+                                                    color = FlatTextSecondary
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = tr("Select a customer", "ग्राहक चुनें"),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = FlatTextPrimary
+                                            )
+                                            Text(
+                                                text = tr("Tap to search customers", "ग्राहक खोजने के लिए टैप करें"),
+                                                fontSize = 12.5.sp,
+                                                color = FlatTextSecondary
                                             )
                                         }
                                     }
-                                }
-                            } else {
-                                val cust = selectedCustomer!!
-                                Surface(
-                                    onClick = { showCustomerPicker = true },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = FlatDarkBg,
-                                    border = BorderStroke(1.dp, FlatDarkBorder),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = if (cust.village.isNotBlank()) "${cust.name} · ${cust.village}" else cust.name,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = FlatTextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = CurrencyUtils.formatInr(cust.totalUdhari),
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (cust.totalUdhari > BigDecimal.ZERO) kw(0xFFB91C1C) else ColBrandGreen
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = FlatTextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }
@@ -952,6 +1058,61 @@ fun UnifiedRecordPaymentDialog(
                         selectedIndex = if (payMode == "CASH") 0 else 1,
                         onSelect = { idx -> payMode = if (idx == 0) "CASH" else "UPI" }
                     )
+
+                    if (payMode == "UPI") {
+                        val triggerOpenQr: (String?) -> Unit = { accountIdOverride ->
+                            val cust = selectedCustomer
+                            if (cust == null) {
+                                showCustomerPicker = true
+                            } else {
+                                val finalUpiNote = buildString {
+                                    append("UPI")
+                                    if (noteInput.isNotBlank()) {
+                                        append(" · ")
+                                        append(noteInput.trim())
+                                    }
+                                }.ifBlank { "UPI collection" }
+                                val hostCallback = onOpenScanToPayQr
+                                if (hostCallback != null) {
+                                    hostCallback(
+                                        cust,
+                                        parsedAmount,
+                                        amountInput,
+                                        accountIdOverride ?: activeUpiAccount?.id,
+                                        noteInput,
+                                        finalUpiNote,
+                                        customDateMillis
+                                    )
+                                } else {
+                                    showFallbackQrDialog = true
+                                }
+                            }
+                        }
+
+                        com.example.ui.upi.OnlineUpiPaymentSection(
+                            accounts = savedUpiAccounts,
+                            selectedAccount = activeUpiAccount,
+                            needsDeviceDefaultSelection = upiResolution is com.example.upi.ActiveUpiResolution.NeedsDeviceDefaultSelection && upiOverrideId == null,
+                            amount = parsedAmount,
+                            onChangeUpiClick = {
+                                upiPickerIsDefault = upiResolution is com.example.upi.ActiveUpiResolution.NeedsDeviceDefaultSelection && upiOverrideId == null
+                                openQrAfterUpiPick = false
+                                showUpiPicker = true
+                            },
+                            onAddUpiClick = { showAddUpiForm = true },
+                            onShowQrClick = {
+                                if (selectedCustomer == null) {
+                                    showCustomerPicker = true
+                                } else if (activeUpiAccount == null && savedUpiAccounts.isNotEmpty()) {
+                                    upiPickerIsDefault = true
+                                    openQrAfterUpiPick = true
+                                    showUpiPicker = true
+                                } else {
+                                    triggerOpenQr(activeUpiAccount?.id)
+                                }
+                            }
+                        )
+                    }
 
                     // Note
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1151,5 +1312,138 @@ fun UnifiedRecordPaymentDialog(
                 }
             }
         }
+    }
+
+    if (showCustomerPicker && allowCustomerChange) {
+        com.example.ui.billing.SelectCustomerSheet(
+            customers = eligibleCustomers,
+            overdueCustomerIds = overdueCustomerIds,
+            onSelectCustomer = { picked ->
+                selectedCustomer = picked
+                showCustomerPicker = false
+            },
+            onAddNewCustomer = null,
+            showAddNewCustomer = false,
+            onDismiss = { showCustomerPicker = false }
+        )
+    }
+
+    if (showUpiPicker && savedUpiAccounts.isNotEmpty()) {
+        com.example.ui.upi.SelectUpiAccountSheet(
+            accounts = savedUpiAccounts,
+            selectedAccountId = activeUpiAccount?.id,
+            deviceDefaultId = deviceDefaultUpiId,
+            isSettingDeviceDefault = upiPickerIsDefault,
+            onSelect = { picked ->
+                if (upiPickerIsDefault) {
+                    com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, picked.id)
+                    deviceDefaultUpiId = picked.id
+                }
+                upiOverrideId = picked.id
+                showUpiPicker = false
+                if (openQrAfterUpiPick) {
+                    openQrAfterUpiPick = false
+                    val cust = selectedCustomer
+                    if (cust != null) {
+                        val finalUpiNote = buildString {
+                            append("UPI")
+                            if (noteInput.isNotBlank()) {
+                                append(" · ")
+                                append(noteInput.trim())
+                            }
+                        }.ifBlank { "UPI collection" }
+                        val hostCallback = onOpenScanToPayQr
+                        if (hostCallback != null) {
+                            hostCallback(
+                                cust,
+                                parsedAmount,
+                                amountInput,
+                                picked.id,
+                                noteInput,
+                                finalUpiNote,
+                                customDateMillis
+                            )
+                        } else {
+                            showFallbackQrDialog = true
+                        }
+                    }
+                }
+            },
+            onAddNewUpiId = {
+                showUpiPicker = false
+                openQrAfterUpiPick = false
+                showAddUpiForm = true
+            },
+            onDismiss = {
+                showUpiPicker = false
+                openQrAfterUpiPick = false
+            }
+        )
+    }
+
+    if (showAddUpiForm) {
+        Dialog(
+            onDismissRequest = { showAddUpiForm = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            com.example.ui.upi.AddOrEditUpiIdScreen(
+                existingAccounts = savedUpiAccounts,
+                editingAccount = null,
+                isCurrentlyDefault = false,
+                defaultPayeeNameHint = defaultPayeeNameHint,
+                onSave = { label, upiId, payeeName, makeDefault ->
+                    val result = com.example.upi.UpiQrLogic.saveUpiAccount(
+                        accounts = savedUpiAccounts,
+                        currentDefaultId = deviceDefaultUpiId,
+                        editingId = null,
+                        label = label,
+                        upiId = upiId,
+                        payeeName = payeeName,
+                        makeDefault = makeDefault,
+                        nowMillis = System.currentTimeMillis(),
+                        newId = "upi_${java.util.UUID.randomUUID().toString().take(8)}"
+                    )
+                    com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, result.deviceDefaultId)
+                    deviceDefaultUpiId = result.deviceDefaultId
+                    upiOverrideId = result.affectedAccount?.id
+                    onSaveUpiAccounts?.invoke(result.accounts)
+                    showAddUpiForm = false
+                },
+                onBack = { showAddUpiForm = false }
+            )
+        }
+    }
+
+    if (showFallbackQrDialog && selectedCustomer != null) {
+        val cust = selectedCustomer!!
+        com.example.ui.upi.ScanToPayQrDialog(
+            subtitle = "Collect payment · ${cust.name}",
+            amount = parsedAmount,
+            accounts = savedUpiAccounts,
+            initialAccountId = activeUpiAccount?.id,
+            defaultPayeeNameHint = defaultPayeeNameHint,
+            onSaveAccounts = { updatedAccounts, newDefaultId ->
+                com.example.upi.UpiDevicePrefs.setDefaultUpiAccountId(context, newDefaultId)
+                deviceDefaultUpiId = newDefaultId
+                onSaveUpiAccounts?.invoke(updatedAccounts)
+            },
+            onPaymentReceived = {
+                showFallbackQrDialog = false
+                if (parsedAmount > BigDecimal.ZERO) {
+                    val finalUpiNote = buildString {
+                        append("UPI")
+                        if (noteInput.isNotBlank()) {
+                            append(" · ")
+                            append(noteInput.trim())
+                        }
+                    }.ifBlank { "UPI collection" }
+                    onConfirmPayment(cust, parsedAmount, finalUpiNote, customDateMillis)
+                }
+            },
+            onDismiss = { showFallbackQrDialog = false }
+        )
     }
 }

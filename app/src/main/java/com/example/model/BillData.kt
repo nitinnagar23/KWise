@@ -34,9 +34,13 @@ data class BillData(
     val billDiscountAmount: BigDecimal = BigDecimal.ZERO,
     val billDiscountPercent: BigDecimal? = null,
     val gstTaxAmount: BigDecimal = BigDecimal.ZERO,
+    val gstInclusive: Boolean = false,
     val paymentMode: String = "CASH",
     val dueDateMillis: Long? = null,
     val customerFatherName: String = "",
     val isWalkInCash: Boolean = false,
-    val roundOffAmount: BigDecimal = BigDecimal.ZERO
+    val roundOffAmount: BigDecimal = BigDecimal.ZERO,
+    val payerCustomerId: String = "",
+    val payerName: String = "",
+    val payerAmount: BigDecimal = BigDecimal.ZERO
 )

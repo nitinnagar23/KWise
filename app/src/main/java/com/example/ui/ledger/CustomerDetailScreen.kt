@@ -3,6 +3,7 @@ package com.example.ui.ledger
 import android.app.DatePickerDialog
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -185,9 +186,22 @@ fun CustomerDetailScreen(
     val canAccessCollections = can(currentUser?.role, Permission.ACCESS_COLLECTIONS)
 
     val productMap = remember(products) { products.associateBy { it.id } }
+    val customersById = remember(customers) { customers.associateBy { it.id } }
     val customerSales = remember(sales, customerId) {
         sales.filter { it.customerId == customerId && !it.isDeleted && it.billStatus != "CANCELLED" }
             .sortedByDescending { it.date }
+    }
+    val payerCoveredSales = remember(sales, customerId) {
+        sales.filter {
+            it.payerCustomerId == customerId &&
+                it.customerId != customerId &&
+                !it.isDeleted &&
+                it.billStatus != "CANCELLED" &&
+                it.payerAmount > BigDecimal.ZERO
+        }.sortedByDescending { it.date }
+    }
+    val isPayerCustomer = remember(sales, customerId) {
+        com.example.ui.billing.PayerLogic.isCustomerAPayer(customerId, sales)
     }
     val customerPayments = remember(payments, customerId) {
         payments.filter { it.customerId == customerId && !it.isDeleted }
@@ -198,8 +212,14 @@ fun CustomerDetailScreen(
     }
     val billNoMap = remember(sales) { buildConsolidatedBillNoMap(sales) }
 
-    val ledgerRowsAsc = remember(customer, customerSales, customerPayments) {
-        buildCustomerLedgerRows(customer, customerSales, customerPayments)
+    val ledgerRowsAsc = remember(customer, customerSales, customerPayments, payerCoveredSales, customersById) {
+        buildCustomerLedgerRows(
+            customer = customer,
+            sales = customerSales,
+            payments = customerPayments,
+            payerCoveredSales = payerCoveredSales,
+            customersById = customersById
+        )
     }
     val ledgerRowsDesc = remember(ledgerRowsAsc) {
         ledgerRowsAsc.reversed()
@@ -237,58 +257,91 @@ fun CustomerDetailScreen(
     // Full-screen overlays
     when (activeOverlay) {
         CustomerDetailOverlay.STATEMENT -> {
-            CustomerStatementScreen(
-                customer = customer,
-                ledgerRowsAsc = ledgerRowsAsc,
-                settings = settings,
-                onBack = { activeOverlay = CustomerDetailOverlay.NONE }
-            )
+            if (isPayerCustomer) {
+                val shopHeader = remember(settings) {
+                    com.example.reports.ReportExportBuilders.buildShopHeader(settings)
+                }
+                com.example.ui.reports.PayerStatementScreen(
+                    payer = customer,
+                    allCustomers = customers,
+                    allSales = sales,
+                    allPayments = payments,
+                    shopHeader = shopHeader,
+                    onBack = { activeOverlay = CustomerDetailOverlay.NONE }
+                )
+            } else {
+                CustomerStatementScreen(
+                    customer = customer,
+                    ledgerRowsAsc = ledgerRowsAsc,
+                    settings = settings,
+                    onBack = { activeOverlay = CustomerDetailOverlay.NONE }
+                )
+            }
             return
         }
 
         CustomerDetailOverlay.COLLECT_UDHARI -> {
             CollectUdhariScreen(
                 customer = customer,
+                settings = settings,
+                onSaveUpiAccounts = { updatedAccounts ->
+                    scope.launch {
+                        repository.saveUpiAccounts(updatedAccounts)
+                    }
+                },
                 onCancel = { activeOverlay = CustomerDetailOverlay.NONE },
                 onConfirmCollect = { amount, mode, dateMillis, noteText, newPromiseMillis, sendWhatsapp ->
                     val beforeBal = customer.totalUdhari
                     val afterBal = beforeBal.subtract(amount)
                     val taggedNote = if (noteText.isNotBlank()) "[$mode] $noteText" else "[$mode] Paid at shop"
                     scope.launch {
-                        val savedPayment = repository.recordPayment(
-                            customerId = customer.id,
-                            amount = amount,
-                            note = taggedNote,
-                            paymentMode = mode,
-                            collectedByUserId = currentUser?.id.orEmpty(),
-                            actorRole = currentUser?.role,
-                            customDateMillis = dateMillis
-                        )
-                        if (newPromiseMillis != null || afterBal.compareTo(BigDecimal.ZERO) <= 0) {
-                            val updatedCust = customer.copy(
-                                totalUdhari = afterBal,
-                                promiseDate = if (afterBal > BigDecimal.ZERO) newPromiseMillis else null
+                        try {
+                            val savedPayment = repository.recordPayment(
+                                customerId = customer.id,
+                                amount = amount,
+                                note = taggedNote,
+                                paymentMode = mode,
+                                collectedByUserId = currentUser?.id.orEmpty(),
+                                actorRole = currentUser?.role,
+                                customDateMillis = dateMillis
                             )
-                            repository.saveCustomer(updatedCust, actorRole = currentUser?.role)
-                            if (newPromiseMillis != null && afterBal > BigDecimal.ZERO) {
+                            val refreshedCustomer = repository.getCustomerById(customer.id) ?: customer
+                            val liveAfterBal = refreshedCustomer.totalUdhari
+                            if (liveAfterBal.compareTo(BigDecimal.ZERO) <= 0) {
+                                ReminderScheduler.cancelReminder(context, customer.id)
+                                if (refreshedCustomer.promiseDate != null && canEditFull) {
+                                    repository.saveCustomer(
+                                        refreshedCustomer.copy(promiseDate = null),
+                                        actorRole = currentUser?.role
+                                    )
+                                }
+                            } else if (newPromiseMillis != null && canEditFull) {
+                                val updatedCust = refreshedCustomer.copy(promiseDate = newPromiseMillis)
+                                repository.saveCustomer(updatedCust, actorRole = currentUser?.role)
                                 ReminderScheduler.scheduleCustomerReminder(context, updatedCust)
                             }
-                        }
-                        val recDigits = savedPayment.id.filter { it.isDigit() }.takeLast(3).padStart(3, '0').ifBlank { "317" }
-                        val receiptObj = RecordedRepaymentReceipt(
-                            receiptNumber = "R-$recDigits",
-                            customerName = customer.name,
-                            customerPhone = customer.phone,
-                            amountReceived = amount,
-                            outstandingBefore = beforeBal,
-                            balanceNow = afterBal,
-                            paymentMode = mode,
-                            newPromiseDateMillis = if (afterBal > BigDecimal.ZERO) newPromiseMillis else null
-                        )
-                        lastRecordedReceipt = receiptObj
-                        activeOverlay = CustomerDetailOverlay.REPAYMENT_SUCCESS
-                        if (sendWhatsapp) {
-                            shareReceiptViaWhatsApp(context, receiptObj, shopName)
+                            val recDigits = savedPayment.id.filter { it.isDigit() }.takeLast(3).padStart(3, '0').ifBlank { "317" }
+                            val receiptObj = RecordedRepaymentReceipt(
+                                receiptNumber = "R-$recDigits",
+                                customerName = customer.name,
+                                customerPhone = customer.phone,
+                                amountReceived = amount,
+                                outstandingBefore = beforeBal,
+                                balanceNow = liveAfterBal,
+                                paymentMode = mode,
+                                newPromiseDateMillis = if (liveAfterBal > BigDecimal.ZERO) newPromiseMillis else null
+                            )
+                            lastRecordedReceipt = receiptObj
+                            activeOverlay = CustomerDetailOverlay.REPAYMENT_SUCCESS
+                            if (sendWhatsapp) {
+                                shareReceiptViaWhatsApp(context, receiptObj, shopName)
+                            }
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                e.localizedMessage ?: "Failed to record payment",
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
                     }
                 }
@@ -325,8 +378,16 @@ fun CustomerDetailScreen(
                 onCancel = { activeOverlay = CustomerDetailOverlay.NONE },
                 onSaveCustomer = { updatedCustomer ->
                     scope.launch {
-                        repository.saveCustomer(updatedCustomer, actorRole = currentUser?.role)
-                        activeOverlay = CustomerDetailOverlay.NONE
+                        try {
+                            repository.saveCustomer(updatedCustomer, actorRole = currentUser?.role)
+                            activeOverlay = CustomerDetailOverlay.NONE
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                e.localizedMessage ?: "Failed to save customer",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 },
                 onRequestDeleteCustomer = if (canEditFull) {
@@ -344,8 +405,16 @@ fun CustomerDetailScreen(
                     onConfirmDelete = {
                         showDeleteConfirmDialog = false
                         scope.launch {
-                            repository.deleteCustomer(customer.id, currentUser)
-                            onBack()
+                            try {
+                                repository.deleteCustomer(customer.id, currentUser)
+                                onBack()
+                            } catch (e: IllegalStateException) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    e.message ?: "Cannot delete payer with open due",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
                     },
                     onDismiss = { showDeleteConfirmDialog = false }
@@ -415,13 +484,14 @@ fun CustomerDetailScreen(
     val groupedCustomerBills = remember(customerSales) {
         groupSalesIntoBills(customerSales, descending = true)
     }
-    val accountHistory = remember(customer, groupedCustomerBills, customerPayments, billNoMap, isOverdue) {
+    val accountHistory = remember(customer, groupedCustomerBills, customerPayments, billNoMap, isOverdue, customersById) {
         buildCustomerAccountHistory(
             customer = customer,
             groupedBills = groupedCustomerBills,
             payments = customerPayments,
             billNoMap = billNoMap,
-            isCustomerOverdue = isOverdue
+            isCustomerOverdue = isOverdue,
+            customersById = customersById
         )
     }
 
@@ -580,40 +650,41 @@ fun CustomerDetailScreen(
                                 verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
+                                val (detailAvatarBg, detailAvatarFg) = com.example.ui.components.customerAvatarColors(
+                                    name = customer.name,
+                                    isDarkTheme = com.example.ui.theme.KwThemeState.isDark
+                                )
                                 Box(
                                     modifier = Modifier
                                         .size(56.dp)
                                         .clip(CircleShape)
-                                        .background(KwRaised),
+                                        .background(detailAvatarBg),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = customer.getInitials(),
                                         fontSize = 19.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = KwGoldText
+                                        color = detailAvatarFg
                                     )
                                 }
 
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val displayCustomerName = com.example.ui.components.normalizeDisplayName(customer.name)
                                     Text(
-                                        text = customer.name,
+                                        text = displayCustomerName,
                                         style = TextStyle(
                                             fontSize = 20.sp,
                                             fontWeight = FontWeight.Bold,
                                             lineHeight = 26.sp
-                                        ).forBilingualText(customer.name),
+                                        ).forBilingualText(displayCustomerName),
                                         color = KwText,
                                         maxLines = 2
                                     )
-                                    if (customer.fatherName.isNotBlank()) {
-                                        val fatherText = if (customer.fatherName.trim().startsWith("S/o", ignoreCase = true)) {
-                                            customer.fatherName.trim()
-                                        } else {
-                                            "S/o ${customer.fatherName.trim()}"
-                                        }
+                                    val relationText = com.example.ui.components.formatRelationName(customer.fatherName)
+                                    if (relationText.isNotEmpty()) {
                                         Text(
-                                            text = fatherText,
+                                            text = relationText,
                                             fontSize = 14.sp,
                                             color = KwTextSecondary
                                         )
@@ -765,12 +836,37 @@ fun CustomerDetailScreen(
 
                                             Surface(
                                                 onClick = {
-                                                    val msg = ShopAnalytics.buildSmartHindiUdhariReminder(
-                                                        customer = customer,
+                                                    val extraPrefs = com.example.ui.settings.SettingsExtraPrefsStore(context)
+                                                    val isHindi = settings?.language == "hi"
+                                                    val startOfToday = java.util.Calendar.getInstance().apply {
+                                                        set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                                        set(java.util.Calendar.MINUTE, 0)
+                                                        set(java.util.Calendar.SECOND, 0)
+                                                        set(java.util.Calendar.MILLISECOND, 0)
+                                                    }.timeInMillis
+                                                    val isOverdue = customer.promiseDate != null && customer.promiseDate!! < startOfToday
+                                                    val templateId = if (isOverdue) "overdue_notice" else "due_reminder"
+                                                    val amtFormatted = CurrencyUtils.formatInr(customer.totalUdhari)
+                                                    val promiseFormatted = customer.promiseDate?.let {
+                                                        SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(it))
+                                                    } ?: if (isHindi) "आज" else "today"
+                                                    val rendered = com.example.ui.settings.renderReminderMessageFromTemplate(
+                                                        extraPrefs = extraPrefs,
+                                                        templateId = templateId,
+                                                        isHindi = isHindi,
+                                                        customerName = customer.name,
+                                                        amountFormatted = amtFormatted,
+                                                        promiseDateFormatted = promiseFormatted,
+                                                        balanceFormatted = amtFormatted,
                                                         shopName = shopName,
-                                                        shopUpiId = shopUpi
+                                                        shopUpi = shopUpi
                                                     )
-                                                    sendWhatsAppToCustomer(context, tp.number, msg)
+                                                    com.example.ui.settings.sendRenderedCustomerReminder(
+                                                        context = context,
+                                                        phone = tp.number,
+                                                        renderedMessage = rendered,
+                                                        channel = extraPrefs.reminderChannel
+                                                    )
                                                 },
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = KwRaised,
@@ -1236,15 +1332,17 @@ fun CustomerDetailScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = KwText
                             )
-                            Text(
-                                text = tr("Statement →", "स्टेटमेंट →"),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = KwPrimary,
-                                modifier = Modifier
-                                    .clickable { activeOverlay = CustomerDetailOverlay.STATEMENT }
-                                    .testTag("open_customer_statement_btn")
-                            )
+                            if (canViewFull) {
+                                Text(
+                                    text = tr("Statement →", "स्टेटमेंट →"),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = KwPrimary,
+                                    modifier = Modifier
+                                        .clickable { activeOverlay = CustomerDetailOverlay.STATEMENT }
+                                        .testTag("open_customer_statement_btn")
+                                )
+                            }
                         }
                     }
 
@@ -1431,92 +1529,171 @@ fun CustomerDetailScreen(
                         }
                     }
 
-                    // 3-column Billed / Received / Due summary strip
+                    // Top summary boxes (§4: when customer has payer-covered bills, show Due + Paid by payers for the month)
                     if (canViewFull) {
                         item {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
-                                    .padding(bottom = 8.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                color = KwCard,
-                                border = BorderStroke(1.dp, KwBorder),
-                                shadowElevation = 0.dp
-                            ) {
+                            if (summary.hasAnyPayerBill) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+                                        .padding(bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Column(
+                                    Surface(
                                         modifier = Modifier.weight(1f),
-                                        horizontalAlignment = Alignment.Start,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = KwCard,
+                                        border = BorderStroke(1.dp, KwBorder),
+                                        shadowElevation = 0.dp
                                     ) {
-                                        Text(
-                                            text = tr("Billed", "कुल बिल"),
-                                            fontSize = 12.sp,
-                                            color = KwTextSecondary
-                                        )
-                                        Text(
-                                            text = CurrencyUtils.formatInr(summary.totalBilled),
-                                            style = TextStyle(
-                                                fontSize = 17.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                fontFeatureSettings = TabularNumsFeature
-                                            ),
-                                            color = KwText,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = tr("Due", "बाकी"),
+                                                fontSize = 12.sp,
+                                                color = KwTextSecondary
+                                            )
+                                            Text(
+                                                text = CurrencyUtils.formatInr(summary.totalDue),
+                                                style = TextStyle(
+                                                    fontSize = 18.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = TabularNumsFeature
+                                                ),
+                                                color = if (summary.totalDue > BigDecimal.ZERO) KwUdhari else KwText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
 
-                                    Column(
+                                    Surface(
                                         modifier = Modifier.weight(1f),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = KwCard,
+                                        border = BorderStroke(1.dp, KwBorder),
+                                        shadowElevation = 0.dp
                                     ) {
-                                        Text(
-                                            text = tr("Received", "प्राप्त"),
-                                            fontSize = 12.sp,
-                                            color = KwTextSecondary
-                                        )
-                                        Text(
-                                            text = CurrencyUtils.formatInr(summary.totalReceived),
-                                            style = TextStyle(
-                                                fontSize = 17.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                fontFeatureSettings = TabularNumsFeature
-                                            ),
-                                            color = KwText,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = tr("Paid by payers", "पेयर द्वारा भुगतान"),
+                                                fontSize = 12.sp,
+                                                color = KwTextSecondary
+                                            )
+                                            Text(
+                                                text = CurrencyUtils.formatInr(summary.paidByPayersThisMonth),
+                                                style = TextStyle(
+                                                    fontSize = 18.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = TabularNumsFeature
+                                                ),
+                                                color = KwText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = tr("This month", "इस महीने"),
+                                                fontSize = 11.5.sp,
+                                                color = KwTextSecondary
+                                            )
+                                        }
                                     }
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        horizontalAlignment = Alignment.End,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                }
+                            } else {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+                                        .padding(bottom = 8.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = KwCard,
+                                    border = BorderStroke(1.dp, KwBorder),
+                                    shadowElevation = 0.dp
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = tr("Due", "बाकी"),
-                                            fontSize = 12.sp,
-                                            color = KwTextSecondary
-                                        )
-                                        Text(
-                                            text = CurrencyUtils.formatInr(summary.totalDue),
-                                            style = TextStyle(
-                                                fontSize = 17.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                fontFeatureSettings = TabularNumsFeature
-                                            ),
-                                            color = if (isOverdue && summary.totalDue > BigDecimal.ZERO) KwOverdue else KwText,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalAlignment = Alignment.Start,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = tr("Billed", "कुल बिल"),
+                                                fontSize = 12.sp,
+                                                color = KwTextSecondary
+                                            )
+                                            Text(
+                                                text = CurrencyUtils.formatInr(summary.totalBilled),
+                                                style = TextStyle(
+                                                    fontSize = 17.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = TabularNumsFeature
+                                                ),
+                                                color = KwText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = tr("Received", "प्राप्त"),
+                                                fontSize = 12.sp,
+                                                color = KwTextSecondary
+                                            )
+                                            Text(
+                                                text = CurrencyUtils.formatInr(summary.totalReceived),
+                                                style = TextStyle(
+                                                    fontSize = 17.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = TabularNumsFeature
+                                                ),
+                                                color = KwText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = tr("Due", "बाकी"),
+                                                fontSize = 12.sp,
+                                                color = KwTextSecondary
+                                            )
+                                            Text(
+                                                text = CurrencyUtils.formatInr(summary.totalDue),
+                                                style = TextStyle(
+                                                    fontSize = 17.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = TabularNumsFeature
+                                                ),
+                                                color = if (isOverdue && summary.totalDue > BigDecimal.ZERO) KwOverdue else KwText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1581,6 +1758,20 @@ fun CustomerDetailScreen(
                                         onClick = { selectedSaleForInspector = historyItem.bill.primarySale }
                                     )
                                 }
+                            }
+                        }
+
+                        if (summary.hasAnyPayerBill) {
+                            item(key = "payer_exclusion_note") {
+                                Text(
+                                    text = "Amounts paid by a payer are not added to ${customer.name}'s due.",
+                                    fontSize = 12.5.sp,
+                                    color = KwTextSecondary,
+                                    modifier = Modifier.padding(
+                                        horizontal = KwTokens.SCREEN_PADDING_DP.dp,
+                                        vertical = 12.dp
+                                    )
+                                )
                             }
                         }
                     }
@@ -1702,7 +1893,7 @@ fun CustomerDetailScreen(
                                     color = KwTextSecondary
                                 )
 
-                                if (hasUdhari) {
+                                if (hasUdhari && canEditFull) {
                                     Surface(
                                         onClick = {
                                             val cal = Calendar.getInstance()
@@ -1715,9 +1906,17 @@ fun CustomerDetailScreen(
                                                     cal.set(y, m, d, 9, 0, 0)
                                                     val target = cal.timeInMillis
                                                     scope.launch {
-                                                        val updated = customer.copy(promiseDate = target)
-                                                        repository.saveCustomer(updated, actorRole = currentUser?.role)
-                                                        ReminderScheduler.scheduleCustomerReminder(context, updated)
+                                                        try {
+                                                            val updated = customer.copy(promiseDate = target)
+                                                            repository.saveCustomer(updated, actorRole = currentUser?.role)
+                                                            ReminderScheduler.scheduleCustomerReminder(context, updated)
+                                                        } catch (e: Exception) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                e.localizedMessage ?: "Not permitted to set promise date",
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }
                                                     }
                                                 },
                                                 cal.get(Calendar.YEAR),
@@ -2228,14 +2427,17 @@ private fun sendWhatsAppToCustomer(
 ) {
     val digits = rawPhone.filter { it.isDigit() }
     val formattedPhone = if (digits.length == 10) "91$digits" else digits
-    try {
-        val uri = if (formattedPhone.isNotBlank()) {
-            Uri.parse("https://api.whatsapp.com/send?phone=$formattedPhone&text=${Uri.encode(message)}")
-        } else {
-            Uri.parse("https://api.whatsapp.com/send?text=${Uri.encode(message)}")
-        }
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-    } catch (_: Exception) {
+    val uri = if (formattedPhone.isNotBlank()) {
+        Uri.parse("https://api.whatsapp.com/send?phone=$formattedPhone&text=${Uri.encode(message)}")
+    } else {
+        Uri.parse("https://api.whatsapp.com/send?text=${Uri.encode(message)}")
+    }
+    val launched = safeStartActivity(
+        context,
+        Intent(Intent.ACTION_VIEW, uri),
+        "WhatsApp not available"
+    )
+    if (!launched) {
         val share = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, message)

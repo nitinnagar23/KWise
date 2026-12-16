@@ -1,5 +1,11 @@
 package com.example.util
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
@@ -11,23 +17,57 @@ object CurrencyUtils {
     val WEIGHT_SCALE = 2
     val ROUNDING = RoundingMode.HALF_UP
 
+    private val _indianNumberFormatFlow = MutableStateFlow(true)
+    val indianNumberFormatFlow: StateFlow<Boolean> = _indianNumberFormatFlow.asStateFlow()
+
+    private var _useIndianNumberFormatState by mutableStateOf(true)
+
+    var useIndianNumberFormat: Boolean
+        get() = _useIndianNumberFormatState
+        set(value) {
+            _useIndianNumberFormatState = value
+            _indianNumberFormatFlow.value = value
+        }
+
     /**
      * Formats BigDecimal amount into Indian Rupee format with ₹ symbol
-     * Example: 100000 -> ₹1,00,000
-     * Example: 1550.50 -> ₹1,550.50
+     * Example (Indian): 100000 -> ₹1,00,000
+     * Example (International): 100000 -> ₹100,000
      */
     fun formatInr(amount: BigDecimal?, includeDecimals: Boolean = false): String {
         if (amount == null) return "₹0"
         val scaled = amount.setScale(if (includeDecimals) 2 else 0, ROUNDING)
-        return "₹" + formatIndianNumber(scaled, includeDecimals)
+        return "₹" + formatNumber(scaled, includeDecimals)
     }
 
     fun formatInr(amount: Double, includeDecimals: Boolean = false): String {
-        return formatInr(BigDecimal(amount.toString()), includeDecimals)
+        if (amount.isNaN() || amount.isInfinite()) return "₹0"
+        return formatInr(BigDecimal.valueOf(amount), includeDecimals)
     }
 
     fun formatInr(amount: Long): String {
         return formatInr(BigDecimal(amount), false)
+    }
+
+    fun formatNumber(value: BigDecimal, includeDecimals: Boolean = false): String {
+        return if (useIndianNumberFormat) {
+            formatIndianNumber(value, includeDecimals)
+        } else {
+            formatInternationalNumber(value, includeDecimals)
+        }
+    }
+
+    private fun formatInternationalNumber(value: BigDecimal, includeDecimals: Boolean): String {
+        val isNegative = value.signum() < 0
+        val absVal = value.abs()
+        val plainStr = absVal.setScale(if (includeDecimals) 2 else 0, ROUNDING).toPlainString()
+        val parts = plainStr.split(".")
+        val integerPart = parts[0]
+        val decimalPart = if (parts.size > 1 && includeDecimals) ".${parts[1]}" else ""
+
+        val grouped = integerPart.reversed().chunked(3).joinToString(",").reversed()
+        val result = grouped + decimalPart
+        return if (isNegative) "-$result" else result
     }
 
     /**

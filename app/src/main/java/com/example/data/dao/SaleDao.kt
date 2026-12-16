@@ -12,11 +12,17 @@ interface SaleDao {
     @Query("SELECT * FROM sales WHERE isDeleted = 0 ORDER BY date DESC")
     fun getAllSales(): Flow<List<SaleEntry>>
 
+    @Query("SELECT * FROM sales")
+    suspend fun getAllSalesListIncludingDeleted(): List<SaleEntry>
+
     @Query("SELECT * FROM sales WHERE isDeleted = 0 AND customerId = :customerId ORDER BY date DESC")
     fun getSalesByCustomer(customerId: String): Flow<List<SaleEntry>>
 
     @Query("SELECT * FROM sales WHERE isDeleted = 0 AND customerId = :customerId")
     suspend fun getSalesListByCustomer(customerId: String): List<SaleEntry>
+
+    @Query("SELECT * FROM sales WHERE isDeleted = 0 AND payerCustomerId = :payerId")
+    suspend fun getSalesListByPayer(payerId: String): List<SaleEntry>
 
     @Query("SELECT * FROM sales WHERE isDeleted = 0 AND soldByUserId = :userId ORDER BY date DESC")
     fun getSalesByUser(userId: String): Flow<List<SaleEntry>>
@@ -45,6 +51,6 @@ interface SaleDao {
     @Query("UPDATE sales SET isDeleted = 1, updatedAt = :updatedAt, syncStatus = 'PENDING' WHERE id = :saleId")
     suspend fun softDeleteSale(saleId: String, updatedAt: Long = System.currentTimeMillis())
 
-    @Query("SELECT SUM(CAST(quantityKg AS REAL)) FROM sales WHERE isDeleted = 0 AND productId = :productId")
+    @Query("SELECT SUM(CAST(quantityKg AS REAL)) FROM sales WHERE isDeleted = 0 AND billStatus != 'CANCELLED' AND productId = :productId")
     suspend fun getTotalSoldKgForProduct(productId: String): Double?
 }

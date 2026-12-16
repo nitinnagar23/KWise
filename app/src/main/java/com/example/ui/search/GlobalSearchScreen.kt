@@ -178,6 +178,7 @@ private val SearchAvatarText: Color get() = kw(0xFF1E293B)
 @Composable
 fun GlobalSearchScreen(
     repository: CattleFeedRepository,
+    currentUser: com.example.model.User? = null,
     onCancel: () -> Unit,
     onSelectCustomer: (String) -> Unit,
     onNavigateToBills: () -> Unit,
@@ -187,6 +188,10 @@ fun GlobalSearchScreen(
     onNavigateToStaff: () -> Unit = {}
 ) {
     BackHandler { onCancel() }
+
+    val canViewCustomerFull = com.example.model.can(currentUser?.role, com.example.model.Permission.VIEW_CUSTOMER_FULL)
+    val canAccessSuppliers = com.example.model.can(currentUser?.role, com.example.model.Permission.ACCESS_SUPPLIERS)
+    val canManageStaff = com.example.model.can(currentUser?.role, com.example.model.Permission.MANAGE_STAFF)
 
     val context = LocalContext.current
     val recentStore = remember(context) { RecentSearchStore(context) }
@@ -222,12 +227,17 @@ fun GlobalSearchScreen(
         groupSalesIntoBills(sales.filter { !it.isDeleted && it.billStatus != "CANCELLED" }, descending = true)
     }
 
-    val allSuppliers = remember(purchaseInvoices, purchases, supplierPayments, productsById) {
+    val savedSupplierMeta = remember(context) {
+        com.example.ui.purchases.SupplierMetadataStore.loadAll(context)
+    }
+
+    val allSuppliers = remember(purchaseInvoices, purchases, supplierPayments, productsById, savedSupplierMeta) {
         buildSupplierSearchSummaries(
             invoices = purchaseInvoices.filter { !it.isDeleted },
             purchases = purchases.filter { !it.isDeleted },
             payments = supplierPayments.filter { !it.isDeleted },
-            productsById = productsById
+            productsById = productsById,
+            savedSupplierMeta = savedSupplierMeta
         )
     }
 
@@ -254,10 +264,15 @@ fun GlobalSearchScreen(
                 }
             }
             trimmedQuery.isNotBlank() -> {
+                val compactQuery = trimmedQuery.replace(" ", "")
                 activeCustomers.filter { c ->
                     c.name.contains(trimmedQuery, ignoreCase = true) ||
+                        c.fatherName.contains(trimmedQuery, ignoreCase = true) ||
                         c.village.contains(trimmedQuery, ignoreCase = true) ||
-                        c.phone.replace(" ", "").contains(trimmedQuery.replace(" ", ""), ignoreCase = true)
+                        c.phone.replace(" ", "").contains(compactQuery, ignoreCase = true) ||
+                        c.getTaggedPhones().any { tp ->
+                            tp.number.replace(" ", "").contains(compactQuery, ignoreCase = true)
+                        }
                 }
             }
             else -> emptyList()
@@ -271,13 +286,18 @@ fun GlobalSearchScreen(
                 allGroupedBills.filter { it.date >= startOfToday }
             }
             trimmedQuery.isNotBlank() -> {
+                val compactQuery = trimmedQuery.replace(" ", "")
                 allGroupedBills.filter { bill ->
                     val cust = customersById[bill.customerId]
                     val staff = usersById[bill.soldByUserId]
                     val matchesBillNo = cleanBillQuery.isNotEmpty() && bill.billNumber.contains(cleanBillQuery, ignoreCase = true)
                     val matchesCustomer = cust != null && (
                         cust.name.contains(trimmedQuery, ignoreCase = true) ||
-                            cust.phone.contains(trimmedQuery, ignoreCase = true) ||
+                            cust.fatherName.contains(trimmedQuery, ignoreCase = true) ||
+                            cust.phone.replace(" ", "").contains(compactQuery, ignoreCase = true) ||
+                            cust.getTaggedPhones().any { tp ->
+                                tp.number.replace(" ", "").contains(compactQuery, ignoreCase = true)
+                            } ||
                             cust.village.contains(trimmedQuery, ignoreCase = true)
                         )
                     val matchesItem = bill.items.any { line ->
@@ -292,8 +312,10 @@ fun GlobalSearchScreen(
     }
 
     // Filtered Suppliers
-    val matchingSuppliers = remember(allSuppliers, trimmedQuery, activeQuickFind) {
-        when {
+    val matchingSuppliers = remember(allSuppliers, trimmedQuery, activeQuickFind, canAccessSuppliers) {
+        if (!canAccessSuppliers) {
+            emptyList()
+        } else when {
             activeQuickFind == QuickFindPreset.UNPAID_SUPPLIER_BILLS -> {
                 allSuppliers.filter { it.balancePayable > BigDecimal.ZERO }
             }
@@ -318,7 +340,12 @@ fun GlobalSearchScreen(
                     emptySet()
                 }
                 activeProducts.filter { p ->
-                    p.id in reorderIds || p.currentStockKg <= p.kgPerBag.multiply(BigDecimal("3"))
+                    val lowThreshold = if (!p.isLooseOnly && p.safeKgPerBag > BigDecimal.ONE) {
+                        p.safeKgPerBag.multiply(BigDecimal("3"))
+                    } else {
+                        BigDecimal("20")
+                    }
+                    p.id in reorderIds || p.currentStockKg <= lowThreshold
                 }
             }
             trimmedQuery.isNotBlank() -> {
@@ -331,13 +358,13 @@ fun GlobalSearchScreen(
     }
 
     // Filtered Staff (when searching by staff name in All tab)
-    val matchingStaff = remember(users, trimmedQuery) {
-        if (trimmedQuery.isBlank()) {
+    val matchingStaff = remember(users, trimmedQuery, canManageStaff) {
+        if (!canManageStaff || trimmedQuery.isBlank()) {
             emptyList()
         } else {
             users.filter { u ->
-                u.name.contains(trimmedQuery, ignoreCase = true) ||
-                    u.email.contains(trimmedQuery, ignoreCase = true)
+                !u.isDeleted && (u.name.contains(trimmedQuery, ignoreCase = true) ||
+                    u.email.contains(trimmedQuery, ignoreCase = true))
             }
         }
     }
@@ -495,13 +522,15 @@ fun GlobalSearchScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf(
-                SearchFilterTab.ALL to tr("All", "सभी"),
-                SearchFilterTab.CUSTOMERS to tr("Customers", "ग्राहक"),
-                SearchFilterTab.BILLS to tr("Bills", "बिल"),
-                SearchFilterTab.ITEMS to tr("Items", "आइटम"),
-                SearchFilterTab.SUPPLIERS to tr("Suppliers", "सप्लायर")
-            ).forEach { (tab, label) ->
+            buildList {
+                add(SearchFilterTab.ALL to tr("All", "सभी"))
+                add(SearchFilterTab.CUSTOMERS to tr("Customers", "ग्राहक"))
+                add(SearchFilterTab.BILLS to tr("Bills", "बिल"))
+                add(SearchFilterTab.ITEMS to tr("Items", "आइटम"))
+                if (canAccessSuppliers) {
+                    add(SearchFilterTab.SUPPLIERS to tr("Suppliers", "सप्लायर"))
+                }
+            }.forEach { (tab, label) ->
                 val selected = selectedTab == tab
                 Surface(
                     modifier = Modifier
@@ -694,19 +723,23 @@ fun GlobalSearchScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        QuickFindTileCard(
-                            title = tr("Unpaid supplier bills", "बकाया सप्लायर बिल"),
-                            subtitle = tr("Part paid or unpaid", "आंशिक या बकाया"),
-                            icon = Icons.Default.LocalShipping,
-                            iconTint = kw(0xFF1D4ED8),
-                            iconBg = SearchBlueSoft,
-                            testTag = "quick_find_unpaid_suppliers",
-                            onClick = {
-                                activeQuickFind = QuickFindPreset.UNPAID_SUPPLIER_BILLS
-                                selectedTab = SearchFilterTab.SUPPLIERS
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (canAccessSuppliers) {
+                            QuickFindTileCard(
+                                title = tr("Unpaid supplier bills", "बकाया सप्लायर बिल"),
+                                subtitle = tr("Part paid or unpaid", "आंशिक या बकाया"),
+                                icon = Icons.Default.LocalShipping,
+                                iconTint = kw(0xFF1D4ED8),
+                                iconBg = SearchBlueSoft,
+                                testTag = "quick_find_unpaid_suppliers",
+                                onClick = {
+                                    activeQuickFind = QuickFindPreset.UNPAID_SUPPLIER_BILLS
+                                    selectedTab = SearchFilterTab.SUPPLIERS
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
 
@@ -745,7 +778,8 @@ fun GlobalSearchScreen(
                 // =========================================================
                 val showCustomersSection = selectedTab == SearchFilterTab.ALL || selectedTab == SearchFilterTab.CUSTOMERS
                 val showBillsSection = selectedTab == SearchFilterTab.ALL || selectedTab == SearchFilterTab.BILLS
-                val showSuppliersSection = selectedTab == SearchFilterTab.ALL || selectedTab == SearchFilterTab.SUPPLIERS
+                val showSuppliersSection = canAccessSuppliers &&
+                    (selectedTab == SearchFilterTab.ALL || selectedTab == SearchFilterTab.SUPPLIERS)
                 val showItemsSection = selectedTab == SearchFilterTab.ALL || selectedTab == SearchFilterTab.ITEMS
 
                 // 1. CUSTOMERS SECTION
@@ -791,6 +825,7 @@ fun GlobalSearchScreen(
                                             customer = cust,
                                             highlightQuery = trimmedQuery,
                                             startOfToday = startOfToday,
+                                            showBalanceBadge = canViewCustomerFull,
                                             onClick = {
                                                 if (trimmedQuery.isNotEmpty()) {
                                                     recentStore.addRecentSearch(trimmedQuery, customerSearchCatLabel)
@@ -1198,6 +1233,7 @@ private fun CustomerSearchResultRow(
     customer: Customer,
     highlightQuery: String,
     startOfToday: Long,
+    showBalanceBadge: Boolean = true,
     onClick: () -> Unit
 ) {
     val subLine = buildList {
@@ -1206,17 +1242,33 @@ private fun CustomerSearchResultRow(
     }.joinToString(" · ").ifBlank { tr("Customer", "ग्राहक") }
 
     val settledText = tr("Settled", "चुकता")
-    // Compute due/overdue/settled badge matching Screenshot 2
-    val (badgeLabel, badgeBg, badgeTextColor) = remember(customer, startOfToday, settledText) {
+    val isHindi = tr("en", "hi") == "hi"
+    val (badgeLabel, badgeBg, badgeTextColor) = remember(customer, startOfToday, settledText, isHindi) {
         if (customer.totalUdhari <= BigDecimal.ZERO) {
             Triple(settledText, SearchGreenSoft, SearchGreen)
         } else if (customer.promiseDate != null) {
-            val diffDays = ((customer.promiseDate!! - startOfToday) / (1000L * 60 * 60 * 24)).toInt()
+            val diffDays = ShopAnalytics.calendarDaysBetween(startOfToday, customer.promiseDate!!)
             when {
-                diffDays < 0 -> Triple("Overdue ${-diffDays} days", SearchRedSoft, SearchRedText)
-                diffDays == 0 -> Triple("Due today", SearchRedSoft, SearchRedText)
-                diffDays <= 3 -> Triple("Due $diffDays days", SearchRedSoft, SearchRedText)
-                else -> Triple("In $diffDays days", SearchBlueSoft, SearchBlueText)
+                diffDays < 0 -> Triple(
+                    if (isHindi) "${-diffDays} दिन ओवरड्यू" else "Overdue ${-diffDays} days",
+                    SearchRedSoft,
+                    SearchRedText
+                )
+                diffDays == 0 -> Triple(
+                    if (isHindi) "आज देय" else "Due today",
+                    SearchRedSoft,
+                    SearchRedText
+                )
+                diffDays <= 3 -> Triple(
+                    if (isHindi) "$diffDays दिन में देय" else "Due $diffDays days",
+                    SearchRedSoft,
+                    SearchRedText
+                )
+                else -> Triple(
+                    if (isHindi) "$diffDays दिन में" else "In $diffDays days",
+                    SearchBlueSoft,
+                    SearchBlueText
+                )
             }
         } else {
             Triple(CurrencyUtils.formatInr(customer.totalUdhari), SearchRedSoft, SearchRedText)
@@ -1257,19 +1309,21 @@ private fun CustomerSearchResultRow(
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        if (showBalanceBadge) {
+            Spacer(modifier = Modifier.width(8.dp))
 
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = badgeBg
-        ) {
-            Text(
-                text = badgeLabel,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = badgeTextColor,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = badgeBg
+            ) {
+                Text(
+                    text = badgeLabel,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = badgeTextColor,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
         }
     }
 }
@@ -1429,12 +1483,17 @@ private fun ItemSearchResultRow(
     onClick: () -> Unit
 ) {
     val isOut = product.currentStockKg <= BigDecimal.ZERO
-    val isLow = !isOut && product.currentStockKg <= product.kgPerBag.multiply(BigDecimal("3"))
-    val bagsCount = if (!product.isLooseOnly && product.kgPerBag > BigDecimal.ONE) {
-        product.currentStockKg.divide(product.kgPerBag, 0, RoundingMode.FLOOR).toInt()
+    val lowThreshold = if (!product.isLooseOnly && product.safeKgPerBag > BigDecimal.ONE) {
+        product.safeKgPerBag.multiply(BigDecimal("3"))
+    } else {
+        BigDecimal("20")
+    }
+    val isLow = !isOut && product.currentStockKg <= lowThreshold
+    val bagsCount = if (!product.isLooseOnly && product.safeKgPerBag > BigDecimal.ONE) {
+        product.currentStockKg.divide(product.safeKgPerBag, 0, RoundingMode.FLOOR).toInt()
     } else 0
 
-    val stockText = if (!product.isLooseOnly && product.kgPerBag > BigDecimal.ONE) {
+    val stockText = if (!product.isLooseOnly && product.safeKgPerBag > BigDecimal.ONE) {
         "$bagsCount bags (${CurrencyUtils.formatWeightKg(product.currentStockKg)}) · ${CurrencyUtils.formatInr(product.bagSellingPrice)}/bag"
     } else {
         "${CurrencyUtils.formatWeightKg(product.currentStockKg)} · ${CurrencyUtils.formatInr(product.effectiveLooseRatePerKg)}/kg"
@@ -1542,7 +1601,7 @@ private fun buildBillItemSummary(
     firstProduct: Product?
 ): String {
     val prodName = firstProduct?.feedName ?: "Item"
-    val kgPerBag = firstProduct?.kgPerBag ?: BigDecimal("50")
+    val kgPerBag = firstProduct?.safeKgPerBag ?: BigDecimal("50")
     val firstQty = bill.primarySale.quantityKg
     val qtyLabel = if (firstProduct != null && !firstProduct.isLooseOnly && kgPerBag > BigDecimal.ONE &&
         firstQty.remainder(kgPerBag).compareTo(BigDecimal.ZERO) == 0
@@ -1560,23 +1619,39 @@ private fun buildSupplierSearchSummaries(
     invoices: List<PurchaseInvoice>,
     purchases: List<PurchaseEntry>,
     payments: List<SupplierPayment>,
-    productsById: Map<String, Product>
+    productsById: Map<String, Product>,
+    savedSupplierMeta: Map<String, com.example.ui.purchases.SupplierProfileMetadata> = emptyMap()
 ): List<SearchSupplierSummary> {
-    val supplierNames = linkedSetOf<String>()
-    invoices.forEach { if (it.wholesalerName.isNotBlank()) supplierNames.add(it.wholesalerName.trim()) }
-    purchases.forEach { if (it.wholesalerName.isNotBlank()) supplierNames.add(it.wholesalerName.trim()) }
-    payments.forEach { if (it.wholesalerName.isNotBlank()) supplierNames.add(it.wholesalerName.trim()) }
+    val seeds = savedSupplierMeta.values.map { meta ->
+        com.example.reports.SupplierProfileSeed(
+            firmName = meta.firmName,
+            city = meta.city,
+            phone = meta.primaryPhone,
+            openingBalance = meta.openingBalance,
+            isActive = meta.isActiveSupplier
+        )
+    }
+    val canonicalProfiles = com.example.reports.ReportsDataEngine.buildSupplierProfiles(
+        allInvoices = invoices,
+        allSupplierPayments = payments,
+        savedSuppliers = seeds,
+        legacyPurchases = purchases
+    )
 
-    return supplierNames.map { name ->
-        val supInvoices = invoices.filter { it.wholesalerName.equals(name, ignoreCase = true) }
-        val supPurchases = purchases.filter { it.wholesalerName.equals(name, ignoreCase = true) }
-        val supPayments = payments.filter { it.wholesalerName.equals(name, ignoreCase = true) }
+    return canonicalProfiles.map { profile ->
+        val key = profile.key
+        val supInvoices = invoices.filter { it.wholesalerName.trim().lowercase(Locale.ROOT) == key }
+        val supPurchases = purchases.filter { it.wholesalerName.trim().lowercase(Locale.ROOT) == key }
+        val meta = savedSupplierMeta[key]
 
-        val phoneOrNotes = supInvoices.firstNotNullOfOrNull {
-            it.wholesalerPhone.ifBlank { it.notes }
-        }.orEmpty()
+        val phoneOrNotes = profile.phone.ifBlank {
+            profile.village.ifBlank {
+                supInvoices.firstNotNullOfOrNull { it.wholesalerPhone.ifBlank { it.notes } }.orEmpty()
+            }
+        }
 
         val itemNames = linkedSetOf<String>()
+        meta?.itemsSupplied?.forEach { if (it.isNotBlank()) itemNames.add(it) }
         supInvoices.forEach { inv ->
             inv.getItems().forEach { item ->
                 if (item.feedName.isNotBlank()) itemNames.add(item.feedName)
@@ -1586,15 +1661,11 @@ private fun buildSupplierSearchSummaries(
             productsById[pur.productId]?.feedName?.let { itemNames.add(it) }
         }
 
-        val invoiceBalance = supInvoices.fold(BigDecimal.ZERO) { acc, inv -> acc.add(inv.balanceAmount) }
-        val extraPayments = supPayments.fold(BigDecimal.ZERO) { acc, p -> acc.add(p.amount) }
-        val netBalance = invoiceBalance.subtract(extraPayments).max(BigDecimal.ZERO)
-
         SearchSupplierSummary(
-            name = name,
+            name = profile.name,
             locationOrPhone = phoneOrNotes,
             itemsSummary = itemNames.take(3).joinToString(", "),
-            balancePayable = netBalance
+            balancePayable = profile.amountOwed.max(BigDecimal.ZERO)
         )
     }
 }

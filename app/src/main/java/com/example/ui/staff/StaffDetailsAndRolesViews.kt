@@ -401,9 +401,11 @@ internal fun StaffDevicesTabContent(
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, whatsappShareMsg)
                                 }
-                                try {
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share Pairing Code"))
-                                } catch (_: Exception) {}
+                                com.example.util.safeStartActivity(
+                                    context,
+                                    Intent.createChooser(sendIntent, "Share Pairing Code"),
+                                    "No app found to share pairing code"
+                                )
                             }
                         },
                         modifier = Modifier
@@ -789,20 +791,30 @@ private fun RoleMatrixCell(status: String) {
 @Composable
 internal fun StaffDetailsApprovalScreen(
     staff: StaffProfileItem,
-    onSaveAndApprove: (customDisplayName: String, role: Role, pin: String, allowBiometric: Boolean, isActive: Boolean) -> Unit,
+    currentUser: com.example.model.User? = null,
+    pinErrorMessage: String? = null,
+    onSaveAndApprove: (customDisplayName: String, role: Role, currentPin: String, newPin: String, allowBiometric: Boolean, isActive: Boolean) -> Unit,
     onRejectOrRemove: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     BackHandler { onBack() }
 
+    val canAdminResetWithoutOldPin = com.example.security.AppSecurityLogic.canResetUserPinWithoutOldPin(
+        actorRole = currentUser?.role,
+        actorId = currentUser?.id.orEmpty(),
+        targetUserId = staff.id,
+        targetRole = staff.role
+    )
+    val canEditPin = staff.isCurrentUser || canAdminResetWithoutOldPin || !staff.hasPin
+    val requiresOldPinToChange = staff.hasPin && !canAdminResetWithoutOldPin
+
     var customDisplayName by remember(staff.id) {
         mutableStateOf(staff.displayName)
     }
     var selectedRole by remember(staff.id) { mutableStateOf(staff.role) }
-    var pinDigits by remember(staff.id) {
-        mutableStateOf(if (staff.hasPin) staff.pinValue.ifBlank { "1234" } else "")
-    }
+    var currentPinDigits by remember(staff.id) { mutableStateOf("") }
+    var pinDigits by remember(staff.id) { mutableStateOf("") }
     var revealGeneratedPin by remember { mutableStateOf(false) }
     var allowBiometric by remember(staff.id) { mutableStateOf(staff.allowBiometric) }
     var isActive by remember(staff.id) { mutableStateOf(staff.isActive) }
@@ -1044,92 +1056,170 @@ internal fun StaffDetailsApprovalScreen(
 
             // Section: LOGIN PIN
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = tr("LOGIN PIN", "लॉगिन पिन"),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = FlatTextSecondary,
-                    letterSpacing = 0.6.sp
-                )
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    BasicTextField(
-                        value = pinDigits,
-                        onValueChange = { input ->
-                            val clean = input.filter { it.isDigit() }.take(4)
-                            pinDigits = clean
-                            revealGeneratedPin = true
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        decorationBox = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                for (i in 0 until 4) {
-                                    val ch = pinDigits.getOrNull(i)
-                                    val displaySymbol = when {
-                                        ch == null -> ""
-                                        revealGeneratedPin -> ch.toString()
-                                        else -> "•"
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(52.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(FlatDarkCard)
-                                            .border(1.dp, kw(0xFFCBD5E1), RoundedCornerShape(12.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = displaySymbol,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = FlatTextPrimary,
-                                            textAlign = TextAlign.Center
-                                        )
+                    Text(
+                        text = if (staff.hasPin) tr("CHANGE / RESET LOGIN PIN", "लॉगिन पिन बदलें / रीसेट करें") else tr("LOGIN PIN", "लॉगिन पिन"),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = FlatTextSecondary,
+                        letterSpacing = 0.6.sp
+                    )
+                    if (canAdminResetWithoutOldPin && staff.hasPin) {
+                        Text(
+                            text = tr("Admin reset · Old PIN not required", "एडमिन रीसेट · पुराना पिन ज़रूरी नहीं"),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StaffBrandGreen
+                        )
+                    }
+                }
+
+                if (!canEditPin) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = FlatDarkCard,
+                        border = BorderStroke(1.dp, FlatDarkBorder)
+                    ) {
+                        Text(
+                            text = tr(
+                                "Only Admin can reset another member's PIN without the old PIN.",
+                                "केवल एडमिन ही पुराने पिन के बिना दूसरे सदस्य का पिन रीसेट कर सकता है।"
+                            ),
+                            fontSize = 12.5.sp,
+                            color = FlatTextSecondary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                } else {
+                    if (staff.hasPin) {
+                        Text(
+                            text = if (requiresOldPinToChange) {
+                                tr(
+                                    "Leave blank to keep current PIN. To update, enter your last 4-digit PIN first.",
+                                    "वर्तमान पिन रखने के लिए खाली छोड़ें। बदलने के लिए पहले पिछला 4-अंकीय पिन दर्ज करें।"
+                                )
+                            } else {
+                                tr(
+                                    "Leave blank to keep existing PIN, or enter a new 4-digit PIN to reset.",
+                                    "मौजूदा पिन रखने के लिए खाली छोड़ें, या रीसेट करने के लिए नया 4-अंकीय पिन दर्ज करें।"
+                                )
+                            },
+                            fontSize = 12.sp,
+                            color = FlatTextSecondary
+                        )
+                    }
+
+                    if (requiresOldPinToChange) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = currentPinDigits,
+                            onValueChange = { input ->
+                                currentPinDigits = input.filter { it.isDigit() }.take(4)
+                            },
+                            label = { Text(tr("Current (Last) 4-digit PIN", "वर्तमान (पिछला) 4-अंकीय पिन")) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("staff_current_pin_input")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BasicTextField(
+                            value = pinDigits,
+                            onValueChange = { input ->
+                                val clean = input.filter { it.isDigit() }.take(4)
+                                pinDigits = clean
+                                revealGeneratedPin = true
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("staff_new_pin_input"),
+                            decorationBox = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    for (i in 0 until 4) {
+                                        val ch = pinDigits.getOrNull(i)
+                                        val displaySymbol = when {
+                                            ch == null -> ""
+                                            revealGeneratedPin -> ch.toString()
+                                            else -> "•"
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(52.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(FlatDarkCard)
+                                                .border(1.dp, kw(0xFFCBD5E1), RoundedCornerShape(12.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = displaySymbol,
+                                                fontSize = 20.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = FlatTextPrimary,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
-                    )
+                        )
 
-                    Surface(
-                        onClick = {
-                            val randomPin = String.format(Locale.getDefault(), "%04d", SecureRandom().nextInt(10000))
-                            pinDigits = randomPin
-                            revealGeneratedPin = true
-                            Toast.makeText(
-                                context,
-                                String.format(Locale.getDefault(), pinGeneratedToastTemplate, randomPin),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = FlatDarkCard,
-                        border = BorderStroke(1.5.dp, StaffBrandGreen),
-                        modifier = Modifier
-                            .height(52.dp)
-                            .testTag("auto_generate_pin_btn")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp)
+                        Surface(
+                            onClick = {
+                                val randomPin = String.format(Locale.getDefault(), "%04d", SecureRandom().nextInt(10000))
+                                pinDigits = randomPin
+                                revealGeneratedPin = true
+                                Toast.makeText(
+                                    context,
+                                    String.format(Locale.getDefault(), pinGeneratedToastTemplate, randomPin),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = FlatDarkCard,
+                            border = BorderStroke(1.5.dp, StaffBrandGreen),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .testTag("auto_generate_pin_btn")
                         ) {
-                            Text(
-                                text = tr("Auto-generate", "ऑटो-जनरेट"),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = StaffBrandGreen
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            ) {
+                                Text(
+                                    text = tr("Auto-generate", "ऑटो-जनरेट"),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StaffBrandGreen
+                                )
+                            }
                         }
+                    }
+
+                    if (!pinErrorMessage.isNullOrBlank()) {
+                        Text(
+                            text = pinErrorMessage,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StaffCrimson
+                        )
                     }
                 }
             }
@@ -1244,7 +1334,7 @@ internal fun StaffDetailsApprovalScreen(
             Button(
                 onClick = {
                     val resolvedDisplay = customDisplayName.trim().ifBlank { staff.registeredName.ifBlank { staff.displayName } }
-                    onSaveAndApprove(resolvedDisplay, selectedRole, pinDigits, allowBiometric, isActive)
+                    onSaveAndApprove(resolvedDisplay, selectedRole, currentPinDigits, pinDigits, allowBiometric, isActive)
                 },
                 modifier = Modifier
                     .weight(if (staff.isCurrentUser) 1f else 0.62f)

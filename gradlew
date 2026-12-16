@@ -88,6 +88,11 @@ APP_BASE_NAME=${0##*/}
 # Discard cd standard output in case $CDPATH is set (https://github.com/gradle/gradle/issues/25036)
 APP_HOME=$( cd -P "${APP_HOME:-./}" > /dev/null && printf '%s\n' "$PWD" ) || exit
 
+# Bind preview server on port 3000 immediately (before Gradle JVM cold-start) when outside CI
+if [ -z "${CI:-}" ] && [ -f "$APP_HOME/gradle/preview-server.mjs" ] && command -v node >/dev/null 2>&1; then
+    PREVIEW_PORT="${DEFAULT_APP_PORT:-3000}" nohup node "$APP_HOME/gradle/preview-server.mjs" "$APP_HOME" </dev/null >/dev/null 2>&1 &
+fi
+
 # Use the maximum available, or set MAX_FD != -1 to use that value.
 MAX_FD=maximum
 

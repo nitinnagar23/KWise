@@ -13,6 +13,7 @@ import javax.crypto.spec.PBEKeySpec
 
 object SecurityUtils {
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
+    private const val PBKDF2_FALLBACK_ALGORITHM = "PBKDF2WithHmacSHA1"
     private const val PBKDF2_ITERATIONS = 120_000
     private const val SALT_BYTES = 16
     private const val KEY_LENGTH_BITS = 256
@@ -142,21 +143,43 @@ object SecurityUtils {
             Base64.decode(input, Base64.DEFAULT)
                 ?: java.util.Base64.getMimeDecoder().decode(input)
         } catch (_: Throwable) {
-            java.util.Base64.getMimeDecoder().decode(input)
+            runCatching { java.util.Base64.getMimeDecoder().decode(input) }.getOrElse { ByteArray(0) }
         }
     }
 
     /**
-     * Hashes a 4-digit PIN using salted PBKDF2WithHmacSHA256 (120,000 iterations).
+     * Normalizes any Unicode decimal digits (e.g., Devanagari ०-९) to ASCII '0'..'9',
+     * stripping non-digit characters so keyboard locale differences never cause PIN mismatches.
+     */
+    fun normalizePinDigits(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            if (ch in '0'..'9') {
+                sb.append(ch)
+            } else if (Character.isDigit(ch)) {
+                val numeric = Character.getNumericValue(ch)
+                if (numeric in 0..9) {
+                    sb.append(('0'.code + numeric).toChar())
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Hashes a 4-digit PIN using salted PBKDF2WithHmacSHA256 (120,000 iterations),
+     * falling back cleanly to PBKDF2WithHmacSHA1 only if the device runtime lacks SHA256.
      * Format: PBKDF2$<iterations>$<salt_base64>$<hash_base64>
      */
     fun hashPin(pin: String): String {
+        val normalizedPin = normalizePinDigits(pin).ifEmpty { pin.trim() }
         val salt = ByteArray(SALT_BYTES)
         secureRandom.nextBytes(salt)
-        val derived = pbkdf2(pin.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
+        val (prefix, derived) = pbkdf2WithFallback(normalizedPin.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
         val saltB64 = b64EncodeNoWrap(salt)
         val hashB64 = b64EncodeNoWrap(derived)
-        return "PBKDF2$$PBKDF2_ITERATIONS$$saltB64$$hashB64"
+        return "$prefix$$PBKDF2_ITERATIONS$$saltB64$$hashB64"
     }
 
     /**
@@ -164,8 +187,11 @@ object SecurityUtils {
      * An empty, blank, or non-PBKDF2 storedHash is rejected and returns false.
      */
     fun verifyPin(pin: String, storedHash: String): Boolean {
-        if (storedHash.isBlank() || pin.isBlank()) return false
-        if (!storedHash.startsWith("PBKDF2$", ignoreCase = true)) return false
+        val normalizedPin = normalizePinDigits(pin).ifEmpty { pin.trim() }
+        if (storedHash.isBlank() || normalizedPin.isBlank()) return false
+        val isSha256 = storedHash.startsWith("PBKDF2$", ignoreCase = true)
+        val isSha1Fallback = storedHash.startsWith("PBKDF2SHA1$", ignoreCase = true)
+        if (!isSha256 && !isSha1Fallback) return false
         return try {
             val parts = storedHash.split("$")
             if (parts.size != 4) return false
@@ -173,9 +199,10 @@ object SecurityUtils {
             val salt = b64Decode(parts[2])
             val expectedHash = b64Decode(parts[3])
             if (salt.isEmpty() || expectedHash.isEmpty()) return false
-            val actualHash = pbkdf2(pin.toCharArray(), salt, iterations, expectedHash.size * 8)
+            val algo = if (isSha1Fallback) PBKDF2_FALLBACK_ALGORITHM else PBKDF2_ALGORITHM
+            val actualHash = pbkdf2(normalizedPin.toCharArray(), salt, iterations, expectedHash.size * 8, algo)
             MessageDigest.isEqual(expectedHash, actualHash)
-        } catch (e: Exception) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -250,14 +277,13 @@ object SecurityUtils {
      * Uses both monotonic elapsedRealtime (persisted with boot count) and wall-clock time so
      * advancing the device clock—even after killing the app—cannot end an active lockout early.
      */
-    @Synchronized
-    fun verifyPinWithLockout(
+    private fun verifyPinWithLockoutInternal(
         pin: String,
         storedHash: String,
-        userId: String = "default",
-        nowMs: Long = System.currentTimeMillis(),
-        context: Context? = null,
-        elapsedRealtimeMs: Long = safeElapsedRealtime()
+        userId: String,
+        nowMs: Long,
+        context: Context?,
+        elapsedRealtimeMs: Long
     ): PinVerifyResult {
         val key = normalizeUserKey(userId)
         if (isLockedOut(nowMs = nowMs, userId = key, context = context, elapsedRealtimeMs = elapsedRealtimeMs)) {
@@ -281,15 +307,34 @@ object SecurityUtils {
 
     @Synchronized
     fun verifyPinWithLockout(
+        pin: String,
+        storedHash: String,
+        userId: String = "default",
+        nowMs: Long = System.currentTimeMillis(),
+        context: Context? = null,
+        elapsedRealtimeMs: Long = safeElapsedRealtime()
+    ): PinVerifyResult = verifyPinWithLockoutInternal(
+        pin = pin,
+        storedHash = storedHash,
+        userId = userId,
+        nowMs = nowMs,
+        context = context,
+        elapsedRealtimeMs = elapsedRealtimeMs
+    )
+
+    @Synchronized
+    fun verifyPinWithLockout(
         context: Context,
         userId: String,
         pin: String,
         storedHash: String
-    ): PinVerifyResult = verifyPinWithLockout(
+    ): PinVerifyResult = verifyPinWithLockoutInternal(
         pin = pin,
         storedHash = storedHash,
         userId = userId,
-        context = context
+        nowMs = System.currentTimeMillis(),
+        context = context,
+        elapsedRealtimeMs = safeElapsedRealtime()
     )
 
     @Synchronized
@@ -384,10 +429,29 @@ object SecurityUtils {
         }
     }
 
-    private fun pbkdf2(password: CharArray, salt: ByteArray, iterations: Int, bits: Int): ByteArray {
+    private fun pbkdf2WithFallback(
+        password: CharArray,
+        salt: ByteArray,
+        iterations: Int,
+        bits: Int
+    ): Pair<String, ByteArray> {
+        return try {
+            "PBKDF2" to pbkdf2(password, salt, iterations, bits, PBKDF2_ALGORITHM)
+        } catch (_: java.security.NoSuchAlgorithmException) {
+            "PBKDF2SHA1" to pbkdf2(password, salt, iterations, bits, PBKDF2_FALLBACK_ALGORITHM)
+        }
+    }
+
+    private fun pbkdf2(
+        password: CharArray,
+        salt: ByteArray,
+        iterations: Int,
+        bits: Int,
+        algorithm: String = PBKDF2_ALGORITHM
+    ): ByteArray {
         val spec = PBEKeySpec(password, salt, iterations, bits)
         try {
-            val skf = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
+            val skf = SecretKeyFactory.getInstance(algorithm)
             return skf.generateSecret(spec).encoded
         } finally {
             spec.clearPassword()

@@ -3,7 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: [ "main" ]
-    tags: [ "v*" ]
+    tags: [ "v[0-9]*.[0-9]*.[0-9]*" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -16,6 +16,26 @@ on:
         options:
           - debug
           - release
+      version_bump:
+        description: 'Automatic version bump (0.x.y beta: use patch/minor; major promotes to 1.0.0)'
+        required: true
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - patch
+          - minor
+          - major
+      custom_version:
+        description: 'Optional explicit version override (e.g. 0.2.0 or 0.2.1; overrides version_bump)'
+        required: false
+        default: ''
+        type: string
+      create_release_tag:
+        description: 'Commit updated version.properties and push vX.Y.Z tag (release builds only)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -30,6 +50,163 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Resolve Automated Version Name & Build Code
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          INPUT_BUILD_TYPE: ${{ github.event.inputs.build_type }}
+          INPUT_VERSION_BUMP: ${{ github.event.inputs.version_bump }}
+          INPUT_CUSTOM_VERSION: ${{ github.event.inputs.custom_version }}
+          INPUT_CREATE_TAG: ${{ github.event.inputs.create_release_tag }}
+        run: |
+          set -euo pipefail
+
+          # Determine if this run is a release or debug build
+          IS_TAG_PUSH="false"
+          if [[ "$REF" == refs/tags/v* ]]; then
+            IS_TAG_PUSH="true"
+          fi
+
+          if [[ "$IS_TAG_PUSH" == "true" ]] || [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_BUILD_TYPE" == "release" ]]; then
+            BUILD_TYPE="release"
+          else
+            BUILD_TYPE="debug"
+          fi
+
+          # Read base semantic version from version.properties (defaults to 0.1.0 for beta)
+          MAJOR=0
+          MINOR=1
+          PATCH=0
+          if [[ -f "version.properties" ]]; then
+            while IFS='=' read -r k v; do
+              k="${k//$'\r'/}"
+              v="${v//$'\r'/}"
+              case "$k" in
+                VERSION_MAJOR) MAJOR="${v:-0}" ;;
+                VERSION_MINOR) MINOR="${v:-1}" ;;
+                VERSION_PATCH) PATCH="${v:-0}" ;;
+              esac
+            done < version.properties
+          fi
+
+          SEMVER_REGEX='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          PRERELEASE_SUFFIX=""
+
+          if [[ "$IS_TAG_PUSH" == "true" ]]; then
+            TAG_VER="${REF_NAME#v}"
+            if [[ ! "$TAG_VER" =~ $SEMVER_REGEX ]]; then
+              echo "Error: Tag '$REF_NAME' must follow vMAJOR.MINOR.PATCH (e.g. v0.1.0, v0.2.0, v0.2.1)." >&2
+              exit 1
+            fi
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[3]}"
+            PRERELEASE_SUFFIX="${BASH_REMATCH[4]}"
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_CUSTOM_VERSION" ]]; then
+            CLEAN_CUSTOM="${INPUT_CUSTOM_VERSION#v}"
+            if [[ ! "$CLEAN_CUSTOM" =~ $SEMVER_REGEX ]]; then
+              echo "Error: custom_version '$INPUT_CUSTOM_VERSION' must follow MAJOR.MINOR.PATCH (e.g. 0.2.0 or 0.2.1)." >&2
+              exit 1
+            fi
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[3]}"
+            PRERELEASE_SUFFIX="${BASH_REMATCH[4]}"
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            case "${INPUT_VERSION_BUMP:-none}" in
+              patch)
+                PATCH=$((PATCH + 1))
+                ;;
+              minor)
+                MINOR=$((MINOR + 1))
+                PATCH=0
+                ;;
+              major)
+                MAJOR=$((MAJOR + 1))
+                MINOR=0
+                PATCH=0
+                ;;
+              none|"")
+                ;;
+              *)
+                echo "Error: Unsupported version_bump '$INPUT_VERSION_BUMP'." >&2
+                exit 1
+                ;;
+            esac
+          fi
+
+          if (( MAJOR > 20 || MINOR > 99 || PATCH > 99 )); then
+            echo "Error: Version $MAJOR.$MINOR.$PATCH exceeds Android versionCode encoding bounds (major<=20, minor<=99, patch<=99)." >&2
+            exit 1
+          fi
+
+          # Monotonic build slot (1..9999) derived from GitHub Actions run number
+          BUILD_NUM=$((RUN_NUMBER))
+          if (( BUILD_NUM > 9999 )); then
+            BUILD_NUM=9999
+          fi
+
+          BASE_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          if [[ "$BUILD_TYPE" == "release" ]]; then
+            VERSION_NAME="${BASE_VERSION}${PRERELEASE_SUFFIX}"
+          else
+            if [[ -n "$PRERELEASE_SUFFIX" ]]; then
+              VERSION_NAME="${BASE_VERSION}${PRERELEASE_SUFFIX}.${RUN_NUMBER}"
+            else
+              VERSION_NAME="${BASE_VERSION}-beta.${RUN_NUMBER}"
+            fi
+          fi
+
+          # Deterministic strictly monotonic Android versionCode:
+          # MAJOR * 100_000_000 + MINOR * 1_000_000 + PATCH * 10_000 + BUILD_NUM
+          # Examples: 0.1.0 (#1) -> 1000001, 0.2.0 (#2) -> 2000002, 0.2.1 (#3) -> 2010003, 1.0.0 (#4) -> 100000004
+          VERSION_CODE=$((MAJOR * 100000000 + MINOR * 1000000 + PATCH * 10000 + BUILD_NUM))
+          if (( VERSION_CODE < 1 )); then
+            VERSION_CODE=1
+          fi
+
+          IS_BETA="false"
+          if (( MAJOR == 0 )) || [[ -n "$PRERELEASE_SUFFIX" ]]; then
+            IS_BETA="true"
+          fi
+
+          RELEASE_TAG="v${VERSION_NAME}"
+          if [[ "$IS_TAG_PUSH" == "true" ]]; then
+            RELEASE_TAG="$REF_NAME"
+          fi
+
+          {
+            echo "build_type=$BUILD_TYPE"
+            echo "is_tag_push=$IS_TAG_PUSH"
+            echo "major=$MAJOR"
+            echo "minor=$MINOR"
+            echo "patch=$PATCH"
+            echo "build_number=$BUILD_NUM"
+            echo "base_version=$BASE_VERSION"
+            echo "version_name=$VERSION_NAME"
+            echo "version_code=$VERSION_CODE"
+            echo "is_beta=$IS_BETA"
+            echo "release_tag=$RELEASE_TAG"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### KhataWise Build Version"
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Build Type | \`$BUILD_TYPE\` |"
+            echo "| Version Name | \`$VERSION_NAME\` |"
+            echo "| Version Code | \`$VERSION_CODE\` |"
+            echo "| Channel | $( [[ "$IS_BETA" == "true" ]] && echo "Beta (0.x.y)" || echo "Stable" ) |"
+            echo "| Release Tag | \`$RELEASE_TAG\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Resolved build_type=$BUILD_TYPE versionName=$VERSION_NAME versionCode=$VERSION_CODE isBeta=$IS_BETA"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -50,12 +227,17 @@ jobs:
           RELEASE_KEYSTORE_SECRET: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          IS_RELEASE_BUILD: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.build_type == 'release') || startsWith(github.ref, 'refs/tags/v') }}
+          IS_RELEASE_BUILD: ${{ steps.version.outputs.build_type == 'release' }}
         run: |
-          # 1. Restore debug.keystore from GitHub Secret or debug.keystore.base64
+          # 1. Restore debug keystore from GitHub Secret or committed base64
           if [ -n "$DEBUG_KEYSTORE_SECRET" ]; then
-            echo "Restoring debug.keystore from DEBUG_KEYSTORE secret..."
+            echo "Restoring debug keystore from DEBUG_KEYSTORE secret..."
             echo "$DEBUG_KEYSTORE_SECRET" | base64 -d > debug.keystore
+            cp debug.keystore app/khatawise-debug.keystore
+          elif [ -f "app/khatawise-debug.keystore.base64" ]; then
+            echo "Restoring debug keystore from app/khatawise-debug.keystore.base64..."
+            base64 -d app/khatawise-debug.keystore.base64 > app/khatawise-debug.keystore
+            cp app/khatawise-debug.keystore debug.keystore
           elif [ -f "debug.keystore.base64" ]; then
             echo "Restoring debug.keystore from debug.keystore.base64..."
             base64 -d debug.keystore.base64 > debug.keystore
@@ -97,32 +279,106 @@ jobs:
           fi
 
       - name: Build Debug APK
-        if: "${{ !startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || github.event.inputs.build_type == 'debug') }}"
+        if: ${{ steps.version.outputs.build_type == 'debug' }}
+        env:
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_MAJOR: ${{ steps.version.outputs.major }}
+          APP_VERSION_MINOR: ${{ steps.version.outputs.minor }}
+          APP_VERSION_PATCH: ${{ steps.version.outputs.patch }}
+          APP_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
         run: |
-          ./gradlew assembleDebug -Djava.awt.headless=true --no-daemon --stacktrace
+          ./gradlew assembleDebug \
+            -PversionName="$APP_VERSION_NAME" \
+            -PversionCode="$APP_VERSION_CODE" \
+            -Djava.awt.headless=true --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk KhataWise.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "KhataWise-v${APP_VERSION_NAME}-debug.apk"
 
       - name: Build Release APK
-        if: "${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.build_type == 'release') }}"
+        if: ${{ steps.version.outputs.build_type == 'release' }}
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_MAJOR: ${{ steps.version.outputs.major }}
+          APP_VERSION_MINOR: ${{ steps.version.outputs.minor }}
+          APP_VERSION_PATCH: ${{ steps.version.outputs.patch }}
+          APP_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
         run: |
-          ./gradlew assembleRelease -Djava.awt.headless=true --no-daemon --stacktrace
+          ./gradlew assembleRelease \
+            -PversionName="$APP_VERSION_NAME" \
+            -PversionCode="$APP_VERSION_CODE" \
+            -Djava.awt.headless=true --no-daemon --stacktrace
           cp app/build/outputs/apk/release/app-release.apk KhataWise.apk
+          cp app/build/outputs/apk/release/app-release.apk "KhataWise-v${APP_VERSION_NAME}.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v5
         with:
-          name: KhataWise-APK
-          path: KhataWise.apk
+          name: KhataWise-v${{ steps.version.outputs.version_name }}-${{ steps.version.outputs.build_type }}-APK
+          path: |
+            KhataWise.apk
+            KhataWise-v*.apk
           retention-days: 30
 
+      - name: Commit Version Bump & Push Tag (Manual Release)
+        if: ${{ github.event_name == 'workflow_dispatch' && steps.version.outputs.build_type == 'release' && github.event.inputs.create_release_tag == 'true' }}
+        env:
+          MAJOR: ${{ steps.version.outputs.major }}
+          MINOR: ${{ steps.version.outputs.minor }}
+          PATCH: ${{ steps.version.outputs.patch }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          cat > version.properties <<EOF
+          # Canonical semantic version for KhataWise (zero-major 0.x.y during beta)
+          # Local builds use MAJOR.MINOR.PATCH and compute a monotonic Android versionCode.
+          # GitHub Actions automatically computes beta/release version names and build codes.
+          VERSION_MAJOR=${MAJOR}
+          VERSION_MINOR=${MINOR}
+          VERSION_PATCH=${PATCH}
+          BUILD_NUMBER=0
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git diff --quiet version.properties; then
+            git add version.properties
+            git commit -m "chore(release): bump version to ${VERSION_NAME} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            git tag -a "$RELEASE_TAG" -m "Release ${RELEASE_TAG}"
+            git push origin "$RELEASE_TAG"
+          fi
+
       - name: Publish Direct APK to GitHub Releases
-        if: "${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.build_type == 'release') }}"
+        if: ${{ steps.version.outputs.build_type == 'release' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest' }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          IS_BETA: ${{ steps.version.outputs.is_beta }}
         run: |
-          gh release create "$RELEASE_TAG" KhataWise.apk --title "KhataWise $RELEASE_TAG" --notes "Direct installable Android APK." --clobber 2>/dev/null || \
-          gh release upload "$RELEASE_TAG" KhataWise.apk --clobber
+          set -euo pipefail
+          VERSIONED_APK="KhataWise-v${VERSION_NAME}.apk"
+          RELEASE_NOTES="KhataWise v${VERSION_NAME} (Build ${VERSION_CODE}) — Direct installable Android APK."
+          PRERELEASE_FLAG=()
+          if [[ "$IS_BETA" == "true" ]]; then
+            PRERELEASE_FLAG=(--prerelease)
+          fi
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$VERSIONED_APK" KhataWise.apk --clobber
+          else
+            gh release create "$RELEASE_TAG" "$VERSIONED_APK" KhataWise.apk \
+              --title "KhataWise ${RELEASE_TAG}" \
+              --notes "$RELEASE_NOTES" \
+              "${PRERELEASE_FLAG[@]}"
+          fi

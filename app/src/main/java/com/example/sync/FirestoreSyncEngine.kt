@@ -21,7 +21,10 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.example.ui.auth.AdminFreshLoginLogic
+import com.example.ui.auth.AdminShopLookupOutcome
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -198,6 +201,11 @@ class FirestoreSyncEngine(
                     scope.launch {
                         try {
                             val currentSettings = localDb.settingsDao().getSettings()
+                            // Do NOT auto-start sync or push a placeholder shop doc during fresh login
+                            // before the admin has chosen an existing shop or registered a new shop.
+                            if (currentSettings?.activeUserId.isNullOrBlank()) {
+                                return@launch
+                            }
                             val storeOwnerId = if (!currentSettings?.storeAdminUid.isNullOrBlank()) {
                                 currentSettings!!.storeAdminUid
                             } else {
@@ -241,21 +249,39 @@ class FirestoreSyncEngine(
                             val shopPhone = snapshot.safeString("shopPhone").ifBlank { snapshot.safeString("phone") }
                             val shopGstin = snapshot.safeString("shopGstin")
                             val shopUpiId = snapshot.safeString("shopUpiId")
+                            val upiAccountsJson = snapshot.safeString("upiAccountsJson")
                             val watch = snapshot.safeDouble("watchThreshold", 2000.0)
                             val critical = snapshot.safeDouble("criticalThreshold", 5000.0)
+                            val remoteNextBill = snapshot.safeLong("nextBillNumber")?.toInt()
+
+                            val hasAddress = snapshot.contains("shopAddress")
+                            val hasPhone = snapshot.contains("shopPhone") || snapshot.contains("phone")
+                            val hasGstin = snapshot.contains("shopGstin")
+                            val hasUpiId = snapshot.contains("shopUpiId")
+                            val hasUpiAccounts = snapshot.contains("upiAccountsJson")
 
                             localDb.settingsDao().ensureDefaultSettings()
                             val current = localDb.settingsDao().getSettings()
                             if (current != null) {
+                                val resolvedUpiId = if (hasUpiId) shopUpiId else current.shopUpiId
                                 localDb.settingsDao().updateStoreProfileFields(
                                     shopName = if (shopName.isNotBlank()) shopName else current.shopName,
-                                    shopAddress = if (shopAddress.isNotBlank()) shopAddress else current.shopAddress,
-                                    shopPhone = if (shopPhone.isNotBlank()) shopPhone else current.shopPhone,
-                                    shopGstin = if (shopGstin.isNotBlank()) shopGstin else current.shopGstin,
-                                    shopUpiId = if (shopUpiId.isNotBlank()) shopUpiId else current.shopUpiId,
-                                    watchThreshold = BigDecimal.valueOf(watch),
-                                    criticalThreshold = BigDecimal.valueOf(critical)
+                                    shopAddress = if (hasAddress) shopAddress else current.shopAddress,
+                                    shopPhone = if (hasPhone) shopPhone else current.shopPhone,
+                                    shopGstin = if (hasGstin) shopGstin else current.shopGstin,
+                                    shopUpiId = resolvedUpiId,
+                                    watchThreshold = if (watch > 0) BigDecimal.valueOf(watch) else current.watchThreshold,
+                                    criticalThreshold = if (critical > 0) BigDecimal.valueOf(critical) else current.criticalThreshold
                                 )
+                                if (hasUpiAccounts && upiAccountsJson != current.upiAccountsJson) {
+                                    localDb.settingsDao().updateUpiAccountsFields(
+                                        upiAccountsJson = upiAccountsJson,
+                                        primaryUpiId = resolvedUpiId
+                                    )
+                                }
+                                if (remoteNextBill != null && remoteNextBill > current.nextBillNumber) {
+                                    localDb.settingsDao().updateNextBillNumber(remoteNextBill)
+                                }
                             }
                         } catch (e: Throwable) {
                             Log.w(TAG, "Error applying store profile update", e)
@@ -329,13 +355,17 @@ class FirestoreSyncEngine(
                                     } else if (updatedAt > existing.updatedAt && existing.syncStatus == SyncStatus.SYNCED) {
                                         val updated = existing.copy(
                                             name = name,
-                                            fatherName = if (fatherName.isNotBlank()) fatherName else existing.fatherName,
+                                            fatherName = if (doc.contains("fatherName")) fatherName else existing.fatherName,
                                             phone = phone,
-                                            phonesJson = if (phonesJson.isNotBlank()) phonesJson else existing.phonesJson,
+                                            phonesJson = if (doc.contains("phonesJson")) phonesJson else existing.phonesJson,
                                             village = village,
                                             totalUdhari = BigDecimal.valueOf(totalUdhariNum),
                                             creditLimit = BigDecimal.valueOf(creditLimitNum),
-                                            promiseDate = if (promiseDate != null && promiseDate > 0) promiseDate else existing.promiseDate,
+                                            promiseDate = if (doc.contains("promiseDate")) {
+                                                if (promiseDate != null && promiseDate > 0L) promiseDate else null
+                                            } else {
+                                                existing.promiseDate
+                                            },
                                             createdByUserId = if (createdBy.isNotBlank()) createdBy else existing.createdByUserId,
                                             createdAt = createdAt,
                                             updatedAt = updatedAt,
@@ -382,11 +412,13 @@ class FirestoreSyncEngine(
                                     val feedName = doc.safeString("name").ifBlank { doc.safeString("feedName") }
                                     if (feedName.isBlank()) continue
                                     val baseUnit = doc.safeString("baseUnit", "kg").ifBlank { "kg" }
-                                    val kgPerBagNum = doc.safeDouble("kgPerBag", 50.0)
+                                    val isLooseOnly = doc.safeBoolean("isLooseOnly", false)
+                                    val rawKgPerBagNum = doc.safeDouble("kgPerBag", if (isLooseOnly) 1.0 else 50.0)
+                                    val safeKgPerBagNum = if (rawKgPerBagNum > 0.0) rawKgPerBagNum else if (isLooseOnly) 1.0 else 50.0
                                     val currentStockKgNum = if (doc.contains("currentStockKg")) {
                                         doc.safeDouble("currentStockKg", 0.0)
                                     } else {
-                                        doc.safeDouble("stockBags", 0.0) * kgPerBagNum + doc.safeDouble("stockLooseKg", 0.0)
+                                        doc.safeDouble("stockBags", 0.0) * safeKgPerBagNum + doc.safeDouble("stockLooseKg", 0.0)
                                     }
                                     val sellingPrice = if (doc.contains("sellingPricePerKg")) {
                                         doc.safeDouble("sellingPricePerKg", 0.0)
@@ -395,7 +427,6 @@ class FirestoreSyncEngine(
                                     }
                                     val loosePrice = doc.safeDouble("looseSellingPricePerKg", 0.0)
                                     val avgCost = doc.safeDouble("averagePurchaseCostPerKg", 0.0)
-                                    val isLooseOnly = doc.safeBoolean("isLooseOnly", false)
                                     val isDeleted = doc.safeBoolean("isDeleted", false)
                                     val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
                                     val updatedAt = doc.safeLong("updatedAt") ?: System.currentTimeMillis()
@@ -406,7 +437,7 @@ class FirestoreSyncEngine(
                                             id = id,
                                             feedName = feedName,
                                             baseUnit = baseUnit,
-                                            kgPerBag = BigDecimal.valueOf(kgPerBagNum),
+                                            kgPerBag = BigDecimal.valueOf(safeKgPerBagNum),
                                             currentStockKg = BigDecimal.valueOf(currentStockKgNum),
                                             averagePurchaseCostPerKg = BigDecimal.valueOf(avgCost),
                                             sellingPricePerKg = BigDecimal.valueOf(sellingPrice),
@@ -422,7 +453,7 @@ class FirestoreSyncEngine(
                                         val updated = existing.copy(
                                             feedName = feedName,
                                             baseUnit = baseUnit,
-                                            kgPerBag = BigDecimal.valueOf(kgPerBagNum),
+                                            kgPerBag = BigDecimal.valueOf(safeKgPerBagNum),
                                             currentStockKg = BigDecimal.valueOf(currentStockKgNum),
                                             averagePurchaseCostPerKg = BigDecimal.valueOf(avgCost),
                                             sellingPricePerKg = BigDecimal.valueOf(sellingPrice),
@@ -473,6 +504,9 @@ class FirestoreSyncEngine(
                                                     existingSale.copy(isDeleted = true, syncStatus = SyncStatus.SYNCED)
                                                 )
                                                 if (customerId.isNotBlank()) affectedCustomerIds.add(customerId)
+                                                if (existingSale.payerCustomerId.isNotBlank()) {
+                                                    affectedCustomerIds.add(existingSale.payerCustomerId)
+                                                }
                                             }
                                         } else if (type == "PAYMENT_RECEIVED") {
                                             val existingPay = localDb.paymentDao().getPaymentById(id)
@@ -511,6 +545,8 @@ class FirestoreSyncEngine(
                                         val billStatus = doc.safeString("billStatus", "ACTIVE").ifBlank { "ACTIVE" }
                                         val billNumber = doc.safeString("billNumber")
                                         val paymentMode = doc.safeString("paymentMode", "CASH").ifBlank { "CASH" }
+                                        val payerCustomerId = doc.safeString("payerCustomerId")
+                                        val payerAmount = BigDecimal.valueOf(doc.safeDouble("payerAmount", 0.0))
 
                                         // F-2: Check including soft-deleted sales so locally deleted sales are never resurrected
                                         val existing = localDb.saleDao().getSaleByIdIncludingDeleted(id)
@@ -533,6 +569,8 @@ class FirestoreSyncEngine(
                                                     billStatus = billStatus,
                                                     billNumber = billNumber,
                                                     paymentMode = paymentMode,
+                                                    payerCustomerId = payerCustomerId,
+                                                    payerAmount = payerAmount,
                                                     createdAt = createdAt,
                                                     updatedAt = updatedAt,
                                                     isDeleted = isDeleted,
@@ -540,6 +578,7 @@ class FirestoreSyncEngine(
                                                 )
                                             )
                                             if (customerId.isNotBlank()) affectedCustomerIds.add(customerId)
+                                            if (payerCustomerId.isNotBlank()) affectedCustomerIds.add(payerCustomerId)
                                         } else if (updatedAt > existing.updatedAt && existing.syncStatus == SyncStatus.SYNCED) {
                                             localDb.saleDao().insertSale(
                                                 existing.copy(
@@ -558,12 +597,16 @@ class FirestoreSyncEngine(
                                                     billStatus = billStatus,
                                                     billNumber = billNumber.ifBlank { existing.billNumber },
                                                     paymentMode = paymentMode,
+                                                    payerCustomerId = payerCustomerId,
+                                                    payerAmount = payerAmount,
                                                     updatedAt = updatedAt,
                                                     isDeleted = isDeleted,
                                                     syncStatus = SyncStatus.SYNCED
                                                 )
                                             )
                                             if (customerId.isNotBlank()) affectedCustomerIds.add(customerId)
+                                            if (payerCustomerId.isNotBlank()) affectedCustomerIds.add(payerCustomerId)
+                                            if (existing.payerCustomerId.isNotBlank()) affectedCustomerIds.add(existing.payerCustomerId)
                                         }
                                     } else if (type == "PAYMENT_RECEIVED") {
                                         val amount = BigDecimal.valueOf(doc.safeDouble("amount", 0.0))
@@ -618,6 +661,7 @@ class FirestoreSyncEngine(
                                     PashuAaharApp.instance.repository.recalculateCustomerUdhari(cid, markPending = false)
                                 } catch (_: Throwable) {}
                             }
+                            reconcileNextBillNumberFromLocalSales()
                         } catch (e: Throwable) {
                             Log.w(TAG, "Transaction listener error", e)
                         }
@@ -831,6 +875,7 @@ class FirestoreSyncEngine(
 
             var syncedCount = 0
             var lastPushError: String? = null
+            var pullHadErrors = false
 
             val activeUserId = currentSettings?.activeUserId.orEmpty()
             val activeUser = if (activeUserId.isNotBlank()) localDb.userDao().getUserById(activeUserId) else null
@@ -856,6 +901,7 @@ class FirestoreSyncEngine(
                 } else null
             } catch (e: Throwable) {
                 Log.w(TAG, "Error pulling user profile doc", e)
+                pullHadErrors = true
                 null
             }
 
@@ -865,27 +911,45 @@ class FirestoreSyncEngine(
                 val remotePhone = userDoc.safeString("shopPhone").ifBlank { userDoc.safeString("phone") }
                 val remoteGstin = userDoc.safeString("shopGstin")
                 val remoteUpiId = userDoc.safeString("shopUpiId")
+                val remoteUpiAccountsJson = userDoc.safeString("upiAccountsJson")
                 val remoteWatch = userDoc.safeDouble("watchThreshold", 2000.0)
                 val remoteCritical = userDoc.safeDouble("criticalThreshold", 5000.0)
+                val remoteNextBill = userDoc.safeLong("nextBillNumber")?.toInt()
                 val remoteUpdatedAt = userDoc.safeLong("updatedAt") ?: 0L
+
+                val hasAddress = userDoc.contains("shopAddress")
+                val hasPhone = userDoc.contains("shopPhone") || userDoc.contains("phone")
+                val hasGstin = userDoc.contains("shopGstin")
+                val hasUpiId = userDoc.contains("shopUpiId")
+                val hasUpiAccounts = userDoc.contains("upiAccountsJson")
 
                 val latestSettings = localDb.settingsDao().getSettings()
                 if (latestSettings != null) {
                     val preferRemote = !isStoreOwner || remoteUpdatedAt > latestSettings.lastSyncTime
+                    val resolvedUpiId = if (hasUpiId && (preferRemote || (remoteUpiId.isNotBlank() && latestSettings.shopUpiId.isBlank())))
+                        remoteUpiId else latestSettings.shopUpiId
                     localDb.settingsDao().updateStoreProfileFields(
                         shopName = if (remoteShopName.isNotBlank() && (preferRemote || latestSettings.shopName.isBlank() || latestSettings.shopName == "KhataWise Store"))
                             remoteShopName else latestSettings.shopName,
-                        shopAddress = if (remoteAddress.isNotBlank() && (preferRemote || latestSettings.shopAddress.isBlank()))
+                        shopAddress = if (hasAddress && (preferRemote || (remoteAddress.isNotBlank() && latestSettings.shopAddress.isBlank())))
                             remoteAddress else latestSettings.shopAddress,
-                        shopPhone = if (remotePhone.isNotBlank() && (preferRemote || latestSettings.shopPhone.isBlank()))
+                        shopPhone = if (hasPhone && (preferRemote || (remotePhone.isNotBlank() && latestSettings.shopPhone.isBlank())))
                             remotePhone else latestSettings.shopPhone,
-                        shopGstin = if (remoteGstin.isNotBlank() && (preferRemote || latestSettings.shopGstin.isBlank()))
+                        shopGstin = if (hasGstin && (preferRemote || (remoteGstin.isNotBlank() && latestSettings.shopGstin.isBlank())))
                             remoteGstin else latestSettings.shopGstin,
-                        shopUpiId = if (remoteUpiId.isNotBlank() && (preferRemote || latestSettings.shopUpiId.isBlank()))
-                            remoteUpiId else latestSettings.shopUpiId,
+                        shopUpiId = resolvedUpiId,
                         watchThreshold = if (remoteWatch > 0) BigDecimal.valueOf(remoteWatch) else latestSettings.watchThreshold,
                         criticalThreshold = if (remoteCritical > 0) BigDecimal.valueOf(remoteCritical) else latestSettings.criticalThreshold
                     )
+                    if (hasUpiAccounts && (preferRemote || (remoteUpiAccountsJson.isNotBlank() && latestSettings.upiAccountsJson.isBlank()))) {
+                        localDb.settingsDao().updateUpiAccountsFields(
+                            upiAccountsJson = remoteUpiAccountsJson,
+                            primaryUpiId = resolvedUpiId
+                        )
+                    }
+                    if (remoteNextBill != null && remoteNextBill > latestSettings.nextBillNumber) {
+                        localDb.settingsDao().updateNextBillNumber(remoteNextBill)
+                    }
                 }
             }
 
@@ -990,6 +1054,7 @@ class FirestoreSyncEngine(
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Error pulling remote staff", e)
+                pullHadErrors = true
             }
 
             // Pull Customers
@@ -1047,13 +1112,17 @@ class FirestoreSyncEngine(
                             localDb.customerDao().updateCustomer(
                                 existing.copy(
                                     name = name,
-                                    fatherName = if (fatherName.isNotBlank()) fatherName else existing.fatherName,
+                                    fatherName = if (doc.contains("fatherName")) fatherName else existing.fatherName,
                                     phone = phone,
-                                    phonesJson = if (phonesJson.isNotBlank()) phonesJson else existing.phonesJson,
+                                    phonesJson = if (doc.contains("phonesJson")) phonesJson else existing.phonesJson,
                                     village = village,
                                     totalUdhari = BigDecimal.valueOf(totalUdhariNum),
                                     creditLimit = BigDecimal.valueOf(creditLimitNum),
-                                    promiseDate = if (promiseDate != null && promiseDate > 0) promiseDate else existing.promiseDate,
+                                    promiseDate = if (doc.contains("promiseDate")) {
+                                        if (promiseDate != null && promiseDate > 0L) promiseDate else null
+                                    } else {
+                                        existing.promiseDate
+                                    },
                                     createdByUserId = if (createdBy.isNotBlank()) createdBy else existing.createdByUserId,
                                     createdAt = createdAt,
                                     updatedAt = updatedAt,
@@ -1069,6 +1138,7 @@ class FirestoreSyncEngine(
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Error pulling remote customers", e)
+                pullHadErrors = true
             }
 
             // Pull Inventory / Products
@@ -1085,11 +1155,13 @@ class FirestoreSyncEngine(
                         if (feedName.isBlank()) continue
                         val id = doc.id
                         val baseUnit = doc.safeString("baseUnit", "kg").ifBlank { "kg" }
-                        val kgPerBagNum = doc.safeDouble("kgPerBag", 50.0)
+                        val isLooseOnly = doc.safeBoolean("isLooseOnly", false)
+                        val rawKgPerBagNum = doc.safeDouble("kgPerBag", if (isLooseOnly) 1.0 else 50.0)
+                        val safeKgPerBagNum = if (rawKgPerBagNum > 0.0) rawKgPerBagNum else if (isLooseOnly) 1.0 else 50.0
                         val currentStockKgNum = if (doc.contains("currentStockKg")) {
                             doc.safeDouble("currentStockKg", 0.0)
                         } else {
-                            doc.safeDouble("stockBags", 0.0) * kgPerBagNum + doc.safeDouble("stockLooseKg", 0.0)
+                            doc.safeDouble("stockBags", 0.0) * safeKgPerBagNum + doc.safeDouble("stockLooseKg", 0.0)
                         }
                         val sellingPrice = if (doc.contains("sellingPricePerKg")) {
                             doc.safeDouble("sellingPricePerKg", 0.0)
@@ -1098,7 +1170,6 @@ class FirestoreSyncEngine(
                         }
                         val loosePrice = doc.safeDouble("looseSellingPricePerKg", 0.0)
                         val avgCost = doc.safeDouble("averagePurchaseCostPerKg", 0.0)
-                        val isLooseOnly = doc.safeBoolean("isLooseOnly", false)
                         val isDeleted = doc.safeBoolean("isDeleted", false)
                         val createdAt = doc.safeLong("createdAt") ?: System.currentTimeMillis()
                         val updatedAt = doc.safeLong("updatedAt") ?: System.currentTimeMillis()
@@ -1110,7 +1181,7 @@ class FirestoreSyncEngine(
                                     id = id,
                                     feedName = feedName,
                                     baseUnit = baseUnit,
-                                    kgPerBag = BigDecimal.valueOf(kgPerBagNum),
+                                    kgPerBag = BigDecimal.valueOf(safeKgPerBagNum),
                                     currentStockKg = BigDecimal.valueOf(currentStockKgNum),
                                     averagePurchaseCostPerKg = BigDecimal.valueOf(avgCost),
                                     sellingPricePerKg = BigDecimal.valueOf(sellingPrice),
@@ -1128,7 +1199,7 @@ class FirestoreSyncEngine(
                                 existing.copy(
                                     feedName = feedName,
                                     baseUnit = baseUnit,
-                                    kgPerBag = BigDecimal.valueOf(kgPerBagNum),
+                                    kgPerBag = BigDecimal.valueOf(safeKgPerBagNum),
                                     currentStockKg = BigDecimal.valueOf(currentStockKgNum),
                                     averagePurchaseCostPerKg = BigDecimal.valueOf(avgCost),
                                     sellingPricePerKg = BigDecimal.valueOf(sellingPrice),
@@ -1147,6 +1218,7 @@ class FirestoreSyncEngine(
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Error pulling remote inventory", e)
+                pullHadErrors = true
             }
 
             // Pull Transactions (Sales & Payments)
@@ -1189,6 +1261,8 @@ class FirestoreSyncEngine(
                             val billStatus = doc.safeString("billStatus", "ACTIVE").ifBlank { "ACTIVE" }
                             val billNumber = doc.safeString("billNumber")
                             val paymentMode = doc.safeString("paymentMode", "CASH").ifBlank { "CASH" }
+                            val payerCustomerId = doc.safeString("payerCustomerId")
+                            val payerAmount = BigDecimal.valueOf(doc.safeDouble("payerAmount", 0.0))
 
                             // F-2: Query including soft-deleted sales so locally deleted sales are never resurrected
                             val existing = localDb.saleDao().getSaleByIdIncludingDeleted(id)
@@ -1211,6 +1285,8 @@ class FirestoreSyncEngine(
                                         billStatus = billStatus,
                                         billNumber = billNumber,
                                         paymentMode = paymentMode,
+                                        payerCustomerId = payerCustomerId,
+                                        payerAmount = payerAmount,
                                         createdAt = createdAt,
                                         updatedAt = updatedAt,
                                         isDeleted = isDeleted,
@@ -1219,6 +1295,7 @@ class FirestoreSyncEngine(
                                 )
                                 syncedCount++
                                 if (customerId.isNotBlank()) affectedCustomerIds.add(customerId)
+                                if (payerCustomerId.isNotBlank()) affectedCustomerIds.add(payerCustomerId)
                             } else if (updatedAt > existing.updatedAt && existing.syncStatus == SyncStatus.SYNCED) {
                                 localDb.saleDao().insertSale(
                                     existing.copy(
@@ -1237,6 +1314,8 @@ class FirestoreSyncEngine(
                                         billStatus = billStatus,
                                         billNumber = billNumber.ifBlank { existing.billNumber },
                                         paymentMode = paymentMode,
+                                        payerCustomerId = payerCustomerId,
+                                        payerAmount = payerAmount,
                                         updatedAt = updatedAt,
                                         isDeleted = isDeleted,
                                         syncStatus = SyncStatus.SYNCED
@@ -1244,6 +1323,8 @@ class FirestoreSyncEngine(
                                 )
                                 syncedCount++
                                 if (customerId.isNotBlank()) affectedCustomerIds.add(customerId)
+                                if (payerCustomerId.isNotBlank()) affectedCustomerIds.add(payerCustomerId)
+                                if (existing.payerCustomerId.isNotBlank()) affectedCustomerIds.add(existing.payerCustomerId)
                             }
                         } else if (type == "PAYMENT_RECEIVED") {
                             val amount = BigDecimal.valueOf(doc.safeDouble("amount", 0.0))
@@ -1300,8 +1381,10 @@ class FirestoreSyncEngine(
                         PashuAaharApp.instance.repository.recalculateCustomerUdhari(cid, markPending = false)
                     } catch (_: Throwable) {}
                 }
+                reconcileNextBillNumberFromLocalSales()
             } catch (e: Throwable) {
                 Log.w(TAG, "Error pulling remote transactions", e)
+                pullHadErrors = true
             }
 
             // 1f. Pull Remote Supplier Invoices & Payments (F-13: Admin/Manager only)
@@ -1343,7 +1426,7 @@ class FirestoreSyncEngine(
                                 val notes = doc.safeString("notes")
                                 val recordedByUserId = doc.safeString("recordedByUserId")
 
-                                val existing = localDb.purchaseInvoiceDao().getInvoiceById(recordId)
+                                val existing = localDb.purchaseInvoiceDao().getInvoiceByIdIncludingDeleted(recordId)
                                 if (existing == null) {
                                     localDb.purchaseInvoiceDao().insertInvoice(
                                         com.example.model.PurchaseInvoice(
@@ -1442,6 +1525,7 @@ class FirestoreSyncEngine(
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "Skipping or error pulling remote suppliers: ${e.message}")
+                    pullHadErrors = true
                 }
             }
 
@@ -1477,9 +1561,11 @@ class FirestoreSyncEngine(
                         )
                     } catch (_: Throwable) {}
                 }
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+                pullHadErrors = true
+            }
 
-            if (!useIncrementalPull) {
+            if (!useIncrementalPull && !pullHadErrors) {
                 lastFullPullStoreUid = storeUid
                 lastFullPullEpochMs = nowBeforePull
             }
@@ -1492,8 +1578,8 @@ class FirestoreSyncEngine(
                 pendingSyncRequested = false
                 pushPasses++
 
-                // 1. Sync User / Store profile (Owner only)
-                if (isStoreOwner && pushPasses == 1) {
+                // 1. Sync User / Store profile (Owner only, and only when a local user/shop session is active)
+                if (isStoreOwner && pushPasses == 1 && activeUserId.isNotBlank()) {
                     try {
                         val refreshedSettings = localDb.settingsDao().getSettings()
                         val storeData = hashMapOf<String, Any>(
@@ -1503,8 +1589,10 @@ class FirestoreSyncEngine(
                             "shopPhone" to (refreshedSettings?.shopPhone ?: ""),
                             "shopGstin" to (refreshedSettings?.shopGstin ?: ""),
                             "shopUpiId" to (refreshedSettings?.shopUpiId ?: ""),
+                            "upiAccountsJson" to (refreshedSettings?.upiAccountsJson ?: ""),
                             "watchThreshold" to (refreshedSettings?.watchThreshold?.toDouble() ?: 2000.0),
                             "criticalThreshold" to (refreshedSettings?.criticalThreshold?.toDouble() ?: 5000.0),
+                            "nextBillNumber" to (refreshedSettings?.nextBillNumber ?: 1001),
                             "ownerName" to (user.displayName ?: "Store Owner"),
                             "phone" to (user.phoneNumber ?: (refreshedSettings?.shopPhone ?: "")),
                             "updatedAt" to System.currentTimeMillis(),
@@ -1541,7 +1629,10 @@ class FirestoreSyncEngine(
                             .document(c.id)
                             .set(customerDoc, SetOptions.merge())
                             .await()
-                        localDb.customerDao().updateCustomer(c.copy(syncStatus = SyncStatus.SYNCED))
+                        val latestCust = localDb.customerDao().getCustomerById(c.id)
+                        if (latestCust == null || latestCust.updatedAt == c.updatedAt) {
+                            localDb.customerDao().updateCustomer(c.copy(syncStatus = SyncStatus.SYNCED))
+                        }
                         syncedCount++
                     } catch (e: Throwable) {
                         Log.w(TAG, "Error pushing customer ${c.id}", e)
@@ -1571,6 +1662,8 @@ class FirestoreSyncEngine(
                             "billStatus" to s.billStatus,
                             "billNumber" to s.billNumber,
                             "paymentMode" to s.paymentMode,
+                            "payerCustomerId" to s.payerCustomerId,
+                            "payerAmount" to s.payerAmount.toDouble(),
                             "date" to s.date,
                             "timestamp" to s.date,
                             "createdAt" to s.createdAt,
@@ -1582,7 +1675,10 @@ class FirestoreSyncEngine(
                             .document(s.id)
                             .set(txDoc, SetOptions.merge())
                             .await()
-                        localDb.saleDao().insertSale(s.copy(syncStatus = SyncStatus.SYNCED))
+                        val latestSale = localDb.saleDao().getSaleByIdIncludingDeleted(s.id)
+                        if (latestSale == null || latestSale.updatedAt == s.updatedAt) {
+                            localDb.saleDao().insertSale(s.copy(syncStatus = SyncStatus.SYNCED))
+                        }
                         syncedCount++
                     } catch (e: Throwable) {
                         Log.w(TAG, "Error pushing sale ${s.id}", e)
@@ -1614,7 +1710,10 @@ class FirestoreSyncEngine(
                             .document(p.id)
                             .set(txDoc, SetOptions.merge())
                             .await()
-                        localDb.paymentDao().insertPayment(p.copy(syncStatus = SyncStatus.SYNCED))
+                        val latestPay = localDb.paymentDao().getPaymentById(p.id)
+                        if (latestPay == null || latestPay.updatedAt == p.updatedAt) {
+                            localDb.paymentDao().insertPayment(p.copy(syncStatus = SyncStatus.SYNCED))
+                        }
                         syncedCount++
                     } catch (e: Throwable) {
                         Log.w(TAG, "Error pushing payment ${p.id}", e)
@@ -1656,10 +1755,14 @@ class FirestoreSyncEngine(
                                 .document("inv_${inv.id}")
                                 .set(invDoc, SetOptions.merge())
                                 .await()
-                            localDb.purchaseInvoiceDao().insertInvoice(inv.copy(syncStatus = SyncStatus.SYNCED))
+                            val latestInv = localDb.purchaseInvoiceDao().getInvoiceByIdIncludingDeleted(inv.id)
+                            if (latestInv == null || latestInv.updatedAt == inv.updatedAt) {
+                                localDb.purchaseInvoiceDao().insertInvoice(inv.copy(syncStatus = SyncStatus.SYNCED))
+                            }
                             syncedCount++
                         } catch (e: Throwable) {
                             Log.w(TAG, "Skipping/error pushing purchase invoice ${inv.id}: ${e.message}")
+                            lastPushError = e.localizedMessage
                         }
                     }
 
@@ -1685,10 +1788,14 @@ class FirestoreSyncEngine(
                                 .document("sp_${sp.id}")
                                 .set(spDoc, SetOptions.merge())
                                 .await()
-                            localDb.supplierPaymentDao().insertPayment(sp.copy(syncStatus = SyncStatus.SYNCED))
+                            val latestSp = localDb.supplierPaymentDao().getPaymentById(sp.id)
+                            if (latestSp == null || latestSp.updatedAt == sp.updatedAt) {
+                                localDb.supplierPaymentDao().insertPayment(sp.copy(syncStatus = SyncStatus.SYNCED))
+                            }
                             syncedCount++
                         } catch (e: Throwable) {
                             Log.w(TAG, "Skipping/error pushing supplier payment ${sp.id}: ${e.message}")
+                            lastPushError = e.localizedMessage
                         }
                     }
                 }
@@ -1729,7 +1836,10 @@ class FirestoreSyncEngine(
                             .document(p.id)
                             .set(inventoryDoc, SetOptions.merge())
                             .await()
-                        localDb.productDao().insertProduct(p.copy(syncStatus = SyncStatus.SYNCED))
+                        val latestProd = localDb.productDao().getProductById(p.id)
+                        if (latestProd == null || latestProd.updatedAt == p.updatedAt) {
+                            localDb.productDao().insertProduct(p.copy(syncStatus = SyncStatus.SYNCED))
+                        }
                         syncedCount++
                     } catch (e: Throwable) {
                         Log.w(TAG, "Error pushing product ${p.id}", e)
@@ -1768,7 +1878,10 @@ class FirestoreSyncEngine(
                                     .set(staffDoc, SetOptions.merge())
                                     .await()
                             }
-                            localDb.userDao().updateUser(u.copy(syncStatus = SyncStatus.SYNCED))
+                            val latestUser = localDb.userDao().getUserById(u.id)
+                            if (latestUser == null || latestUser.updatedAt == u.updatedAt) {
+                                localDb.userDao().updateUser(u.copy(syncStatus = SyncStatus.SYNCED))
+                            }
                             syncedCount++
                         } catch (e: Throwable) {
                             Log.w(TAG, "Error pushing staff ${u.id}", e)
@@ -1777,12 +1890,16 @@ class FirestoreSyncEngine(
                     }
                 }
 
-                // 7. Sync Recent Audit Logs (F-10)
+                // 7. Sync Recent Audit Logs (F-10) with dedicated retry watermark
                 if (pushPasses == 1) {
                     try {
-                        val lastSync = currentSettings?.lastSyncTime ?: 0L
+                        val syncMetaPrefs = context.getSharedPreferences("khatawise_sync_meta", Context.MODE_PRIVATE)
+                        val auditWatermarkKey = "last_audit_log_sync_ms_$storeUid"
+                        val lastAuditSync = syncMetaPrefs.getLong(auditWatermarkKey, 0L)
                         val recentLogs = localDb.billAuditLogDao().getRecentAuditLogsList()
-                            .filter { it.timestamp >= (lastSync - 60_000L).coerceAtLeast(0L) }
+                            .filter { it.timestamp >= (lastAuditSync - 60_000L).coerceAtLeast(0L) }
+                        var auditPushFailed = false
+                        var maxPushedTs = lastAuditSync
                         for (log in recentLogs) {
                             try {
                                 val logDoc = hashMapOf<String, Any>(
@@ -1803,13 +1920,20 @@ class FirestoreSyncEngine(
                                     .document(log.id)
                                     .set(logDoc, SetOptions.merge())
                                     .await()
-                            } catch (_: Throwable) {}
+                                if (log.timestamp > maxPushedTs) maxPushedTs = log.timestamp
+                            } catch (e: Throwable) {
+                                Log.w(TAG, "Error pushing audit log ${log.id}", e)
+                                auditPushFailed = true
+                            }
+                        }
+                        if (!auditPushFailed && maxPushedTs > lastAuditSync) {
+                            syncMetaPrefs.edit().putLong(auditWatermarkKey, maxPushedTs).apply()
                         }
                     } catch (_: Throwable) {}
                 }
             } while (pendingSyncRequested && pushPasses < 3)
 
-            if (lastPushError != null && syncedCount == 0) {
+            if (lastPushError != null) {
                 val err = FirestoreSyncState.Error(lastPushError ?: "Sync failed")
                 _syncState.value = err
                 return@withContext err
@@ -1817,6 +1941,12 @@ class FirestoreSyncEngine(
 
             localDb.settingsDao().ensureDefaultSettings()
             localDb.settingsDao().updateLastSyncTime(System.currentTimeMillis())
+
+            if (syncedCount > 0) {
+                try {
+                    com.example.callerpopup.CallerPhoneIndexStore.getInstance(context).rebuildFromDatabaseAsync()
+                } catch (_: Throwable) {}
+            }
 
             val success = FirestoreSyncState.Success(syncedCount)
             _syncState.value = success
@@ -1828,6 +1958,159 @@ class FirestoreSyncEngine(
             err
         } finally {
             syncMutex.unlock()
+        }
+    }
+
+    /**
+     * Checks Firestore for any shop registered under the signed-in Admin ID (`users/{adminUid}`).
+     * Uses Source.SERVER first so fresh logins always see authoritative cloud registration state,
+     * falling back to cached data if temporarily offline.
+     */
+    suspend fun lookupRegisteredShopsForAdmin(
+        adminUid: String,
+        accountEmail: String,
+        accountDisplayName: String
+    ): AdminShopLookupOutcome = withContext(Dispatchers.IO) {
+        if (adminUid.isBlank()) {
+            return@withContext AdminShopLookupOutcome.NotRegistered
+        }
+        val firestore = db ?: return@withContext AdminShopLookupOutcome.Error(
+            "Cloud sync service is not ready on this device."
+        )
+
+        try {
+            val userDocRef = firestore.collection("users").document(adminUid)
+            val snapshot = try {
+                userDocRef.get(Source.SERVER).await()
+            } catch (serverErr: Throwable) {
+                Log.w(TAG, "Server lookup failed, checking default cache: ${serverErr.message}")
+                try {
+                    val fallback = userDocRef.get(Source.DEFAULT).await()
+                    if (!fallback.exists()) {
+                        return@withContext AdminShopLookupOutcome.Error(
+                            serverErr.localizedMessage ?: "Unable to reach cloud server. Please check your internet connection."
+                        )
+                    }
+                    fallback
+                } catch (_: Throwable) {
+                    return@withContext AdminShopLookupOutcome.Error(
+                        serverErr.localizedMessage ?: "Unable to reach cloud server. Please check your internet connection."
+                    )
+                }
+            }
+
+            if (!snapshot.exists()) {
+                return@withContext AdminShopLookupOutcome.NotRegistered
+            }
+
+            val rawData = snapshot.data?.toMutableMap() ?: mutableMapOf()
+            if (!rawData.containsKey("updatedAt") || (rawData["updatedAt"] as? Number)?.toLong() == 0L) {
+                val tsMillis = snapshot.safeLong("lastSyncedAt") ?: 0L
+                if (tsMillis > 0L) {
+                    rawData["updatedAt"] = tsMillis
+                }
+            }
+
+            var parsed = AdminFreshLoginLogic.parseRegisteredShopFromMap(
+                adminUid = adminUid,
+                data = rawData,
+                accountEmail = accountEmail,
+                accountDisplayName = accountDisplayName,
+                hasExistingBusinessData = false
+            )
+
+            // If the profile doc only has a default placeholder name and blank metadata,
+            // verify whether any real business data exists under this adminUid before treating it as unregistered.
+            if (parsed == null) {
+                val hasBusinessData = runCatching {
+                    val hasCustomers = !userDocRef.collection("customers").limit(1).get().await().isEmpty
+                    val hasInventory = hasCustomers || !userDocRef.collection("inventory").limit(1).get().await().isEmpty
+                    hasInventory || !userDocRef.collection("transactions").limit(1).get().await().isEmpty
+                }.getOrDefault(false)
+
+                if (hasBusinessData) {
+                    parsed = AdminFreshLoginLogic.parseRegisteredShopFromMap(
+                        adminUid = adminUid,
+                        data = rawData,
+                        accountEmail = accountEmail,
+                        accountDisplayName = accountDisplayName,
+                        hasExistingBusinessData = true
+                    )
+                }
+            }
+
+            if (parsed != null) {
+                AdminShopLookupOutcome.Found(listOf(parsed))
+            } else {
+                AdminShopLookupOutcome.NotRegistered
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Error looking up registered shops for admin $adminUid", e)
+            AdminShopLookupOutcome.Error(
+                e.localizedMessage ?: "Unable to check registered shops right now."
+            )
+        }
+    }
+
+    /**
+     * Immediately persists a newly registered shop profile to Firestore with a fresh `updatedAt`
+     * timestamp so subsequent sync pulls never overwrite it with older cloud metadata.
+     */
+    suspend fun pushRegisteredShopProfileNow(
+        adminUid: String,
+        shopName: String,
+        ownerName: String,
+        accountEmail: String,
+        shopPhone: String,
+        shopAddress: String,
+        shopGstin: String,
+        shopUpiId: String,
+        watchThreshold: Double,
+        criticalThreshold: Double
+    ) = withContext(Dispatchers.IO) {
+        val firestore = db ?: return@withContext
+        if (adminUid.isBlank()) return@withContext
+        val now = System.currentTimeMillis()
+        try {
+            val storeData = hashMapOf<String, Any>(
+                "storeName" to shopName.trim().ifBlank { "KhataWise Store" },
+                "shopName" to shopName.trim().ifBlank { "KhataWise Store" },
+                "ownerName" to ownerName.trim().ifBlank { "Store Owner" },
+                "email" to accountEmail.trim(),
+                "shopAddress" to shopAddress.trim(),
+                "shopPhone" to shopPhone.trim(),
+                "phone" to shopPhone.trim(),
+                "shopGstin" to shopGstin.trim(),
+                "shopUpiId" to shopUpiId.trim(),
+                "watchThreshold" to watchThreshold,
+                "criticalThreshold" to criticalThreshold,
+                "updatedAt" to now,
+                "lastSyncedAt" to FieldValue.serverTimestamp()
+            )
+            firestore.collection("users").document(adminUid)
+                .set(storeData, SetOptions.merge())
+                .await()
+            localDb.settingsDao().ensureDefaultSettings()
+            localDb.settingsDao().updateLastSyncTime(now)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Error pushing newly registered shop profile", e)
+        }
+    }
+
+    private suspend fun reconcileNextBillNumberFromLocalSales() {
+        try {
+            localDb.settingsDao().ensureDefaultSettings()
+            val current = localDb.settingsDao().getSettings()
+            val allSales = localDb.saleDao().getAllSalesListIncludingDeleted()
+            val reconciled = com.example.model.computeNextSequentialBillNumber(
+                existingSales = allSales,
+                storedNextBillNumber = current?.nextBillNumber
+            )
+            if (reconciled > (current?.nextBillNumber ?: 1001)) {
+                localDb.settingsDao().updateNextBillNumber(reconciled)
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Error reconciling nextBillNumber from synced sales", e)
         }
     }
 }
