@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.Contacts
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.CattleFeedRepository
@@ -126,76 +128,9 @@ fun CustomersScreen(
     val canAddCustomer = can(currentUser?.role, Permission.ADD_CUSTOMER)
 
     val activeCustomers = remember(allCustomers) { allCustomers.filter { !it.isDeleted } }
-    val lastBilledMap = remember(allSales) { buildCustomerLastBilledMap(allSales) }
 
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedVillageKey by remember { mutableStateOf<String?>(null) }
-    var sortOption by remember { mutableStateOf(ContactsSortOption.NAME_AZ) }
-    var showSortSheet by remember { mutableStateOf(false) }
     var showAddCustomerDialog by remember { mutableStateOf(false) }
     var showImportCustomersFlow by remember { mutableStateOf(false) }
-
-    val villageChips = remember(activeCustomers) { buildContactsVillageChips(activeCustomers) }
-
-    // If selected village disappears after an edit/delete, gracefully reset to All
-    LaunchedEffect(villageChips, selectedVillageKey) {
-        if (selectedVillageKey != null && villageChips.none { it.key == selectedVillageKey }) {
-            selectedVillageKey = null
-        }
-    }
-
-    val filteredCustomers = remember(activeCustomers, searchQuery, selectedVillageKey) {
-        filterContactsDirectory(
-            customers = activeCustomers,
-            query = searchQuery,
-            selectedVillageKey = selectedVillageKey
-        )
-    }
-
-    val sections = remember(filteredCustomers, sortOption, lastBilledMap) {
-        buildContactsSections(
-            filteredCustomers = filteredCustomers,
-            sortOption = sortOption,
-            lastBilledByCustomerId = lastBilledMap
-        )
-    }
-
-    // Map LazyColumn flat item indices <-> section letters for the A–Z index rail
-    val (letterToFlatIndex, flatIndexToLetter) = remember(sections) {
-        val l2i = LinkedHashMap<String, Int>()
-        val i2l = HashMap<Int, String>()
-        var cursor = 0
-        sections.forEach { sec ->
-            if (sec.headerTitle != null) {
-                l2i[sec.headerTitle] = cursor
-                i2l[cursor] = sec.headerTitle
-                cursor += 1
-            }
-            sec.customers.forEach { _ ->
-                if (sec.headerTitle != null) {
-                    i2l[cursor] = sec.headerTitle
-                }
-                cursor += 1
-            }
-        }
-        l2i to i2l
-    }
-
-    val listState = rememberLazyListState()
-    val showsAlphaRail = sortOption.showsAlphaRail && filteredCustomers.isNotEmpty()
-
-    val currentVisibleLetter by remember(flatIndexToLetter, sections) {
-        derivedStateOf {
-            flatIndexToLetter[listState.firstVisibleItemIndex]
-                ?: sections.firstOrNull()?.headerTitle
-        }
-    }
-
-    val railLetters = remember(letterToFlatIndex) {
-        val base = ContactsAlphabetRailLetters.toMutableList()
-        if (letterToFlatIndex.containsKey("#")) base.add("#")
-        base
-    }
 
     if (showAddCustomerDialog) {
         AddOrEditCustomerScreen(
@@ -342,208 +277,18 @@ fun CustomersScreen(
             }
 
             // ================================================================
-            // 2. SEARCH BAR (name, father, village, phone)
+            // 2-4. SHARED DIRECTORY CONTENT (Search, Village chips, Sort, List + A-Z Rail)
             // ================================================================
-            ContactsSearchField(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // ================================================================
-            // 3. VILLAGE CHIPS (scrolling horizontally) + SORT BUTTON ("A–Z")
-            // ================================================================
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(villageChips, key = { it.key ?: "__ALL__" }) { chip ->
-                        val selected = selectedVillageKey == chip.key
-                        Surface(
-                            onClick = { selectedVillageKey = chip.key },
-                            shape = RoundedCornerShape(50),
-                            color = if (selected) KwFilterActiveBg else KwRaised,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) KwFilterActiveBorder else KwBorder
-                            ),
-                            shadowElevation = 0.dp,
-                            modifier = Modifier
-                                .height(KwTokens.CHIP_VISUAL_HEIGHT_DP.dp)
-                                .testTag("contacts_village_chip_${chip.key ?: "all"}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp)
-                            ) {
-                                Text(
-                                    text = chip.displayText,
-                                    style = TextStyle(
-                                        fontSize = 13.5.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        fontFeatureSettings = TabularNumsFeature
-                                    ),
-                                    color = if (selected) KwPrimary else KwTextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Sort button pinned right of village chips
-                Surface(
-                    onClick = { showSortSheet = true },
-                    shape = RoundedCornerShape(50),
-                    color = KwRaised,
-                    border = BorderStroke(1.dp, KwBorder),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .height(KwTokens.CHIP_VISUAL_HEIGHT_DP.dp)
-                        .testTag("contacts_sort_btn")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(horizontal = 13.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SwapVert,
-                            contentDescription = tr("Sort contacts", "संपर्क क्रमबद्ध करें"),
-                            tint = KwTextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = sortOption.chipLabel,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = KwText,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // ================================================================
-            // 4. FLAT GROUPED CONTACTS LIST + RIGHT A–Z INDEX RAIL
-            // ================================================================
-            Box(
+            ContactsDirectoryContent(
+                allCustomers = allCustomers,
+                allSales = allSales,
+                canAddCustomer = canAddCustomer,
+                onCustomerClick = onCustomerClick,
+                onImportCustomers = { showImportCustomersFlow = true },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-            ) {
-                if (activeCustomers.isEmpty()) {
-                    ContactsEmptyState(
-                        title = tr("No contacts yet", "अभी कोई संपर्क नहीं है"),
-                        subtitle = tr(
-                            "Add your first customer or import from your phone contacts.",
-                            "पहला ग्राहक जोड़ें या अपने फ़ोन कॉन्टैक्ट्स से इम्पोर्ट करें।"
-                        ),
-                        actionLabel = if (canAddCustomer) tr("Import contacts", "संपर्क इम्पोर्ट करें") else null,
-                        onAction = if (canAddCustomer) {
-                            { showImportCustomersFlow = true }
-                        } else null,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                } else if (filteredCustomers.isEmpty()) {
-                    ContactsEmptyState(
-                        title = tr("No matching contacts", "कोई मिलता-जुलता संपर्क नहीं मिला"),
-                        subtitle = tr(
-                            "Try a different name, father's name, village, or phone number.",
-                            "कोई अन्य नाम, पिता का नाम, गाँव या मोबाइल नंबर खोजें।"
-                        ),
-                        actionLabel = tr("Clear filters", "फ़िल्टर हटाएं"),
-                        onAction = {
-                            searchQuery = ""
-                            selectedVillageKey = null
-                        },
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                } else {
-                    val rightContentPad = if (showsAlphaRail) 32.dp else KwTokens.SCREEN_PADDING_DP.dp
-
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("contacts_directory_list"),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
-                    ) {
-                        sections.forEach { section ->
-                            if (section.headerTitle != null) {
-                                item(key = "header_${section.headerKey}") {
-                                    Text(
-                                        text = section.headerTitle,
-                                        style = TextStyle(
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = 20.sp
-                                        ),
-                                        color = KwGoldText,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(
-                                                start = KwTokens.SCREEN_PADDING_DP.dp,
-                                                end = rightContentPad,
-                                                top = 12.dp,
-                                                bottom = 4.dp
-                                            )
-                                    )
-                                }
-                            }
-
-                            items(
-                                items = section.customers,
-                                key = { it.id }
-                            ) { customer ->
-                                val isLastInSection = customer.id == section.customers.lastOrNull()?.id
-                                ContactDirectoryRow(
-                                    customer = customer,
-                                    rightPaddingDp = rightContentPad.value,
-                                    showBottomDivider = !isLastInSection,
-                                    onClick = { onCustomerClick(customer.id) }
-                                )
-                            }
-                        }
-                    }
-
-                    if (showsAlphaRail) {
-                        ContactsAlphaIndexRail(
-                            letters = railLetters,
-                            populatedLetters = letterToFlatIndex.keys,
-                            activeLetter = currentVisibleLetter,
-                            onSelectLetter = { letter ->
-                                val targetIndex = letterToFlatIndex[letter]
-                                if (targetIndex != null) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    scope.launch {
-                                        listState.scrollToItem(targetIndex)
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 4.dp, top = 6.dp, bottom = 6.dp)
-                        )
-                    }
-                }
-            }
+            )
 
             // ================================================================
             // 5. SINGLE PINNED GREEN PRIMARY BUTTON ("+ Add customer")
@@ -571,10 +316,309 @@ fun CustomersScreen(
             }
         }
     }
+}
 
-    // ========================================================================
-    // SORT CONTACTS BOTTOM SHEET
-    // ========================================================================
+/**
+ * Shared Contacts Directory layout (Search + Village Chips + Sort + Grouped A-Z List + Details Icon),
+ * reused by both Settings -> Contacts and Ledger -> Customers tab.
+ */
+@Composable
+internal fun ContactsDirectoryContent(
+    allCustomers: List<Customer>,
+    allSales: List<com.example.model.SaleEntry>,
+    canAddCustomer: Boolean,
+    onCustomerClick: (String) -> Unit,
+    onImportCustomers: () -> Unit,
+    modifier: Modifier = Modifier,
+    searchTestTag: String = "contacts_search_input",
+    listTestTag: String = "contacts_directory_list",
+    listBottomPadding: Dp = 16.dp,
+    alphaRailBottomPadding: Dp = 6.dp,
+    onFabExpandedChange: (Boolean) -> Unit = {}
+) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+
+    val activeCustomers = remember(allCustomers) { allCustomers.filter { !it.isDeleted } }
+    val lastBilledMap = remember(allSales) { buildCustomerLastBilledMap(allSales) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedVillageKey by remember { mutableStateOf<String?>(null) }
+    var sortOption by remember { mutableStateOf(ContactsSortOption.NAME_AZ) }
+    var showSortSheet by remember { mutableStateOf(false) }
+
+    val villageChips = remember(activeCustomers) { buildContactsVillageChips(activeCustomers) }
+
+    LaunchedEffect(villageChips, selectedVillageKey) {
+        if (selectedVillageKey != null && villageChips.none { it.key == selectedVillageKey }) {
+            selectedVillageKey = null
+        }
+    }
+
+    val filteredCustomers = remember(activeCustomers, searchQuery, selectedVillageKey) {
+        filterContactsDirectory(
+            customers = activeCustomers,
+            query = searchQuery,
+            selectedVillageKey = selectedVillageKey
+        )
+    }
+
+    val sections = remember(filteredCustomers, sortOption, lastBilledMap) {
+        buildContactsSections(
+            filteredCustomers = filteredCustomers,
+            sortOption = sortOption,
+            lastBilledByCustomerId = lastBilledMap
+        )
+    }
+
+    val (letterToFlatIndex, flatIndexToLetter) = remember(sections) {
+        val l2i = LinkedHashMap<String, Int>()
+        val i2l = HashMap<Int, String>()
+        var cursor = 0
+        sections.forEach { sec ->
+            if (sec.headerTitle != null) {
+                l2i[sec.headerTitle] = cursor
+                i2l[cursor] = sec.headerTitle
+                cursor += 1
+            }
+            sec.customers.forEach { _ ->
+                if (sec.headerTitle != null) {
+                    i2l[cursor] = sec.headerTitle
+                }
+                cursor += 1
+            }
+        }
+        l2i to i2l
+    }
+
+    val listState = rememberLazyListState()
+    val showsAlphaRail = sortOption.showsAlphaRail && filteredCustomers.isNotEmpty()
+
+    val isFabExpanded by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40
+        }
+    }
+    LaunchedEffect(isFabExpanded) {
+        onFabExpandedChange(isFabExpanded)
+    }
+
+    val currentVisibleLetter by remember(flatIndexToLetter, sections) {
+        derivedStateOf {
+            flatIndexToLetter[listState.firstVisibleItemIndex]
+                ?: sections.firstOrNull()?.headerTitle
+        }
+    }
+
+    val railLetters = remember(letterToFlatIndex) {
+        val base = ContactsAlphabetRailLetters.toMutableList()
+        if (letterToFlatIndex.containsKey("#")) base.add("#")
+        base
+    }
+
+    Column(modifier = modifier) {
+        // SEARCH BAR (name, father, village, phone)
+        ContactsSearchField(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            testTag = searchTestTag,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // VILLAGE CHIPS (scrolling horizontally) + SORT BUTTON ("A–Z")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(villageChips, key = { it.key ?: "__ALL__" }) { chip ->
+                    val selected = selectedVillageKey == chip.key
+                    val chipText = if (chip.key == null) {
+                        "${tr("All", "सभी")} · ${chip.count}"
+                    } else {
+                        "${com.example.ui.components.normalizeDisplayName(chip.label)} · ${chip.count}"
+                    }
+                    Surface(
+                        onClick = { selectedVillageKey = chip.key },
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) KwFilterActiveBg else KwRaised,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) KwFilterActiveBorder else KwBorder
+                        ),
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .height(KwTokens.CHIP_VISUAL_HEIGHT_DP.dp)
+                            .testTag("contacts_village_chip_${chip.key ?: "all"}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        ) {
+                            Text(
+                                text = chipText,
+                                style = TextStyle(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontFeatureSettings = TabularNumsFeature
+                                ),
+                                color = if (selected) KwPrimary else KwTextSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                onClick = { showSortSheet = true },
+                shape = RoundedCornerShape(50),
+                color = KwRaised,
+                border = BorderStroke(1.dp, KwBorder),
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .height(KwTokens.CHIP_VISUAL_HEIGHT_DP.dp)
+                    .testTag("contacts_sort_btn")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapVert,
+                        contentDescription = tr("Sort contacts", "संपर्क क्रमबद्ध करें"),
+                        tint = KwTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = sortOption.chipLabel,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwText,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // FLAT GROUPED CONTACTS LIST + RIGHT A–Z INDEX RAIL
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            if (activeCustomers.isEmpty()) {
+                ContactsEmptyState(
+                    title = tr("No contacts yet", "अभी कोई संपर्क नहीं है"),
+                    subtitle = tr(
+                        "Add your first customer or import from your phone contacts.",
+                        "पहला ग्राहक जोड़ें या अपने फ़ोन कॉन्टैक्ट्स से इम्पोर्ट करें।"
+                    ),
+                    actionLabel = if (canAddCustomer) tr("Import contacts", "संपर्क इम्पोर्ट करें") else null,
+                    onAction = if (canAddCustomer) onImportCustomers else null,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else if (filteredCustomers.isEmpty()) {
+                ContactsEmptyState(
+                    title = tr("No matching contacts", "कोई मिलता-जुलता संपर्क नहीं मिला"),
+                    subtitle = tr(
+                        "Try a different name, father's name, village, or phone number.",
+                        "कोई अन्य नाम, पिता का नाम, गाँव या मोबाइल नंबर खोजें।"
+                    ),
+                    actionLabel = tr("Clear filters", "फ़िल्टर हटाएं"),
+                    onAction = {
+                        searchQuery = ""
+                        selectedVillageKey = null
+                    },
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+                val rightContentPad = if (showsAlphaRail) 34.dp else KwTokens.SCREEN_PADDING_DP.dp
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(listTestTag),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = listBottomPadding)
+                ) {
+                    sections.forEach { section ->
+                        if (section.headerTitle != null) {
+                            item(key = "header_${section.headerKey}") {
+                                Text(
+                                    text = section.headerTitle,
+                                    style = TextStyle(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 20.sp
+                                    ),
+                                    color = KwGoldText,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = KwTokens.SCREEN_PADDING_DP.dp,
+                                            end = rightContentPad,
+                                            top = 12.dp,
+                                            bottom = 4.dp
+                                        )
+                                )
+                            }
+                        }
+
+                        items(
+                            items = section.customers,
+                            key = { it.id }
+                        ) { customer ->
+                            val isLastInSection = customer.id == section.customers.lastOrNull()?.id
+                            ContactDirectoryRow(
+                                customer = customer,
+                                rightPaddingDp = rightContentPad.value,
+                                showBottomDivider = !isLastInSection,
+                                onClick = { onCustomerClick(customer.id) }
+                            )
+                        }
+                    }
+                }
+
+                if (showsAlphaRail) {
+                    ContactsAlphaIndexRail(
+                        letters = railLetters,
+                        populatedLetters = letterToFlatIndex.keys,
+                        activeLetter = currentVisibleLetter,
+                        onSelectLetter = { letter ->
+                            val targetIndex = letterToFlatIndex[letter]
+                            if (targetIndex != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                scope.launch {
+                                    listState.scrollToItem(targetIndex)
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 4.dp, top = 6.dp, bottom = alphaRailBottomPadding)
+                    )
+                }
+            }
+        }
+    }
+
     if (showSortSheet) {
         ContactsSortBottomSheet(
             selectedOption = sortOption,
@@ -594,7 +638,8 @@ fun CustomersScreen(
 private fun ContactsSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    testTag: String = "contacts_search_input"
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp)
@@ -656,7 +701,7 @@ private fun ContactsSearchField(
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { focused = it.isFocused }
-                        .testTag("contacts_search_input")
+                        .testTag(testTag)
                 )
             }
             if (query.isNotEmpty()) {
@@ -680,6 +725,9 @@ private fun ContactDirectoryRow(
     showBottomDivider: Boolean,
     onClick: () -> Unit
 ) {
+    val displayName = remember(customer.name) {
+        com.example.ui.components.normalizeDisplayName(customer.name)
+    }
     val subLine = remember(customer.fatherName, customer.village) {
         formatContactDirectorySubLine(customer)
     }
@@ -725,12 +773,12 @@ private fun ContactDirectoryRow(
             ) {
                 // Names wrap cleanly instead of truncating ("Yogesh N...")
                 Text(
-                    text = customer.name.trim(),
+                    text = displayName,
                     style = TextStyle(
                         fontSize = 16.5.sp,
                         fontWeight = FontWeight.Bold,
                         lineHeight = 22.sp
-                    ).forBilingualText(customer.name),
+                    ).forBilingualText(displayName),
                     color = KwText,
                     maxLines = 2
                 )
@@ -743,6 +791,26 @@ private fun ContactDirectoryRow(
                         ).forBilingualText(subLine),
                         color = KwTextSecondary,
                         maxLines = 2
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onClick,
+                shape = CircleShape,
+                color = KwRaised,
+                border = BorderStroke(1.dp, KwBorder),
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("customer_details_icon_${customer.id}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = tr("Customer details", "ग्राहक विवरण"),
+                        tint = KwPrimary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -1038,8 +1106,8 @@ private fun ContactsSortBottomSheet(
                 )
                 Text(
                     text = tr(
-                        "To sort by udhari or overdue, use the Ledger tab.",
-                        "उधारी या बकाया अवधि से क्रमबद्ध करने के लिए लेजर टैब का उपयोग करें।"
+                        "To manage udhari or overdue collections, use the Collections tab.",
+                        "उधारी या बकाया वसूली के लिए वसूली टैब का उपयोग करें।"
                     ),
                     fontSize = 13.sp,
                     color = KwTextSecondary

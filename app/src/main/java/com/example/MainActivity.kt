@@ -280,6 +280,7 @@ class MainActivity : FragmentActivity() {
                         val navBackStackEntry by navController.currentBackStackEntryAsState()
                         val currentRoute = navBackStackEntry?.destination?.route ?: Screen.Home.route
                         var openSettingsGstPending by remember { mutableStateOf(false) }
+                        var pendingLedgerTab by remember { mutableStateOf<Int?>(null) }
 
                         androidx.compose.runtime.LaunchedEffect(pendingQuickStartRoute) {
                             val targetRoute = pendingQuickStartRoute
@@ -557,7 +558,9 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onNavigateToBills = {
                                                 navController.navigate(Screen.Bills.route)
-                                            }
+                                            },
+                                            initialTabRequest = pendingLedgerTab,
+                                            onConsumeInitialTabRequest = { pendingLedgerTab = null }
                                         )
                                     }
 
@@ -759,6 +762,16 @@ class MainActivity : FragmentActivity() {
                                                 onBack = { navController.popBackStack() },
                                                 onCustomerClick = { custId ->
                                                     navController.navigate(Screen.CustomerDetail.createRoute(custId))
+                                                },
+                                                onOpenRepayments = {
+                                                    pendingLedgerTab = 2
+                                                    navController.navigate(Screen.Ledger.route) {
+                                                        popUpTo(navController.graph.findStartDestination().id) {
+                                                            saveState = true
+                                                        }
+                                                        launchSingleTop = true
+                                                        restoreState = true
+                                                    }
                                                 }
                                             )
                                         } else {

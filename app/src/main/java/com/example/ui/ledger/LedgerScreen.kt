@@ -61,8 +61,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -144,7 +142,6 @@ import com.example.ui.theme.StatusRedBg
 import com.example.ui.theme.KwClear
 import com.example.ui.theme.KwClearPillBg
 import com.example.ui.theme.KwClearPillBorder
-import com.example.ui.theme.KwGoldLine
 import com.example.ui.theme.KwGoldText
 import com.example.ui.theme.KwOnPrimary
 import com.example.ui.theme.KwOverdue
@@ -217,10 +214,12 @@ fun LedgerScreen(
     currentUser: User?,
     onCustomerClick: (String) -> Unit,
     onNavigateToNewBill: () -> Unit = {},
-    onNavigateToBills: () -> Unit = {}
+    onNavigateToBills: () -> Unit = {},
+    initialTabRequest: Int? = null,
+    onConsumeInitialTabRequest: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(initialTabRequest ?: 0) }
 
     val customers by repository.allCustomers.collectAsState(initial = emptyList())
     val sales by repository.allSales.collectAsState(initial = emptyList())
@@ -231,6 +230,8 @@ fun LedgerScreen(
 
     val canViewCustomerFull = can(currentUser?.role, Permission.VIEW_CUSTOMER_FULL)
     val canAccessCollections = can(currentUser?.role, Permission.ACCESS_COLLECTIONS)
+    val canAddCustomer = can(currentUser?.role, Permission.ADD_CUSTOMER)
+    val activeCustomersCount = remember(customers) { customers.count { !it.isDeleted } }
 
     val context = LocalContext.current
     val watchThreshold = settings?.watchThreshold ?: BigDecimal("2000")
@@ -337,6 +338,16 @@ fun LedgerScreen(
         }
     }
 
+    LaunchedEffect(initialTabRequest, maxTabs) {
+        val requested = initialTabRequest
+        if (requested != null) {
+            val target = requested.coerceIn(0, maxTabs - 1)
+            selectedTab = target
+            pagerState.scrollToPage(target)
+            onConsumeInitialTabRequest()
+        }
+    }
+
     val activeTab = pagerState.currentPage.coerceIn(0, maxTabs - 1)
     var isCustomersFabExpanded by remember { mutableStateOf(true) }
 
@@ -368,7 +379,7 @@ fun LedgerScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${customers.size} ${if (customers.size == 1) tr("customer", "ग्राहक") else tr("customers", "ग्राहक")}",
+                        text = "$activeCustomersCount ${if (activeCustomersCount == 1) tr("customer", "ग्राहक") else tr("customers", "ग्राहक")}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = FlatTextSecondary,
                         maxLines = 1,
@@ -494,11 +505,9 @@ fun LedgerScreen(
                 when (page) {
                     0 -> CustomersTab(
                         customers = customers,
-                        canViewCustomerFull = canViewCustomerFull,
-                        watchThreshold = watchThreshold,
-                        criticalThreshold = criticalThreshold,
+                        sales = sales,
+                        canAddCustomer = canAddCustomer,
                         onCustomerClick = onCustomerClick,
-                        onAddCustomer = { showAddCustomerDialog = true },
                         onImportCustomers = { showImportCustomersFlow = true },
                         onFabExpandedChange = { isCustomersFabExpanded = it }
                     )
@@ -525,7 +534,7 @@ fun LedgerScreen(
         }
 
         // Floating pill CTA anchored bottom-right (collapses to compact "+" on scroll in Customers tab)
-        if (activeTab == 0 || activeTab == 1 || (activeTab == 2 && canAccessCollections)) {
+        if ((activeTab == 0 && canAddCustomer) || activeTab == 1 || (activeTab == 2 && canAccessCollections)) {
             val fabLabel = when (activeTab) {
                 0 -> tr("Add customer", "ग्राहक जोड़ें")
                 1 -> tr("New bill", "नया बिल")
@@ -534,7 +543,7 @@ fun LedgerScreen(
             ExtendedFloatingActionButton(
                 onClick = {
                     when (activeTab) {
-                        0 -> showAddCustomerDialog = true
+                        0 -> if (canAddCustomer) showAddCustomerDialog = true
                         1 -> onNavigateToNewBill()
                         2 -> if (canAccessCollections) {
                             restoredCollectDraft = null
@@ -661,417 +670,31 @@ fun LedgerScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CustomersTab(
     customers: List<Customer>,
-    canViewCustomerFull: Boolean = true,
-    watchThreshold: BigDecimal,
-    criticalThreshold: BigDecimal,
+    sales: List<SaleEntry> = emptyList(),
+    canAddCustomer: Boolean = true,
     onCustomerClick: (String) -> Unit,
-    onAddCustomer: () -> Unit = {},
     onImportCustomers: () -> Unit = {},
     onFabExpandedChange: (Boolean) -> Unit = {}
 ) {
-    val context = LocalContext.current
-    val listState = rememberLazyListState()
-    var searchQuery by remember { mutableStateOf("") }
-    var filterTab by remember { mutableStateOf(CustomerFilterTab.ALL) }
-    var sortByUdhariDesc by remember { mutableStateOf(true) }
-    // Only hide Total outstanding Amount, never hide per-customer amount
-    var hideTotalUdhari by remember { mutableStateOf(true) }
-
-    val isFabExpanded by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40
-        }
-    }
-    LaunchedEffect(isFabExpanded) {
-        onFabExpandedChange(isFabExpanded)
-    }
-
-    val todayStartHero = remember { com.example.util.ShopAnalytics.getStartOfTodayMillis(System.currentTimeMillis()) }
-
-    val filteredCustomers = remember(
-        customers,
-        searchQuery,
-        filterTab,
-        sortByUdhariDesc,
-        canViewCustomerFull,
-        criticalThreshold,
-        todayStartHero
-    ) {
-        customers
-            .filter { c ->
-                val matchesSearch = c.name.contains(searchQuery, ignoreCase = true) ||
-                    c.fatherName.contains(searchQuery, ignoreCase = true) ||
-                    c.village.contains(searchQuery, ignoreCase = true) ||
-                    c.phone.contains(searchQuery, ignoreCase = true)
-                val matchesFilter = when (filterTab) {
-                    CustomerFilterTab.ALL -> true
-                    CustomerFilterTab.UDHARI_ONLY -> c.totalUdhari > BigDecimal.ZERO
-                    CustomerFilterTab.OVERDUE -> isCustomerOverdueForLedger(c, criticalThreshold, todayStartHero)
-                    CustomerFilterTab.SETTLED -> c.totalUdhari <= BigDecimal.ZERO
-                }
-                matchesSearch && matchesFilter
-            }
-            .sortedWith(
-                if (sortByUdhariDesc && canViewCustomerFull) {
-                    compareByDescending<Customer> { it.totalUdhari }
-                        .thenBy { it.name.lowercase() }
-                } else {
-                    compareBy { it.name.lowercase() }
-                }
-            )
-    }
-
-    val totalOutstandingUdhari = remember(customers) {
-        customers.fold(BigDecimal.ZERO) { acc, c -> acc.add(c.totalUdhari) }
-    }
-    val dueAccountsCount = remember(customers) {
-        customers.count { it.totalUdhari > BigDecimal.ZERO }
-    }
-    val overdueAccountsCount = remember(customers, criticalThreshold, todayStartHero) {
-        customers.count { c -> isCustomerOverdueForLedger(c, criticalThreshold, todayStartHero) }
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Total market udhari Hero Card scrolls naturally with the list to reclaim vertical space
-        if (canViewCustomerFull) {
-            item(key = "hero_summary") {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { hideTotalUdhari = !hideTotalUdhari }
-                        .testTag("toggle_total_udhari_button"),
-                    shape = RoundedCornerShape(18.dp),
-                    color = FlatDarkCard,
-                    border = BorderStroke(1.dp, FlatDarkBorder)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Thin 2px wheat gold line along the top, fading at both ends
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            KwGoldLine,
-                                            KwGoldLine,
-                                            Color.Transparent
-                                        )
-                                    )
-                                )
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = tr("Total market udhari", "कुल बाज़ार उधारी"),
-                                    fontSize = 13.sp,
-                                    color = FlatTextSecondary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = if (hideTotalUdhari) "₹ ••••" else CurrencyUtils.formatInr(totalOutstandingUdhari),
-                                        style = MaterialTheme.typography.headlineLarge.copy(
-                                            fontSize = 28.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = (-0.5).sp,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = FlatTextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.testTag("total_market_udhari_text")
-                                    )
-                                    Icon(
-                                        imageVector = if (hideTotalUdhari) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                                        contentDescription = if (hideTotalUdhari) {
-                                            tr("Show total udhari", "कुल उधारी दिखाएं")
-                                        } else {
-                                            tr("Hide total udhari", "कुल उधारी छिपाएं")
-                                        },
-                                        tint = FlatTextMuted,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            Column(
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                com.example.ui.components.KwStatusPill(
-                                    state = com.example.ui.components.KwMoneyState.HAS_UDHARI,
-                                    label = "$dueAccountsCount ${tr("accounts due", "खाते बाकी")}",
-                                    selected = filterTab == CustomerFilterTab.UDHARI_ONLY,
-                                    onClick = {
-                                        filterTab = if (filterTab == CustomerFilterTab.UDHARI_ONLY) {
-                                            CustomerFilterTab.ALL
-                                        } else {
-                                            CustomerFilterTab.UDHARI_ONLY
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("summary_due_filter_pill")
-                                )
-                                if (overdueAccountsCount > 0) {
-                                    com.example.ui.components.KwStatusPill(
-                                        state = com.example.ui.components.KwMoneyState.OVERDUE,
-                                        label = "$overdueAccountsCount ${tr("overdue", "बकाया")}",
-                                        selected = filterTab == CustomerFilterTab.OVERDUE,
-                                        onClick = {
-                                            filterTab = if (filterTab == CustomerFilterTab.OVERDUE) {
-                                                CustomerFilterTab.ALL
-                                            } else {
-                                                CustomerFilterTab.OVERDUE
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("summary_overdue_filter_pill")
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Sticky compact search bar & filter chips once summary card scrolls away
-        stickyHeader(key = "search_and_filters") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(FlatDarkBg)
-                    .padding(top = 2.dp, bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = tr("Search name, village, phone...", "नाम, गाँव, फ़ोन खोजें..."),
-                            color = FlatTextMuted,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = FlatTextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    Icons.Default.Clear,
-                                    contentDescription = tr("Clear search", "सर्च साफ़ करें"),
-                                    tint = FlatTextSecondary
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = KwRaised,
-                        unfocusedContainerColor = KwRaised,
-                        focusedBorderColor = KwPrimary,
-                        unfocusedBorderColor = FlatDarkBorder,
-                        focusedTextColor = FlatTextPrimary,
-                        unfocusedTextColor = FlatTextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("customer_search_input"),
-                    shape = RoundedCornerShape(14.dp)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        com.example.ui.components.KwFilterChip(
-                            label = tr("All", "सभी"),
-                            selected = filterTab == CustomerFilterTab.ALL,
-                            onClick = { filterTab = CustomerFilterTab.ALL }
-                        )
-
-                        val isUdhariOnly = filterTab == CustomerFilterTab.UDHARI_ONLY
-                        com.example.ui.components.KwFilterChip(
-                            label = tr("Udhari", "उधारी"),
-                            selected = isUdhariOnly,
-                            onClick = {
-                                filterTab = if (isUdhariOnly) CustomerFilterTab.ALL else CustomerFilterTab.UDHARI_ONLY
-                            },
-                            modifier = Modifier.testTag("filter_udhari_checkbox")
-                        )
-
-                        val isOverdueOnly = filterTab == CustomerFilterTab.OVERDUE
-                        com.example.ui.components.KwFilterChip(
-                            label = if (overdueAccountsCount > 0) {
-                                "${tr("Overdue", "बकाया")} ($overdueAccountsCount)"
-                            } else {
-                                tr("Overdue", "बकाया")
-                            },
-                            selected = isOverdueOnly,
-                            onClick = {
-                                filterTab = if (isOverdueOnly) CustomerFilterTab.ALL else CustomerFilterTab.OVERDUE
-                            },
-                            modifier = Modifier.testTag("filter_overdue_chip")
-                        )
-
-                        val isSettledOnly = filterTab == CustomerFilterTab.SETTLED
-                        com.example.ui.components.KwFilterChip(
-                            label = tr("Settled", "चुकता"),
-                            selected = isSettledOnly,
-                            onClick = {
-                                filterTab = if (isSettledOnly) CustomerFilterTab.ALL else CustomerFilterTab.SETTLED
-                            },
-                            modifier = Modifier.testTag("filter_settled_chip")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Box(
-                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            onClick = { sortByUdhariDesc = !sortByUdhariDesc },
-                            shape = RoundedCornerShape(50),
-                            color = KwRaised,
-                            border = BorderStroke(1.dp, FlatDarkBorder),
-                            modifier = Modifier
-                                .height(40.dp)
-                                .testTag("customer_sort_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SwapVert,
-                                    contentDescription = null,
-                                    tint = FlatTextPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = tr("Sort", "क्रम"),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = FlatTextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (filteredCustomers.isEmpty()) {
-            item(key = "empty_state") {
-                if (searchQuery.isNotBlank()) {
-                    com.example.ui.components.NoSearchResultsStateCard(
-                        query = searchQuery,
-                        onClearSearch = { searchQuery = "" }
-                    )
-                } else if (filterTab != CustomerFilterTab.ALL) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        color = FlatDarkCard,
-                        border = BorderStroke(1.dp, FlatDarkBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = tr("No customers match this filter", "इस फ़िल्टर में कोई ग्राहक नहीं है"),
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp,
-                                color = FlatTextPrimary
-                            )
-                            TextButton(onClick = { filterTab = CustomerFilterTab.ALL }) {
-                                Text(
-                                    text = tr("Show all customers", "सभी ग्राहक दिखाएं"),
-                                    color = KwPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    com.example.ui.components.EmptyCustomersStateCard(
-                        onAddCustomer = onAddCustomer,
-                        onImportContacts = onImportCustomers
-                    )
-                }
-            }
-        } else {
-            items(filteredCustomers, key = { it.id }) { customer ->
-                CustomerCardItem(
-                    customer = customer,
-                    canViewCustomerFull = canViewCustomerFull,
-                    watchThreshold = watchThreshold,
-                    criticalThreshold = criticalThreshold,
-                    onClick = { onCustomerClick(customer.id) },
-                    onCallClick = {
-                        if (customer.phone.isNotBlank()) {
-                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${customer.phone}"))
-                            safeStartActivity(context, intent, "No phone app available")
-                        }
-                    }
-                )
-            }
-        }
-    }
+    ContactsDirectoryContent(
+        allCustomers = customers,
+        allSales = sales,
+        canAddCustomer = canAddCustomer,
+        onCustomerClick = onCustomerClick,
+        onImportCustomers = onImportCustomers,
+        searchTestTag = "customer_search_input",
+        listTestTag = "contacts_directory_list",
+        listBottomPadding = 96.dp,
+        alphaRailBottomPadding = 84.dp,
+        onFabExpandedChange = onFabExpandedChange,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FlatDarkBg)
+            .padding(top = 12.dp)
+    )
 }
 
 private fun customerInitials(name: String): String {
@@ -1081,6 +704,28 @@ private fun customerInitials(name: String): String {
         parts.size == 1 -> parts[0].take(2).uppercase()
         else -> "?"
     }
+}
+
+internal data class CustomerCardTextLines(
+    val fullName: String,
+    val relationLine: String,
+    val addressLine: String
+)
+
+internal fun buildCustomerCardTextLines(customer: Customer): CustomerCardTextLines =
+    CustomerCardTextLines(
+        fullName = com.example.ui.components.normalizeDisplayName(customer.name),
+        relationLine = com.example.ui.components.formatRelationName(customer.fatherName),
+        addressLine = com.example.ui.components.normalizeDisplayName(customer.village)
+    )
+
+internal fun customerStatusIconLabel(
+    state: com.example.ui.components.KwMoneyState,
+    isHindi: Boolean
+): String = when (state) {
+    com.example.ui.components.KwMoneyState.OVERDUE -> if (isHindi) "बकाया" else "Overdue"
+    com.example.ui.components.KwMoneyState.HAS_UDHARI -> if (isHindi) "उधारी बाकी" else "Due"
+    com.example.ui.components.KwMoneyState.CLEAR -> if (isHindi) "चुकता" else "Clear"
 }
 
 @Composable
@@ -1093,12 +738,13 @@ fun CustomerCardItem(
     onCallClick: () -> Unit
 ) {
     val statusChip = remember(customer) { getCustomerStatusChip(customer) }
-    val displayName = remember(customer.name) { com.example.ui.components.normalizeDisplayName(customer.name) }
-    val initials = remember(displayName) { customerInitials(displayName) }
-    val isDarkTheme = MaterialTheme.colorScheme.background.red < 0.5f
-    val (avatarBg, avatarFg) = remember(displayName, isDarkTheme) {
-        com.example.ui.components.customerAvatarColors(displayName, isDarkTheme)
+    val lines = remember(customer.name, customer.fatherName, customer.village) {
+        buildCustomerCardTextLines(customer)
     }
+    val initials = remember(lines.fullName) { customerInitials(lines.fullName) }
+    val isDarkTheme = MaterialTheme.colorScheme.background.red < 0.5f
+    val avatarBg = if (isDarkTheme) Color(0xFF1E2D26) else Color(0xFFE3F0E8)
+    val avatarFg = if (isDarkTheme) Color(0xFF7FD1A6) else Color(0xFF1F6A4A)
 
     val isSettledState = customer.totalUdhari <= BigDecimal.ZERO
     val todayStart = remember { com.example.util.ShopAnalytics.getStartOfTodayMillis(System.currentTimeMillis()) }
@@ -1113,35 +759,39 @@ fun CustomerCardItem(
             customer.totalUdhari >= criticalThreshold
         )
 
-    val isHindi = com.example.util.LocalAppLanguage.current == "hi"
-    val badgeText = remember(isSettledState, diffDaysFromPromise, statusChip, customer.totalUdhari, criticalThreshold, isHindi) {
-        formatCompactLedgerBadge(
-            isSettled = isSettledState,
-            diffDaysFromPromise = diffDaysFromPromise,
-            isOverLimit = statusChip == CustomerStatusChip.OVER_LIMIT,
-            isCritical = customer.totalUdhari >= criticalThreshold,
-            isHindi = isHindi
-        )
-    }
-
     val moneyState = when {
         isSettledState -> com.example.ui.components.KwMoneyState.CLEAR
         isOverdueState -> com.example.ui.components.KwMoneyState.OVERDUE
         else -> com.example.ui.components.KwMoneyState.HAS_UDHARI
     }
     val amountColor = com.example.ui.components.kwAmountColorForState(moneyState)
-    val subText = remember(customer.fatherName, customer.village, customer.phone) {
-        com.example.ui.components.formatCustomerSubLine(
-            fatherName = customer.fatherName,
-            village = customer.village,
-            phone = customer.phone
+    val isHindi = com.example.util.LocalAppLanguage.current == "hi"
+
+    val (statusIcon, statusTint, statusTag) = when (moneyState) {
+        com.example.ui.components.KwMoneyState.OVERDUE -> Triple(
+            Icons.Default.Warning,
+            KwOverdue,
+            "customer_status_icon_overdue"
         )
+        com.example.ui.components.KwMoneyState.HAS_UDHARI -> Triple(
+            Icons.Default.Schedule,
+            KwUdhari,
+            "customer_status_icon_due"
+        )
+        com.example.ui.components.KwMoneyState.CLEAR -> Triple(
+            Icons.Default.CheckCircle,
+            KwClear,
+            "customer_status_icon_clear"
+        )
+    }
+    val statusContentDescription = remember(moneyState, isHindi) {
+        customerStatusIconLabel(moneyState, isHindi)
     }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 72.dp)
+            .defaultMinSize(minHeight = 56.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag("customer_item_${customer.id}"),
@@ -1152,13 +802,13 @@ fun CustomerCardItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Deterministic soft-tinted 44dp avatar circle
+            // Left: 38dp initials circle in the same soft green for everyone
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(avatarBg)
                     .border(1.dp, avatarFg.copy(alpha = 0.14f), CircleShape),
@@ -1167,89 +817,97 @@ fun CustomerCardItem(
                 Text(
                     text = initials,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 13.5.sp,
                     color = avatarFg
                 )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Two width-aligned rows:
-            // Row 1: Customer Name (full flex width) + Balance right-aligned on same baseline
-            // Row 2: Relation · Village (flex width) + Compact status pill right-aligned
+            // Middle + Right:
+            // Line 1: Full Name (wraps up to 2 lines) | Status Icon + ₹ Amount on one line, level with name
+            // Line 2: S/o / W/o / D/o / C/o (only if present)
+            // Line 3: Address / Village (only if present)
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
                     Text(
-                        text = displayName,
+                        text = lines.fullName,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.5.sp,
+                            fontSize = 15.5.sp,
+                            lineHeight = 20.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
                         color = FlatTextPrimary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .alignByBaseline()
+                        modifier = Modifier.weight(1f)
                     )
 
-                    if (canViewCustomerFull) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (customer.totalUdhari <= BigDecimal.ZERO) {
-                                "₹0"
-                            } else {
-                                CurrencyUtils.formatInr(customer.totalUdhari)
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = amountColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.alignByBaseline()
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 1.dp)
+                    ) {
+                        Icon(
+                            imageVector = statusIcon,
+                            contentDescription = statusContentDescription,
+                            tint = statusTint,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .testTag(statusTag)
                         )
+                        if (canViewCustomerFull) {
+                            Text(
+                                text = if (customer.totalUdhari <= BigDecimal.ZERO) {
+                                    "₹0"
+                                } else {
+                                    CurrencyUtils.formatInr(customer.totalUdhari)
+                                },
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = amountColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (subText.isNotEmpty()) {
-                        Text(
-                            text = subText,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp
-                            ),
-                            color = FlatTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
+                if (lines.relationLine.isNotEmpty()) {
+                    Text(
+                        text = lines.relationLine,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp
+                        ),
+                        color = FlatTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    com.example.ui.components.KwStatusPill(
-                        state = moneyState,
-                        label = if (!canViewCustomerFull) {
-                            tr(statusChip.labelEn, statusChip.labelHi)
-                        } else {
-                            badgeText
-                        },
-                        compact = true
+                if (lines.addressLine.isNotEmpty()) {
+                    Text(
+                        text = lines.addressLine,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp
+                        ),
+                        color = FlatTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1323,37 +981,6 @@ fun PaymentsTab(
         payments.filter { !it.isDeleted }.sortedByDescending { it.date }
     }
 
-    val (todayTotal, todayCount, monthTotal, monthCount) = remember(activePayments) {
-        val calNow = java.util.Calendar.getInstance()
-        val curYear = calNow.get(java.util.Calendar.YEAR)
-        val curMonth = calNow.get(java.util.Calendar.MONTH)
-        val curDay = calNow.get(java.util.Calendar.DAY_OF_YEAR)
-
-        var tTotal = BigDecimal.ZERO
-        var tCount = 0
-        var mTotal = BigDecimal.ZERO
-        var mCount = 0
-
-        val cal = java.util.Calendar.getInstance()
-        activePayments.forEach { pay ->
-            cal.timeInMillis = pay.date
-            val y = cal.get(java.util.Calendar.YEAR)
-            val m = cal.get(java.util.Calendar.MONTH)
-            val d = cal.get(java.util.Calendar.DAY_OF_YEAR)
-            if (y == curYear && m == curMonth) {
-                mTotal = mTotal.add(pay.amount)
-                mCount++
-                if (d == curDay) {
-                    tTotal = tTotal.add(pay.amount)
-                    tCount++
-                }
-            }
-        }
-        listOf(tTotal to tCount, mTotal to mCount).let {
-            Quadruple(tTotal, tCount, mTotal, mCount)
-        }
-    }
-
     val filteredPayments = remember(activePayments, selectedFilter) {
         activePayments.filter { pay ->
             val modeUpper = pay.paymentMode.trim().uppercase()
@@ -1381,99 +1008,11 @@ fun PaymentsTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Summary Card: RECEIVED TODAY | THIS MONTH
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 6.dp),
-            shape = RoundedCornerShape(18.dp),
-            color = FlatDarkCard,
-            border = BorderStroke(1.dp, FlatDarkBorder)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = tr("RECEIVED TODAY", "आज प्राप्त"),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextSecondary,
-                        letterSpacing = 0.5.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = CurrencyUtils.formatInr(todayTotal),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = LedgerBrandGreen,
-                        modifier = Modifier.testTag("repayments_received_today_text")
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "$todayCount ${if (todayCount == 1) tr("payment", "भुगतान") else tr("payments", "भुगतान")}",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = FlatTextSecondary
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(48.dp)
-                        .background(FlatDarkBorder)
-                )
-
-                Spacer(modifier = Modifier.width(16.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = tr("THIS MONTH", "इस महीने"),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = FlatTextSecondary,
-                        letterSpacing = 0.5.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = CurrencyUtils.formatInr(monthTotal),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = LedgerBrandGreen,
-                        modifier = Modifier.testTag("repayments_this_month_text")
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "$monthCount ${if (monthCount == 1) tr("payment", "भुगतान") else tr("payments", "भुगतान")}",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = FlatTextSecondary
-                    )
-                }
-            }
-        }
-
-        // Filter Pills: All | Cash | UPI
+        // Filter Pills: All | Cash | UPI (Received Today / This Month card merged into Collections)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1665,8 +1204,6 @@ fun PaymentsTab(
         }
     }
 }
-
-private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 private data class PendingLedgerQrCollect(
     val customer: Customer,

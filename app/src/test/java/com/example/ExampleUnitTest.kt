@@ -708,5 +708,239 @@ class ExampleUnitTest {
         assertTrue(com.example.ui.ledger.isCustomerOverdueForLedger(overLimitCust, criticalThreshold, todayStart))
         assertTrue(com.example.ui.ledger.isCustomerOverdueForLedger(criticalCust, criticalThreshold, todayStart))
     }
+
+    @Test
+    fun testCollectionsUnifiedSummaryAndUpcomingSections() {
+        val now = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 15, 14, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val startOfToday = com.example.util.ShopAnalytics.getStartOfTodayMillis(now)
+        val endOfToday = com.example.util.ShopAnalytics.getEndOfDayMillis(startOfToday)
+        val yesterday = com.example.util.ShopAnalytics.addCalendarDays(startOfToday, -2)
+        val in3Days = com.example.util.ShopAnalytics.addCalendarDays(startOfToday, 3)
+        val in30Days = com.example.util.ShopAnalytics.addCalendarDays(startOfToday, 30)
+        val earlierThisMonth = com.example.util.ShopAnalytics.addCalendarDays(startOfToday, -5)
+        val lastMonth = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.NOVEMBER, 20, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val overdueCust = com.example.model.Customer(
+            id = "c1",
+            name = "Yogesh",
+            totalUdhari = java.math.BigDecimal("600"),
+            promiseDate = yesterday
+        )
+        val todayCust = com.example.model.Customer(
+            id = "c2",
+            name = "Rahul",
+            totalUdhari = java.math.BigDecimal("400"),
+            promiseDate = startOfToday + 3600_000L
+        )
+        val dueSoonCust = com.example.model.Customer(
+            id = "c3",
+            name = "Ramu",
+            totalUdhari = java.math.BigDecimal("1000"),
+            promiseDate = in3Days
+        )
+        val dueFarFutureCust = com.example.model.Customer(
+            id = "c4",
+            name = "Mahesh",
+            totalUdhari = java.math.BigDecimal("2500"),
+            promiseDate = in30Days
+        )
+        val noDateCust = com.example.model.Customer(
+            id = "c5",
+            name = "Parvati",
+            totalUdhari = java.math.BigDecimal("900"),
+            promiseDate = null
+        )
+        val settledCust = com.example.model.Customer(
+            id = "c6",
+            name = "Suresh",
+            totalUdhari = java.math.BigDecimal.ZERO,
+            promiseDate = null
+        )
+        val deletedCust = com.example.model.Customer(
+            id = "c7",
+            name = "Deleted",
+            totalUdhari = java.math.BigDecimal("5000"),
+            promiseDate = yesterday,
+            isDeleted = true
+        )
+
+        val customers = listOf(overdueCust, todayCust, dueSoonCust, dueFarFutureCust, noDateCust, settledCust, deletedCust)
+        val buckets = com.example.ui.collections.partitionCollectionsCustomers(customers, startOfToday, endOfToday)
+
+        // Overdue & Today buckets
+        assertEquals(listOf("c1"), buckets.overdue.map { it.id })
+        assertEquals(0, java.math.BigDecimal("600").compareTo(buckets.overdueTotal))
+        assertEquals(listOf("c2"), buckets.today.map { it.id })
+        assertEquals(0, java.math.BigDecimal("400").compareTo(buckets.todayTotal))
+
+        // Due later includes ALL future dates (3 days AND 30 days ahead), sorted chronologically
+        assertEquals(listOf("c3", "c4"), buckets.dueLater.map { it.id })
+        assertEquals(0, java.math.BigDecimal("3500").compareTo(buckets.dueLaterTotal))
+
+        // No-date customers are kept strictly separate from dated dueLater total & trigger amber dot
+        assertEquals(listOf("c5"), buckets.noDate.map { it.id })
+        assertEquals(0, java.math.BigDecimal("900").compareTo(buckets.noDateTotal))
+        assertTrue(buckets.hasNoDateCustomers)
+
+        // Overview summary combines Total udhari, Overdue, Received today, and Received this month
+        val payments = listOf(
+            com.example.model.PaymentEntry(id = "p1", customerId = "c1", amount = java.math.BigDecimal("300"), date = now, collectedByUserId = "u1"),
+            com.example.model.PaymentEntry(id = "p2", customerId = "c2", amount = java.math.BigDecimal("700"), date = earlierThisMonth, collectedByUserId = "u1"),
+            com.example.model.PaymentEntry(id = "p3", customerId = "c3", amount = java.math.BigDecimal("500"), date = lastMonth, collectedByUserId = "u1"),
+            com.example.model.PaymentEntry(id = "p4", customerId = "c1", amount = java.math.BigDecimal("999"), date = now, collectedByUserId = "u1", isDeleted = true)
+        )
+        val overview = com.example.ui.collections.computeCollectionsOverviewMetrics(customers, payments, now, buckets)
+        assertEquals(0, java.math.BigDecimal("5400").compareTo(overview.totalUdhari))
+        assertEquals(5, overview.dueAccountsCount)
+        assertEquals(0, java.math.BigDecimal("600").compareTo(overview.overdueTotal))
+        assertEquals(1, overview.overdueCount)
+        assertEquals(0, java.math.BigDecimal("300").compareTo(overview.receivedTodayTotal))
+        assertEquals(1, overview.receivedTodayCount)
+        assertEquals(0, java.math.BigDecimal("1000").compareTo(overview.receivedMonthTotal))
+        assertEquals(2, overview.receivedMonthCount)
+
+        // Remind all only shows when the active tab actually has remindable customers (no-date alone does NOT trigger Remind all)
+        assertTrue(com.example.ui.collections.shouldShowRemindAll(com.example.ui.collections.CollectionsTab.OVERDUE, buckets))
+        assertTrue(com.example.ui.collections.shouldShowRemindAll(com.example.ui.collections.CollectionsTab.TODAY, buckets))
+        assertTrue(com.example.ui.collections.shouldShowRemindAll(com.example.ui.collections.CollectionsTab.UPCOMING, buckets))
+
+        val onlyNoDateBuckets = com.example.ui.collections.partitionCollectionsCustomers(listOf(noDateCust), startOfToday, endOfToday)
+        assertFalse(com.example.ui.collections.shouldShowRemindAll(com.example.ui.collections.CollectionsTab.OVERDUE, onlyNoDateBuckets))
+        assertFalse(com.example.ui.collections.shouldShowRemindAll(com.example.ui.collections.CollectionsTab.TODAY, onlyNoDateBuckets))
+        assertFalse(com.example.ui.collections.shouldShowRemindAll(com.example.ui.collections.CollectionsTab.UPCOMING, onlyNoDateBuckets))
+        assertTrue(onlyNoDateBuckets.hasNoDateCustomers)
+
+        // Udhari since formatting
+        val dec4 = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 4, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        assertEquals("Udhari since 4 Dec", com.example.ui.collections.formatUdhariSinceLabel(dec4, isHindi = false))
+        assertEquals("4 Dec से उधारी", com.example.ui.collections.formatUdhariSinceLabel(dec4, isHindi = true))
+
+        // Decluttered 3-line customer card builder skips missing lines and normalizes prefixes/casing
+        val fullLines = com.example.ui.ledger.buildCustomerCardTextLines(
+            com.example.model.Customer(name = "parvati devi", fatherName = "w/o ramesh kumar", village = "gohra")
+        )
+        assertEquals("Parvati Devi", fullLines.fullName)
+        assertEquals("W/o Ramesh Kumar", fullLines.relationLine)
+        assertEquals("Gohra", fullLines.addressLine)
+
+        val nameOnlyLines = com.example.ui.ledger.buildCustomerCardTextLines(
+            com.example.model.Customer(name = "yogesh nagar", fatherName = "", village = "")
+        )
+        assertEquals("Yogesh Nagar", nameOnlyLines.fullName)
+        assertEquals("", nameOnlyLines.relationLine)
+        assertEquals("", nameOnlyLines.addressLine)
+
+        // Screen-reader labels for the 3 distinct status icons
+        assertEquals("Overdue", com.example.ui.ledger.customerStatusIconLabel(com.example.ui.components.KwMoneyState.OVERDUE, false))
+        assertEquals("Due", com.example.ui.ledger.customerStatusIconLabel(com.example.ui.components.KwMoneyState.HAS_UDHARI, false))
+        assertEquals("Clear", com.example.ui.ledger.customerStatusIconLabel(com.example.ui.components.KwMoneyState.CLEAR, false))
+        assertEquals("बकाया", com.example.ui.ledger.customerStatusIconLabel(com.example.ui.components.KwMoneyState.OVERDUE, true))
+        assertEquals("उधारी बाकी", com.example.ui.ledger.customerStatusIconLabel(com.example.ui.components.KwMoneyState.HAS_UDHARI, true))
+        assertEquals("चुकता", com.example.ui.ledger.customerStatusIconLabel(com.example.ui.components.KwMoneyState.CLEAR, true))
+    }
+
+    @Test
+    fun testContactsDirectorySharedForLedger() {
+        val c1 = com.example.model.Customer(
+            id = "c1",
+            name = "parvati devi",
+            fatherName = "w/o ramesh kumar",
+            village = "gohra",
+            phone = "+91 98765 43210",
+            totalUdhari = java.math.BigDecimal("1200")
+        )
+        val c2 = com.example.model.Customer(
+            id = "c2",
+            name = "amit singh",
+            fatherName = "tikam",
+            village = "rampur",
+            phone = "9123456789"
+        )
+        val deleted = com.example.model.Customer(
+            id = "c3",
+            name = "deleted user",
+            village = "gohra",
+            isDeleted = true
+        )
+        val list = listOf(c1, c2, deleted)
+
+        // Subline formats relation & village without any money clutter
+        assertEquals(
+            "W/o Ramesh Kumar · Gohra",
+            com.example.ui.ledger.formatContactDirectorySubLine(c1)
+        )
+
+        // Village chips exclude deleted customers
+        val chips = com.example.ui.ledger.buildContactsVillageChips(list)
+        assertEquals(2, chips.first().count) // All · 2
+        assertNull(chips.first().key)
+        assertEquals(setOf("gohra", "rampur"), chips.drop(1).map { it.key }.toSet())
+
+        // Filter searches by phone digits & village chip
+        assertEquals(
+            listOf("c1"),
+            com.example.ui.ledger.filterContactsDirectory(list, "9876543210", null).map { it.id }
+        )
+        assertEquals(
+            listOf("c2"),
+            com.example.ui.ledger.filterContactsDirectory(list, "", "rampur").map { it.id }
+        )
+
+        // Alpha grouping (A-Z) and recently billed sort
+        val alphaSections = com.example.ui.ledger.buildContactsSections(
+            filteredCustomers = listOf(c1, c2),
+            sortOption = com.example.ui.ledger.ContactsSortOption.NAME_AZ
+        )
+        assertEquals(listOf("A", "P"), alphaSections.map { it.headerTitle })
+        assertTrue(com.example.ui.ledger.ContactsSortOption.NAME_AZ.showsAlphaRail)
+
+        val sales = listOf(
+            com.example.model.SaleEntry(
+                id = "s1",
+                customerId = "c2",
+                productId = "p1",
+                quantityKg = java.math.BigDecimal("10"),
+                pricePerKgAtSale = java.math.BigDecimal("20"),
+                costPerKgAtSale = java.math.BigDecimal("18"),
+                totalSalePrice = java.math.BigDecimal("200"),
+                paidAmount = java.math.BigDecimal("200"),
+                udhariAmount = java.math.BigDecimal.ZERO,
+                paymentStatus = com.example.model.PaymentStatus.PAID,
+                soldByUserId = "u1",
+                date = 2000L
+            ),
+            com.example.model.SaleEntry(
+                id = "s2",
+                customerId = "c1",
+                productId = "p1",
+                quantityKg = java.math.BigDecimal("10"),
+                pricePerKgAtSale = java.math.BigDecimal("20"),
+                costPerKgAtSale = java.math.BigDecimal("18"),
+                totalSalePrice = java.math.BigDecimal("200"),
+                paidAmount = java.math.BigDecimal("200"),
+                udhariAmount = java.math.BigDecimal.ZERO,
+                paymentStatus = com.example.model.PaymentStatus.PAID,
+                soldByUserId = "u1",
+                date = 5000L
+            )
+        )
+        val lastBilled = com.example.ui.ledger.buildCustomerLastBilledMap(sales)
+        val recentBilledSections = com.example.ui.ledger.buildContactsSections(
+            filteredCustomers = listOf(c1, c2),
+            sortOption = com.example.ui.ledger.ContactsSortOption.RECENTLY_BILLED,
+            lastBilledByCustomerId = lastBilled
+        )
+        assertEquals(listOf("c1", "c2"), recentBilledSections.single().customers.map { it.id })
+    }
 }
+
 
