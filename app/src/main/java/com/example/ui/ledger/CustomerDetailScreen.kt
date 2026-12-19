@@ -1641,9 +1641,9 @@ fun CustomerDetailScreen(
                     }
 
                     val repaymentCount = accountHistory.repaymentsDesc.size
-                    val repaymentCountWord = if (repaymentCount == 1) tr("payment", "भुगतान") else tr("payments", "भुगतान")
 
                     item(key = "repayments_header") {
+                        val repaymentCountWord = if (repaymentCount == 1) tr("payment", "भुगतान") else tr("payments", "भुगतान")
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
