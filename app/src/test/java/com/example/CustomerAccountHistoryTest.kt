@@ -7,9 +7,19 @@ import com.example.model.PaymentStatus
 import com.example.model.Product
 import com.example.model.SaleEntry
 import com.example.ui.ledger.CustomerBillDisplayStatus
+import com.example.ui.ledger.CustomerLedgerRow
+import com.example.ui.ledger.ProfilePromiseState
 import com.example.ui.ledger.buildCustomerAccountHistory
+import com.example.ui.ledger.computeBillSectionTotal
+import com.example.ui.ledger.computeRepaymentSectionTotal
+import com.example.ui.ledger.formatBillPaymentModeLabel
 import com.example.ui.ledger.formatCustomerBillPaymentCaption
 import com.example.ui.ledger.formatCustomerBillProductSummary
+import com.example.ui.ledger.formatKhataEventDisplay
+import com.example.ui.ledger.formatMaskedInr
+import com.example.ui.ledger.formatProfileDate
+import com.example.ui.ledger.formatProfileDateTime
+import com.example.ui.ledger.formatProfilePromiseLine
 import com.example.ui.ledger.groupItemsByMonthHeader
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -145,7 +155,8 @@ class CustomerAccountHistoryTest {
             payments = payments,
             billNoMap = emptyMap(),
             isCustomerOverdue = false,
-            locale = Locale.US
+            locale = Locale.US,
+            nowMillis = dateMillis(2026, Calendar.DECEMBER, 15, 12, 0)
         )
 
         // Summary strip: Billed ₹3,615 | Received ₹3,100 | Due ₹515
@@ -183,13 +194,13 @@ class CustomerAccountHistoryTest {
         assertEquals(2, billSections[0].items.size)
         assertEquals(1, billSections[1].items.size)
 
-        // Repayments: ₹700 total across 2 payments, both applied to Bill #0987
+        // Repayments: ₹700 total across 2 payments, both applied to Bill #0987 (2 Nov)
         assertEquals(0, BigDecimal("700").compareTo(snapshot.totalRepaymentsReceived))
         assertEquals(2, snapshot.repaymentsDesc.size)
         assertEquals("UPI", snapshot.repaymentsDesc[0].modeLabel)
-        assertEquals("Applied to Bill #0987", snapshot.repaymentsDesc[0].appliedToLabel)
+        assertEquals("Cleared #0987 (2 Nov)", snapshot.repaymentsDesc[0].appliedToLabel)
         assertEquals("Cash", snapshot.repaymentsDesc[1].modeLabel)
-        assertEquals("Applied to Bill #0987", snapshot.repaymentsDesc[1].appliedToLabel)
+        assertEquals("Cleared #0987 (2 Nov)", snapshot.repaymentsDesc[1].appliedToLabel)
     }
 
     @Test
@@ -229,5 +240,106 @@ class CustomerAccountHistoryTest {
             locale = Locale.US
         )
         assertEquals(CustomerBillDisplayStatus.OVERDUE, overdueSnapshot.billsDesc.first().displayStatus)
+    }
+
+    @Test
+    fun profileGuidelinesHelpers_formatClearedTwoBillsPromiseKhataModesAndTotals() {
+        val now2026 = dateMillis(2026, Calendar.DECEMBER, 10, 12, 0)
+        val bill1005Sale = makeSale(
+            id = "s_1005",
+            billNumber = "1005",
+            date = dateMillis(2026, Calendar.NOVEMBER, 29, 9, 15),
+            total = "300",
+            paid = "0",
+            udhari = "300",
+            status = PaymentStatus.UDHARI
+        )
+        val bill1001Sale = makeSale(
+            id = "s_1001",
+            billNumber = "1001",
+            date = dateMillis(2026, Calendar.DECEMBER, 5, 7, 12),
+            total = "150",
+            paid = "0",
+            udhari = "150",
+            status = PaymentStatus.UDHARI
+        )
+        val payment = PaymentEntry(
+            id = "pay_450",
+            customerId = "c_rahul",
+            amount = BigDecimal("450"),
+            paymentMode = "ONLINE",
+            note = "",
+            collectedByUserId = "u1",
+            date = dateMillis(2026, Calendar.DECEMBER, 8, 19, 30)
+        )
+        val customer = Customer(id = "c_rahul", name = "Rahul", totalUdhari = BigDecimal.ZERO)
+        val snap = buildCustomerAccountHistory(
+            customer = customer,
+            groupedBills = listOf(
+                GroupedSaleBill(primarySale = bill1001Sale, items = listOf(bill1001Sale), billNumber = "1001"),
+                GroupedSaleBill(primarySale = bill1005Sale, items = listOf(bill1005Sale), billNumber = "1005")
+            ),
+            payments = listOf(payment),
+            billNoMap = emptyMap(),
+            isCustomerOverdue = false,
+            locale = Locale.US,
+            nowMillis = now2026
+        )
+        assertEquals("UPI", snap.repaymentsDesc[0].modeLabel)
+        assertEquals("Cleared #1005 (29 Nov) and #1001 (5 Dec)", snap.repaymentsDesc[0].appliedToLabel)
+        assertEquals("UPI", formatBillPaymentModeLabel("ONLINE"))
+        assertEquals(0, BigDecimal("450").compareTo(computeBillSectionTotal(snap.billsDesc)))
+        assertEquals(0, BigDecimal("450").compareTo(computeRepaymentSectionTotal(snap.repaymentsDesc)))
+
+        // Promise states
+        assertEquals(ProfilePromiseState.Hidden, formatProfilePromiseLine(false, dateMillis(2026, Calendar.DECEMBER, 1, 9, 0), now2026, Locale.US))
+        assertEquals(ProfilePromiseState.NoDate, formatProfilePromiseLine(true, null, now2026, Locale.US))
+        assertEquals(
+            ProfilePromiseState.Promised("15 Dec"),
+            formatProfilePromiseLine(true, dateMillis(2026, Calendar.DECEMBER, 15, 9, 0), now2026, Locale.US)
+        )
+        assertEquals(
+            ProfilePromiseState.Overdue(1, "Overdue 1 day"),
+            formatProfilePromiseLine(true, dateMillis(2026, Calendar.DECEMBER, 9, 9, 0), now2026, Locale.US)
+        )
+        assertEquals(
+            ProfilePromiseState.Overdue(3, "Overdue 3 days"),
+            formatProfilePromiseLine(true, dateMillis(2026, Calendar.DECEMBER, 7, 9, 0), now2026, Locale.US)
+        )
+
+        // Date & 12h time rules + masking
+        assertEquals("5 Dec 2026", formatProfileDate(dateMillis(2026, Calendar.DECEMBER, 5, 7, 12), now2026, alwaysShowYear = true, locale = Locale.US))
+        assertEquals("5 Dec 2025", formatProfileDate(dateMillis(2025, Calendar.DECEMBER, 5, 7, 12), now2026, alwaysShowYear = false, locale = Locale.US))
+        assertEquals("5 Dec · 7:12 AM", formatProfileDateTime(dateMillis(2026, Calendar.DECEMBER, 5, 7, 12), now2026, locale = Locale.US))
+        assertEquals("₹••••", formatMaskedInr(BigDecimal("450"), masked = true))
+
+        // Khata wording without +/- signs
+        val udhariRow = CustomerLedgerRow(
+            id = "sale_1005",
+            dateMillis = bill1005Sale.date,
+            isBill = true,
+            title = "Bill #1005",
+            subtitle = "Udhari bill",
+            debitUdhari = BigDecimal("300"),
+            creditPaid = BigDecimal.ZERO,
+            runningBalance = BigDecimal("300"),
+            billShortCode = "1005"
+        )
+        val payRow = CustomerLedgerRow(
+            id = "pay_450",
+            dateMillis = payment.date,
+            isBill = false,
+            title = "Repayment · Online",
+            subtitle = "Receipt #R-450",
+            debitUdhari = BigDecimal.ZERO,
+            creditPaid = BigDecimal("450"),
+            runningBalance = BigDecimal.ZERO,
+            receiptCode = "R-450",
+            paymentMode = "ONLINE"
+        )
+        val paidRow = udhariRow.copy(id = "sale_1006", debitUdhari = BigDecimal.ZERO, billShortCode = "1006")
+        assertEquals("Added ₹300 · Bill 1005", formatKhataEventDisplay(udhariRow).headline)
+        assertEquals("Received ₹450 · UPI", formatKhataEventDisplay(payRow).headline)
+        assertEquals("₹300 · Paid by UPI", formatKhataEventDisplay(paidRow, paidBillTotal = BigDecimal("300"), paidBillMode = "ONLINE").headline)
     }
 }

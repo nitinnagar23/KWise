@@ -5,8 +5,12 @@ import com.example.model.GroupedSaleBill
 import com.example.model.PaymentEntry
 import com.example.model.Product
 import com.example.util.CurrencyUtils
+import com.example.util.CustomerInsight
+import com.example.util.ShopAnalytics
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -38,7 +42,22 @@ data class CustomerRepaymentHistoryItem(
     val receiptCode: String,
     val modeLabel: String,
     val appliedToLabel: String?,
-    val monthHeader: String
+    val monthHeader: String,
+    val clearedBillDetails: List<Pair<String, Long>> = emptyList()
+)
+
+sealed class ProfilePromiseState {
+    data object Hidden : ProfilePromiseState()
+    data object NoDate : ProfilePromiseState()
+    data class Promised(val dateLabel: String) : ProfilePromiseState()
+    data class Overdue(val daysLate: Int, val label: String) : ProfilePromiseState()
+}
+
+data class KhataEventDisplay(
+    val headline: String,
+    val subtitle: String,
+    val isPaymentReceived: Boolean,
+    val isFullyPaidBill: Boolean
 )
 
 data class CustomerAccountBillsSummary(
@@ -65,29 +84,41 @@ data class MonthGroupedSection<T>(
 )
 
 /**
- * Formats a bill's raw paymentMode ("CASH", "UPI", "BANK", etc.) into a clean display label.
+ * Formats a bill's raw paymentMode ("CASH", "UPI", "ONLINE", "BANK", etc.) into a clean display label.
+ * Keeps naming consistent across the app: Cash, UPI, Bank (never mixes Online and UPI).
  */
 fun formatBillPaymentModeLabel(rawMode: String): String {
     return when (rawMode.trim().uppercase(Locale.ROOT)) {
-        "UPI" -> "UPI"
+        "UPI", "ONLINE", "GPAY", "PHONEPE", "PAYTM" -> "UPI"
         "BANK", "BANK_TRANSFER", "NEFT", "IMPS" -> "Bank"
         "MIXED", "SPLIT" -> "Split"
         "UDHARI", "CREDIT" -> "Udhari"
         "CASH", "" -> "Cash"
-        else -> rawMode.trim().lowercase(Locale.ROOT)
-            .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+        else -> {
+            val upper = rawMode.trim().uppercase(Locale.ROOT)
+            when {
+                upper.contains("UPI") || upper.contains("ONLINE") ||
+                    upper.contains("GPAY") || upper.contains("PHONEPE") || upper.contains("PAYTM") -> "UPI"
+                upper.contains("BANK") || upper.contains("NEFT") || upper.contains("IMPS") -> "Bank"
+                else -> rawMode.trim().lowercase(Locale.ROOT)
+                    .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+            }
+        }
     }
 }
 
 /**
  * Formats a repayment's payment mode using PaymentEntry.paymentMode first, then falling back to note tags.
+ * Keeps naming consistent: Cash, UPI, Bank (never mixes Online and UPI).
  */
 fun resolveRepaymentModeLabel(payment: PaymentEntry): String {
     val noteUpper = payment.note.uppercase(Locale.ROOT)
+    val modeUpper = payment.paymentMode.trim().uppercase(Locale.ROOT)
     return when {
-        noteUpper.contains("[UPI]") || payment.paymentMode.equals("UPI", ignoreCase = true) -> "UPI"
-        noteUpper.contains("[BANK]") || payment.paymentMode.equals("BANK", ignoreCase = true) -> "Bank"
-        noteUpper.contains("[CASH]") || payment.paymentMode.equals("CASH", ignoreCase = true) -> "Cash"
+        noteUpper.contains("[UPI]") || modeUpper.contains("UPI") || modeUpper.contains("ONLINE") ||
+            modeUpper.contains("GPAY") || modeUpper.contains("PHONEPE") || modeUpper.contains("PAYTM") -> "UPI"
+        noteUpper.contains("[BANK]") || modeUpper.contains("BANK") || modeUpper.contains("NEFT") || modeUpper.contains("IMPS") -> "Bank"
+        noteUpper.contains("[CASH]") || modeUpper == "CASH" -> "Cash"
         payment.paymentMode.isNotBlank() -> formatBillPaymentModeLabel(payment.paymentMode)
         else -> "Cash"
     }
@@ -205,10 +236,11 @@ fun buildCustomerAccountHistory(
         .sortedWith(compareBy<PaymentEntry> { it.date }.thenBy { it.id })
 
     val appliedLabelByPaymentId = HashMap<String, String?>()
+    val clearedDetailsByPaymentId = HashMap<String, List<Pair<String, Long>>>()
 
     for (payment in activePaymentsAsc) {
         var remainingPayment = payment.amount.max(BigDecimal.ZERO)
-        val appliedBillNos = LinkedHashSet<String>()
+        val appliedBills = LinkedHashMap<String, Pair<String, Long>>()
         var appliedToOpening = false
 
         // 1. Direct linkedSaleId match first (if specified)
@@ -221,7 +253,8 @@ fun buildCustomerAccountHistory(
                 collectedLaterByBillId[directBill.id] =
                     (collectedLaterByBillId[directBill.id] ?: BigDecimal.ZERO).add(applied)
                 remainingPayment = remainingPayment.subtract(applied)
-                appliedBillNos.add(shortNoByBillId[directBill.id] ?: directBill.id.takeLast(4))
+                val shortNo = shortNoByBillId[directBill.id] ?: directBill.id.takeLast(4)
+                appliedBills[directBill.id] = shortNo to directBill.date
             }
         }
 
@@ -244,15 +277,20 @@ fun buildCustomerAccountHistory(
                     collectedLaterByBillId[bill.id] =
                         (collectedLaterByBillId[bill.id] ?: BigDecimal.ZERO).add(applied)
                     remainingPayment = remainingPayment.subtract(applied)
-                    appliedBillNos.add(shortNoByBillId[bill.id] ?: bill.id.takeLast(4))
+                    val shortNo = shortNoByBillId[bill.id] ?: bill.id.takeLast(4)
+                    appliedBills[bill.id] = shortNo to bill.date
                 }
             }
         }
 
+        val clearedList = appliedBills.values.toList()
+        clearedDetailsByPaymentId[payment.id] = clearedList
         appliedLabelByPaymentId[payment.id] = formatAppliedToLabel(
-            appliedBillNos = appliedBillNos.toList(),
+            clearedBills = clearedList,
             appliedToOpening = appliedToOpening,
-            rawNote = payment.note
+            rawNote = payment.note,
+            nowMillis = nowMillis,
+            locale = locale
         )
     }
 
@@ -304,7 +342,8 @@ fun buildCustomerAccountHistory(
             receiptCode = "R-$recDigits",
             modeLabel = resolveRepaymentModeLabel(pay),
             appliedToLabel = appliedLabelByPaymentId[pay.id],
-            monthHeader = monthFmt.format(Date(pay.date))
+            monthHeader = monthFmt.format(Date(pay.date)),
+            clearedBillDetails = clearedDetailsByPaymentId[pay.id].orEmpty()
         )
     }
 
@@ -364,21 +403,193 @@ fun <T> groupItemsByMonthHeader(
     }
 }
 
+/**
+ * Formats a date as "5 Dec" (or "5 Dec 2025" when alwaysShowYear is true or year differs from nowMillis).
+ */
+fun formatProfileDate(
+    dateMillis: Long,
+    nowMillis: Long = System.currentTimeMillis(),
+    alwaysShowYear: Boolean = false,
+    locale: Locale = Locale.getDefault()
+): String {
+    val targetCal = Calendar.getInstance().apply { timeInMillis = dateMillis }
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val includeYear = alwaysShowYear || targetCal.get(Calendar.YEAR) != nowCal.get(Calendar.YEAR)
+    val pattern = if (includeYear) "d MMM yyyy" else "d MMM"
+    return SimpleDateFormat(pattern, locale).format(Date(dateMillis))
+}
+
+/**
+ * Formats a timestamp as "5 Dec · 7:12 AM" (12-hour AM/PM), adding the year when not current year.
+ */
+fun formatProfileDateTime(
+    dateMillis: Long,
+    nowMillis: Long = System.currentTimeMillis(),
+    locale: Locale = Locale.getDefault()
+): String {
+    val datePart = formatProfileDate(dateMillis, nowMillis, alwaysShowYear = false, locale = locale)
+    val timePart = SimpleDateFormat("h:mm a", locale).format(Date(dateMillis))
+    return "$datePart · $timePart"
+}
+
+/**
+ * Formats INR amount, or masks digits when the eye toggle is active.
+ */
+fun formatMaskedInr(amount: BigDecimal, masked: Boolean): String {
+    return if (masked) "₹••••" else CurrencyUtils.formatInr(amount)
+}
+
+/**
+ * Computes the promise date line state for the Customer Profile summary card & Repayments tab.
+ * - No udhari -> Hidden
+ * - Udhari without promise date -> NoDate
+ * - Udhari past promise date -> Overdue ("Overdue 1 day" / "Overdue N days")
+ * - Udhari on/before promise date -> Promised (e.g. "15 Dec", or with year if not current year)
+ */
+fun formatProfilePromiseLine(
+    hasUdhari: Boolean,
+    promiseDateMillis: Long?,
+    nowMillis: Long = System.currentTimeMillis(),
+    locale: Locale = Locale.getDefault()
+): ProfilePromiseState {
+    if (!hasUdhari) return ProfilePromiseState.Hidden
+    if (promiseDateMillis == null || promiseDateMillis <= 0L) return ProfilePromiseState.NoDate
+
+    val startOfToday = ShopAnalytics.getStartOfTodayMillis(nowMillis)
+    val startOfPromise = ShopAnalytics.getStartOfTodayMillis(promiseDateMillis)
+    if (startOfPromise < startOfToday) {
+        val daysLate = ShopAnalytics.calendarDaysBetween(startOfPromise, startOfToday).coerceAtLeast(1)
+        val unit = if (daysLate == 1) "day" else "days"
+        return ProfilePromiseState.Overdue(daysLate = daysLate, label = "Overdue $daysLate $unit")
+    }
+    return ProfilePromiseState.Promised(
+        dateLabel = formatProfileDate(promiseDateMillis, nowMillis, alwaysShowYear = false, locale = locale)
+    )
+}
+
+/**
+ * Computes the total billed amount for a month section on the Bills tab.
+ */
+fun computeBillSectionTotal(items: List<CustomerBillHistoryItem>): BigDecimal {
+    return items.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.bill.totalSalePrice) }
+}
+
+/**
+ * Computes the total received amount for a month section on the Repayments tab.
+ */
+fun computeRepaymentSectionTotal(items: List<CustomerRepaymentHistoryItem>): BigDecimal {
+    return items.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.payment.amount.max(BigDecimal.ZERO)) }
+}
+
+/**
+ * Formats a Khata ledger event without +/- signs, using "Added" / "Received" wording:
+ * - Udhari bill: "Added ₹300 · Bill 1005"
+ * - Repayment: "Received ₹450 · UPI"
+ * - Paid bill: "₹300 · Paid by UPI"
+ * - Opening udhari: "Added ₹500 · Opening"
+ */
+fun formatKhataEventDisplay(
+    row: CustomerLedgerRow,
+    paidBillTotal: BigDecimal? = null,
+    paidBillMode: String? = null,
+    masked: Boolean = false
+): KhataEventDisplay {
+    return if (!row.isBill) {
+        val mode = formatBillPaymentModeLabel(row.paymentMode)
+        val amtText = formatMaskedInr(row.creditPaid.max(BigDecimal.ZERO), masked)
+        KhataEventDisplay(
+            headline = "Received $amtText · $mode",
+            subtitle = if (row.receiptCode.isNotBlank()) "Receipt #${row.receiptCode}" else row.subtitle,
+            isPaymentReceived = true,
+            isFullyPaidBill = false
+        )
+    } else if (row.id.startsWith("opening_")) {
+        val amtText = formatMaskedInr(row.debitUdhari.max(BigDecimal.ZERO), masked)
+        KhataEventDisplay(
+            headline = "Added $amtText · Opening",
+            subtitle = "Opening balance",
+            isPaymentReceived = false,
+            isFullyPaidBill = false
+        )
+    } else if (row.debitUdhari > BigDecimal.ZERO) {
+        val amtText = formatMaskedInr(row.debitUdhari, masked)
+        val billLabel = if (row.billShortCode.isNotBlank()) "Bill ${row.billShortCode}" else row.title
+        KhataEventDisplay(
+            headline = "Added $amtText · $billLabel",
+            subtitle = row.subtitle,
+            isPaymentReceived = false,
+            isFullyPaidBill = false
+        )
+    } else {
+        val total = paidBillTotal?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO
+        val mode = formatBillPaymentModeLabel(paidBillMode ?: row.paymentMode)
+        val amtText = formatMaskedInr(total, masked)
+        val billSub = if (row.billShortCode.isNotBlank()) "Bill ${row.billShortCode}" else row.title
+        KhataEventDisplay(
+            headline = "$amtText · Paid by $mode",
+            subtitle = billSub,
+            isPaymentReceived = false,
+            isFullyPaidBill = true
+        )
+    }
+}
+
+/**
+ * Formats the trust score explanation lines matching ShopAnalytics.computeCustomerInsights exactly.
+ */
+fun computeCustomerTrustExplanation(insight: CustomerInsight?): List<String> {
+    val lines = mutableListOf<String>()
+    lines.add("Base score starts at 75 for a new customer.")
+    if (insight != null && insight.totalPurchased > BigDecimal.ZERO) {
+        val ratio = insight.totalPaid
+            .divide(insight.totalPurchased, 4, RoundingMode.HALF_UP)
+            .multiply(BigDecimal("100"))
+            .toInt()
+            .coerceIn(0, 100)
+        val ratioScore = 40 + (ratio * 50) / 100
+        lines.add("Repayment history: $ratio% paid across ${insight.orderCount} bill(s) → $ratioScore pts.")
+        if (insight.orderCount >= 5 && ratio >= 85) {
+            lines.add("Loyal buyer bonus (5+ bills & 85%+ paid): +10 pts.")
+        }
+    } else {
+        lines.add("No bills yet — repayment score activates after the first bill.")
+    }
+    if (insight?.isOverCreditLimit == true) {
+        lines.add("Over credit limit: −15 pts.")
+    }
+    if (insight?.isOverdue == true) {
+        val penalty = (insight.overdueDays * 2).coerceIn(10, 40)
+        val unit = if (insight.overdueDays == 1) "day" else "days"
+        lines.add("Past promise date (${insight.overdueDays} $unit late): −$penalty pts.")
+    }
+    if (insight != null && insight.currentUdhari.compareTo(BigDecimal.ZERO) <= 0 && insight.totalPurchased > BigDecimal.ZERO) {
+        lines.add("All bills clear: score stays at least 90.")
+    }
+    lines.add("Scale: 85–100 Excellent · 65–84 Good · 45–64 Watch · below 45 Risk.")
+    return lines
+}
+
 private fun formatAppliedToLabel(
-    appliedBillNos: List<String>,
+    clearedBills: List<Pair<String, Long>>,
     appliedToOpening: Boolean,
-    rawNote: String
+    rawNote: String,
+    nowMillis: Long,
+    locale: Locale
 ): String? {
+    val formattedBills = clearedBills.map { (shortNo, dateMillis) ->
+        val dateText = formatProfileDate(dateMillis, nowMillis, alwaysShowYear = false, locale = locale)
+        "#$shortNo ($dateText)"
+    }
     val billsText = when {
-        appliedBillNos.isEmpty() -> null
-        appliedBillNos.size == 1 -> "Bill #${appliedBillNos[0]}"
-        appliedBillNos.size == 2 -> "Bill #${appliedBillNos[0]}, #${appliedBillNos[1]}"
-        else -> "Bill #${appliedBillNos[0]} + ${appliedBillNos.size - 1} more"
+        formattedBills.isEmpty() -> null
+        formattedBills.size == 1 -> formattedBills[0]
+        formattedBills.size == 2 -> "${formattedBills[0]} and ${formattedBills[1]}"
+        else -> "${formattedBills[0]}, ${formattedBills[1]} and ${formattedBills.size - 2} more"
     }
     return when {
-        billsText != null && appliedToOpening -> "Applied to opening udhari & $billsText"
-        billsText != null -> "Applied to $billsText"
-        appliedToOpening -> "Applied to opening udhari"
+        billsText != null && appliedToOpening -> "Cleared opening balance and $billsText"
+        billsText != null -> "Cleared $billsText"
+        appliedToOpening -> "Cleared opening balance"
         else -> {
             val cleanNote = rawNote
                 .replace(Regex("""^\s*\[[^\]]+]\s*"""), "")

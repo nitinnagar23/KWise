@@ -1,10 +1,12 @@
 package com.example.ui.ledger
 
 import android.app.DatePickerDialog
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,11 +15,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,20 +27,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -49,18 +58,23 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -73,8 +87,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.CattleFeedRepository
+import com.example.model.Customer
 import com.example.model.GroupedSaleBill
-import com.example.model.PaymentStatus
 import com.example.model.Permission
 import com.example.model.Product
 import com.example.model.SaleEntry
@@ -84,17 +98,24 @@ import com.example.model.can
 import com.example.model.canEditCustomerBasic
 import com.example.model.groupSalesIntoBills
 import com.example.reminder.ReminderScheduler
+import com.example.reports.ReportExportBuilders
+import com.example.ui.billing.PayerLogic
 import com.example.ui.bills.UnifiedBillInspectorOverlay
 import com.example.ui.components.DeleteCustomerConfirmationDialog
+import com.example.ui.components.KwFilterChip
 import com.example.ui.components.KwPrimaryButton
+import com.example.ui.components.KwSecondaryButton
+import com.example.ui.components.normalizeDisplayName
+import com.example.ui.reports.PayerStatementScreen
+import com.example.ui.settings.SettingsExtraPrefsStore
+import com.example.ui.settings.renderReminderMessageFromTemplate
+import com.example.ui.settings.sendRenderedCustomerReminder
 import com.example.ui.theme.KwBg
 import com.example.ui.theme.KwBorder
 import com.example.ui.theme.KwCard
 import com.example.ui.theme.KwClear
 import com.example.ui.theme.KwClearPillBg
 import com.example.ui.theme.KwClearPillBorder
-import com.example.ui.theme.KwFilterActiveBg
-import com.example.ui.theme.KwFilterActiveBorder
 import com.example.ui.theme.KwGoldText
 import com.example.ui.theme.KwOverdue
 import com.example.ui.theme.KwOverduePillBg
@@ -117,11 +138,8 @@ import com.example.util.safeStartActivity
 import com.example.util.tr
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 private enum class CustomerDetailOverlay {
     NONE,
@@ -138,15 +156,15 @@ private enum class CustomerBillFilter {
 }
 
 /**
- * Customer Account screen (opened from Contacts or Ledger).
- * - Profile card: avatar initials in wheat gold, name, S/o, green positive Trust pill,
- *   mobile with Call & Message buttons, village/area, credit limit with Auto-block.
- * - Khata card: outstanding amount (neutral ink unless overdue, ruby ONLY when overdue),
- *   Has Udhari / Clear / Overdue pill, credit limit bar, single green Collect udhari CTA + New bill.
- * - Compact header on Bills/Repayments always shows customer's name (never village).
- * - Bill rows under this customer omit the repeated customer name and wrap product names cleanly.
+ * Customer Profile screen (opened from Ledger -> Customers).
+ *
+ * Structure is identical across all three tabs (Khata, Bills, Repayments):
+ *  - Compact header: Back | Uniform soft-green avatar | Wrapped name + Relation · Village | Call, WhatsApp, Edit (or Add phone)
+ *  - Summary card: Status icon + Outstanding amount (with eye toggle) | Promise date line | Credit limit bar (only when due > 0)
+ *  - Collapsed Details section (closed by default): Mobile, Village, Credit limit & auto-block, Trust score (tappable explanation)
+ *  - Tabs: Khata | Bills | Repayments
+ *  - Pinned bottom actions on every tab: Collect udhari (disabled when balance is ₹0) | New bill
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CustomerDetailScreen(
     customerId: String,
@@ -180,6 +198,10 @@ fun CustomerDetailScreen(
         return
     }
 
+    val nowMillis = remember(customer.promiseDate, customer.totalUdhari, sales.size, payments.size) {
+        System.currentTimeMillis()
+    }
+
     val canViewFull = can(currentUser?.role, Permission.VIEW_CUSTOMER_FULL)
     val canEditFull = can(currentUser?.role, Permission.EDIT_CUSTOMER_FULL)
     val canEditBasic = canEditCustomerBasic(currentUser, customer)
@@ -201,7 +223,7 @@ fun CustomerDetailScreen(
         }.sortedByDescending { it.date }
     }
     val isPayerCustomer = remember(sales, customerId) {
-        com.example.ui.billing.PayerLogic.isCustomerAPayer(customerId, sales)
+        PayerLogic.isCustomerAPayer(customerId, sales)
     }
     val customerPayments = remember(payments, customerId) {
         payments.filter { it.customerId == customerId && !it.isDeleted }
@@ -225,20 +247,33 @@ fun CustomerDetailScreen(
         ledgerRowsAsc.reversed()
     }
 
-    val customerInsight = remember(customer, customerSales, customerPayments) {
+    val customerInsight = remember(customer, customerSales, customerPayments, nowMillis) {
         ShopAnalytics.computeCustomerInsights(
             listOf(customer),
             customerSales,
-            customerPayments
+            customerPayments,
+            nowMillis
         ).firstOrNull()
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Khata, 1 = Bills, 2 = Repayments
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Khata, 1 = Bills, 2 = Repayments
     var selectedBillFilter by remember { mutableStateOf(CustomerBillFilter.ALL) }
     var activeOverlay by remember { mutableStateOf(CustomerDetailOverlay.NONE) }
     var lastRecordedReceipt by remember { mutableStateOf<RecordedRepaymentReceipt?>(null) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var selectedSaleForInspector by remember { mutableStateOf<SaleEntry?>(null) }
+    var selectedRepaymentForReceipt by remember { mutableStateOf<CustomerRepaymentHistoryItem?>(null) }
+    var showOpeningBalanceDialog by remember { mutableStateOf(false) }
+    var showTrustScoreDialog by remember { mutableStateOf(false) }
+    var detailsExpanded by rememberSaveable { mutableStateOf(false) }
+    var maskAmounts by rememberSaveable { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+    val isHeaderCompact by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 56
+        }
+    }
 
     if (selectedSaleForInspector != null) {
         UnifiedBillInspectorOverlay(
@@ -253,15 +288,16 @@ fun CustomerDetailScreen(
 
     val shopName = settings?.shopName?.ifBlank { "KhataWise Store" } ?: "KhataWise Store"
     val shopUpi = settings?.shopUpiId.orEmpty()
+    val displayCustomerName = normalizeDisplayName(customer.name)
 
     // Full-screen overlays
     when (activeOverlay) {
         CustomerDetailOverlay.STATEMENT -> {
             if (isPayerCustomer) {
                 val shopHeader = remember(settings) {
-                    com.example.reports.ReportExportBuilders.buildShopHeader(settings)
+                    ReportExportBuilders.buildShopHeader(settings)
                 }
-                com.example.ui.reports.PayerStatementScreen(
+                PayerStatementScreen(
                     payer = customer,
                     allCustomers = customers,
                     allSales = sales,
@@ -292,15 +328,15 @@ fun CustomerDetailScreen(
                 onCancel = { activeOverlay = CustomerDetailOverlay.NONE },
                 onConfirmCollect = { amount, mode, dateMillis, noteText, newPromiseMillis, sendWhatsapp ->
                     val beforeBal = customer.totalUdhari
-                    val afterBal = beforeBal.subtract(amount)
-                    val taggedNote = if (noteText.isNotBlank()) "[$mode] $noteText" else "[$mode] Paid at shop"
+                    val normalizedMode = formatBillPaymentModeLabel(mode)
+                    val taggedNote = if (noteText.isNotBlank()) "[$normalizedMode] $noteText" else "[$normalizedMode] Paid at shop"
                     scope.launch {
                         try {
                             val savedPayment = repository.recordPayment(
                                 customerId = customer.id,
                                 amount = amount,
                                 note = taggedNote,
-                                paymentMode = mode,
+                                paymentMode = normalizedMode,
                                 collectedByUserId = currentUser?.id.orEmpty(),
                                 actorRole = currentUser?.role,
                                 customDateMillis = dateMillis
@@ -323,12 +359,12 @@ fun CustomerDetailScreen(
                             val recDigits = savedPayment.id.filter { it.isDigit() }.takeLast(3).padStart(3, '0').ifBlank { "317" }
                             val receiptObj = RecordedRepaymentReceipt(
                                 receiptNumber = "R-$recDigits",
-                                customerName = customer.name,
+                                customerName = displayCustomerName,
                                 customerPhone = customer.phone,
                                 amountReceived = amount,
                                 outstandingBefore = beforeBal,
                                 balanceNow = liveAfterBal,
-                                paymentMode = mode,
+                                paymentMode = normalizedMode,
                                 newPromiseDateMillis = if (liveAfterBal > BigDecimal.ZERO) newPromiseMillis else null
                             )
                             lastRecordedReceipt = receiptObj
@@ -396,7 +432,7 @@ fun CustomerDetailScreen(
             )
             if (showDeleteConfirmDialog) {
                 DeleteCustomerConfirmationDialog(
-                    customerName = customer.name,
+                    customerName = displayCustomerName,
                     pendingUdhari = customer.totalUdhari,
                     onCollectUdhari = {
                         showDeleteConfirmDialog = false
@@ -409,10 +445,10 @@ fun CustomerDetailScreen(
                                 repository.deleteCustomer(customer.id, currentUser)
                                 onBack()
                             } catch (e: IllegalStateException) {
-                                android.widget.Toast.makeText(
+                                Toast.makeText(
                                     context,
                                     e.message ?: "Cannot delete payer with open due",
-                                    android.widget.Toast.LENGTH_LONG
+                                    Toast.LENGTH_LONG
                                 ).show()
                             }
                         }
@@ -428,70 +464,176 @@ fun CustomerDetailScreen(
 
     BackHandler { onBack() }
 
-    val shortDateFmt = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
-    val billDateTimeFmt = remember { SimpleDateFormat("d MMM · h:mm a", Locale.getDefault()) }
-
-    // Overdue calculation for promise date
-    val promiseDateMillis = customer.promiseDate
-    val daysLate = remember(promiseDateMillis, customer.totalUdhari) {
-        if (promiseDateMillis != null && promiseDateMillis > 0L && customer.totalUdhari > BigDecimal.ZERO) {
-            val diffMs = System.currentTimeMillis() - promiseDateMillis
-            val days = TimeUnit.MILLISECONDS.toDays(diffMs).toInt()
-            if (days > 0) days else 0
-        } else 0
-    }
     val hasUdhari = customer.totalUdhari > BigDecimal.ZERO
-    val isOverdue = hasUdhari && daysLate > 0
+    val promiseDateMillis = customer.promiseDate
+    val promiseState = remember(hasUdhari, promiseDateMillis, nowMillis) {
+        formatProfilePromiseLine(
+            hasUdhari = hasUdhari,
+            promiseDateMillis = promiseDateMillis,
+            nowMillis = nowMillis,
+            locale = Locale.getDefault()
+        )
+    }
+    val isOverdue = promiseState is ProfilePromiseState.Overdue
 
-    // Money color rule: Ruby is strictly for overdue money; pending udhari uses neutral KwText; clear uses KwClear
+    // Summary status spec: distinct shape + color + screen-reader contentDescription
+    val summaryStatusIcon = when {
+        isOverdue -> Icons.Default.Warning
+        hasUdhari -> Icons.Outlined.Schedule
+        else -> Icons.Default.CheckCircle
+    }
+    val summaryStatusTint = when {
+        isOverdue -> KwOverdue
+        hasUdhari -> KwUdhari
+        else -> KwClear
+    }
+    val summaryStatusDescription = when {
+        isOverdue -> tr("Overdue", "देरी")
+        hasUdhari -> tr("Udhari due", "उधारी बाकी")
+        else -> tr("Clear", "क्लियर")
+    }
     val outstandingInkColor = when {
         isOverdue -> KwOverdue
         hasUdhari -> KwText
-        else -> KwClear
-    }
-
-    val statusPillSpec = when {
-        isOverdue -> StatusPillSpec(
-            bg = KwOverduePillBg,
-            border = KwOverduePillBorder,
-            fg = KwOverdue,
-            label = tr("Overdue", "देरी"),
-            icon = Icons.Default.Warning
-        )
-        hasUdhari -> StatusPillSpec(
-            bg = KwUdhariPillBg,
-            border = KwUdhariPillBorder,
-            fg = KwUdhari,
-            label = tr("Has Udhari", "उधारी बाकी"),
-            icon = Icons.Outlined.Schedule
-        )
-        else -> StatusPillSpec(
-            bg = KwClearPillBg,
-            border = KwClearPillBorder,
-            fg = KwClear,
-            label = tr("Clear", "क्लियर"),
-            icon = Icons.Default.Check
-        )
+        else -> KwTextMuted
     }
 
     val taggedPhones = remember(customer) { customer.getTaggedPhones() }
     val primaryPhoneNumber = remember(taggedPhones, customer.phone) {
         taggedPhones.firstOrNull()?.number?.takeIf { it.isNotBlank() } ?: customer.phone.trim()
     }
-    val compactSubLine = formatContactDirectorySubLine(customer)
-        .ifBlank { tr("Customer account", "ग्राहक खाता") }
+    val headerSubtitle = remember(customer.fatherName, customer.village) {
+        formatContactDirectorySubLine(customer)
+    }
 
     val groupedCustomerBills = remember(customerSales) {
         groupSalesIntoBills(customerSales, descending = true)
     }
-    val accountHistory = remember(customer, groupedCustomerBills, customerPayments, billNoMap, isOverdue, customersById) {
+    val billById = remember(groupedCustomerBills) {
+        val map = HashMap<String, GroupedSaleBill>()
+        groupedCustomerBills.forEach { bill ->
+            map[bill.id] = bill
+            bill.items.forEach { sale -> map[sale.id] = bill }
+        }
+        map
+    }
+    val payerSaleById = remember(payerCoveredSales) {
+        payerCoveredSales.associateBy { it.id }
+    }
+
+    val accountHistory = remember(customer, groupedCustomerBills, customerPayments, billNoMap, isOverdue, customersById, nowMillis) {
         buildCustomerAccountHistory(
             customer = customer,
             groupedBills = groupedCustomerBills,
             payments = customerPayments,
             billNoMap = billNoMap,
             isCustomerOverdue = isOverdue,
-            customersById = customersById
+            customersById = customersById,
+            nowMillis = nowMillis
+        )
+    }
+    val repaymentById = remember(accountHistory.repaymentsDesc) {
+        accountHistory.repaymentsDesc.associateBy { it.payment.id }
+    }
+
+    val openPromiseDatePicker: () -> Unit = {
+        val cal = Calendar.getInstance()
+        if (promiseDateMillis != null && promiseDateMillis > 0L) {
+            cal.timeInMillis = promiseDateMillis
+        }
+        DatePickerDialog(
+            pickerThemedContext(context),
+            { _, y, m, d ->
+                cal.set(y, m, d, 9, 0, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                val target = cal.timeInMillis
+                scope.launch {
+                    try {
+                        val updated = customer.copy(promiseDate = target)
+                        repository.saveCustomer(updated, actorRole = currentUser?.role)
+                        ReminderScheduler.scheduleCustomerReminder(context, updated)
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            context,
+                            e.localizedMessage ?: "Not permitted to set promise date",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            },
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+
+    val openReminderMessage: (String, String) -> Unit = { targetPhone, channelOverride ->
+        val extraPrefs = SettingsExtraPrefsStore(context)
+        val isHindi = settings?.language == "hi"
+        val templateId = if (isOverdue) "overdue_notice" else "due_reminder"
+        val amtFormatted = CurrencyUtils.formatInr(customer.totalUdhari)
+        val promiseFormatted = promiseDateMillis?.takeIf { it > 0L }?.let {
+            formatProfileDate(it, nowMillis, alwaysShowYear = false, locale = Locale.getDefault())
+        } ?: if (isHindi) "आज" else "today"
+        val rendered = renderReminderMessageFromTemplate(
+            extraPrefs = extraPrefs,
+            templateId = templateId,
+            isHindi = isHindi,
+            customerName = displayCustomerName,
+            amountFormatted = amtFormatted,
+            promiseDateFormatted = promiseFormatted,
+            balanceFormatted = amtFormatted,
+            shopName = shopName,
+            shopUpi = shopUpi
+        )
+        sendRenderedCustomerReminder(
+            context = context,
+            phone = targetPhone,
+            renderedMessage = rendered,
+            channel = channelOverride
+        )
+    }
+
+    // Dialogs for row taps & Trust score explanation
+    selectedRepaymentForReceipt?.let { repItem ->
+        RepaymentReceiptDialog(
+            repItem = repItem,
+            customerName = displayCustomerName,
+            currentBalance = customer.totalUdhari,
+            nowMillis = nowMillis,
+            masked = maskAmounts,
+            onShareReceipt = {
+                val receiptObj = RecordedRepaymentReceipt(
+                    receiptNumber = repItem.receiptCode,
+                    customerName = displayCustomerName,
+                    customerPhone = primaryPhoneNumber,
+                    amountReceived = repItem.payment.amount,
+                    outstandingBefore = customer.totalUdhari.add(repItem.payment.amount),
+                    balanceNow = customer.totalUdhari,
+                    paymentMode = repItem.modeLabel,
+                    newPromiseDateMillis = if (hasUdhari) customer.promiseDate else null
+                )
+                shareReceiptViaWhatsApp(context, receiptObj, shopName)
+            },
+            onDismiss = { selectedRepaymentForReceipt = null }
+        )
+    }
+
+    if (showOpeningBalanceDialog) {
+        OpeningBalanceInfoDialog(
+            openingAmount = customer.getOpeningUdhari(),
+            recordedAtMillis = customer.createdAt,
+            masked = maskAmounts,
+            onDismiss = { showOpeningBalanceDialog = false }
+        )
+    }
+
+    if (showTrustScoreDialog) {
+        TrustScoreExplanationDialog(
+            score = customerInsight?.trustScore ?: 75,
+            badge = customerInsight?.trustBadge ?: "Good",
+            explanationLines = computeCustomerTrustExplanation(customerInsight),
+            onDismiss = { showTrustScoreDialog = false }
         )
     }
 
@@ -501,493 +643,188 @@ fun CustomerDetailScreen(
             .background(KwBg)
     ) {
         // ====================================================================
-        // TOP BAR
-        // - Khata tab: Back | Name + "Customer account" | Edit
-        // - Bills / Repayments tabs: Back | Name + "S/o Father · Village" | Call + Edit
+        // UNIFIED HEADER (same on all 3 tabs, compact when scrolled)
         // ====================================================================
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = KwBg,
+            shadowElevation = 0.dp
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Surface(
-                    onClick = onBack,
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
                     modifier = Modifier
-                        .size(KwTokens.MIN_TAP_AREA_DP.dp)
-                        .testTag("customer_khata_back_btn"),
-                    shape = RoundedCornerShape(13.dp),
-                    color = KwCard,
-                    border = BorderStroke(1.dp, KwBorder),
-                    shadowElevation = 0.dp
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = KwTokens.SCREEN_PADDING_DP.dp,
+                            vertical = if (isHeaderCompact) 6.dp else 10.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = tr("Back", "वापस"),
-                            tint = KwText,
-                            modifier = Modifier.size(20.dp)
+                    Surface(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(KwTokens.MIN_TAP_AREA_DP.dp)
+                            .testTag("customer_khata_back_btn"),
+                        shape = RoundedCornerShape(13.dp),
+                        color = KwCard,
+                        border = BorderStroke(1.dp, KwBorder),
+                        shadowElevation = 0.dp
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = tr("Back", "वापस"),
+                                tint = KwText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    // Small uniform soft-green avatar for every customer
+                    Box(
+                        modifier = Modifier
+                            .size(if (isHeaderCompact) 32.dp else 38.dp)
+                            .clip(CircleShape)
+                            .background(KwClearPillBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = customer.getInitials(),
+                            fontSize = if (isHeaderCompact) 12.sp else 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = KwClear,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = customer.name,
-                        style = TextStyle(
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 26.sp
-                        ).forBilingualText(customer.name),
-                        color = KwText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("compact_header_customer_name")
-                    )
-                    Text(
-                        text = if (selectedTab == 0) tr("Customer account", "ग्राहक खाता") else compactSubLine,
-                        fontSize = 13.sp,
-                        color = KwTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (selectedTab != 0 && primaryPhoneNumber.isNotBlank()) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Surface(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$primaryPhoneNumber"))
-                            safeStartActivity(context, intent, "No phone app available")
-                        },
-                        modifier = Modifier
-                            .size(KwTokens.MIN_TAP_AREA_DP.dp)
-                            .testTag("customer_header_call_btn"),
-                        shape = RoundedCornerShape(13.dp),
-                        color = KwCard,
-                        border = BorderStroke(1.dp, KwBorder),
-                        shadowElevation = 0.dp
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Call,
+                        Text(
+                            text = displayCustomerName,
+                            style = TextStyle(
+                                fontSize = if (isHeaderCompact) 16.sp else 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = if (isHeaderCompact) 20.sp else 23.sp
+                            ).forBilingualText(displayCustomerName),
+                            color = KwText,
+                            maxLines = if (isHeaderCompact) 1 else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("compact_header_customer_name")
+                        )
+                        if (!isHeaderCompact && headerSubtitle.isNotBlank()) {
+                            Text(
+                                text = headerSubtitle,
+                                fontSize = 12.5.sp,
+                                lineHeight = 16.sp,
+                                color = KwTextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Header actions: Call, WhatsApp, Edit (or Add phone when missing)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (primaryPhoneNumber.isNotBlank()) {
+                            HeaderIconButton(
+                                icon = Icons.Outlined.Call,
                                 contentDescription = tr("Call customer", "ग्राहक को कॉल करें"),
                                 tint = KwText,
-                                modifier = Modifier.size(19.dp)
+                                testTagName = "customer_header_call_btn",
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$primaryPhoneNumber"))
+                                    safeStartActivity(context, intent, "No phone app available")
+                                }
+                            )
+                            HeaderIconButton(
+                                icon = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = tr("WhatsApp customer", "व्हाट्सएप संदेश"),
+                                tint = KwPrimary,
+                                testTagName = "send_hindi_whatsapp_reminder_btn",
+                                onClick = {
+                                    openReminderMessage(primaryPhoneNumber, "WhatsApp")
+                                }
+                            )
+                        } else if (canEditBasic) {
+                            Surface(
+                                onClick = { activeOverlay = CustomerDetailOverlay.EDIT_CUSTOMER },
+                                shape = RoundedCornerShape(12.dp),
+                                color = KwRaised,
+                                border = BorderStroke(1.dp, KwBorder),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                                    .testTag("customer_add_phone_btn")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Call,
+                                        contentDescription = null,
+                                        tint = KwPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = tr("Add phone", "नंबर जोड़ें"),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KwPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+
+                        if (canEditBasic) {
+                            HeaderIconButton(
+                                icon = Icons.Outlined.Edit,
+                                contentDescription = tr("Edit customer", "ग्राहक संपादित करें"),
+                                tint = KwText,
+                                testTagName = "edit_customer_btn",
+                                onClick = { activeOverlay = CustomerDetailOverlay.EDIT_CUSTOMER }
                             )
                         }
                     }
                 }
-
-                if (canEditBasic) {
-                    if (selectedTab == 0 || primaryPhoneNumber.isBlank()) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    Surface(
-                        onClick = { activeOverlay = CustomerDetailOverlay.EDIT_CUSTOMER },
-                        modifier = Modifier
-                            .size(KwTokens.MIN_TAP_AREA_DP.dp)
-                            .testTag("edit_customer_btn"),
-                        shape = RoundedCornerShape(13.dp),
-                        color = KwCard,
-                        border = BorderStroke(1.dp, KwBorder),
-                        shadowElevation = 0.dp
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = tr("Edit customer", "ग्राहक संपादित करें"),
-                                tint = KwText,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
+                if (isHeaderCompact) {
+                    HorizontalDivider(color = KwBorder, thickness = 1.dp)
                 }
             }
         }
 
         // ====================================================================
-        // SCROLLABLE CONTENT (Profile/Khata or Compact Outstanding + Tabs + Body)
+        // SCROLLABLE BODY (same Summary card, collapsed Details, Tabs on all 3)
         // ====================================================================
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            item {
-                if (selectedTab == 0) {
-                    // ========================================================
-                    // CARD 1: PROFILE CARD
-                    // ========================================================
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        color = KwCard,
-                        border = BorderStroke(1.dp, KwBorder),
-                        shadowElevation = 0.dp
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp)
-                        ) {
-                            // Identity Row: Avatar + Name + S/o + Trust pill
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                val (detailAvatarBg, detailAvatarFg) = com.example.ui.components.customerAvatarColors(
-                                    name = customer.name,
-                                    isDarkTheme = com.example.ui.theme.KwThemeState.isDark
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(detailAvatarBg),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = customer.getInitials(),
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = detailAvatarFg
-                                    )
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val displayCustomerName = com.example.ui.components.normalizeDisplayName(customer.name)
-                                    Text(
-                                        text = displayCustomerName,
-                                        style = TextStyle(
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = 26.sp
-                                        ).forBilingualText(displayCustomerName),
-                                        color = KwText,
-                                        maxLines = 2
-                                    )
-                                    val relationText = com.example.ui.components.formatRelationName(customer.fatherName)
-                                    if (relationText.isNotEmpty()) {
-                                        Text(
-                                            text = relationText,
-                                            fontSize = 14.sp,
-                                            color = KwTextSecondary
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.height(8.dp))
-
-                                    // Trust pill (Green for Good/Excellent, Terracotta for Watch, Ruby for Defaulter)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        val score = customerInsight?.trustScore ?: 78
-                                        val badgeLabel = customerInsight?.trustBadge ?: "Good"
-                                        val trustTier = resolveCustomerTrustTier(score, badgeLabel)
-                                        val (trustBg, trustBorder, trustFg) = when (trustTier) {
-                                            CustomerTrustTier.POSITIVE -> Triple(KwClearPillBg, KwClearPillBorder, KwClear)
-                                            CustomerTrustTier.CAUTION -> Triple(KwUdhariPillBg, KwUdhariPillBorder, KwUdhari)
-                                            CustomerTrustTier.RISK -> Triple(KwOverduePillBg, KwOverduePillBorder, KwOverdue)
-                                        }
-
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = trustBg,
-                                            border = BorderStroke(1.dp, trustBorder),
-                                            shadowElevation = 0.dp,
-                                            modifier = Modifier.testTag("customer_trust_pill")
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                            ) {
-                                                if (trustTier == CustomerTrustTier.POSITIVE) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Check,
-                                                        contentDescription = null,
-                                                        tint = trustFg,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                }
-                                                Text(
-                                                    text = "Trust $score · $badgeLabel",
-                                                    style = TextStyle(
-                                                        fontSize = 12.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontFeatureSettings = TabularNumsFeature
-                                                    ),
-                                                    color = trustFg,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-                                        }
-
-                                        if (isOverdue) {
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = KwOverduePillBg,
-                                                border = BorderStroke(1.dp, KwOverduePillBorder),
-                                                shadowElevation = 0.dp
-                                            ) {
-                                                Text(
-                                                    text = "$daysLate days late",
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = KwOverdue,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-                            HorizontalDivider(color = KwBorder, thickness = 1.dp)
-
-                            // Mobile row(s) with Call & Message buttons
-                            if (taggedPhones.isNotEmpty()) {
-                                taggedPhones.forEachIndexed { idx, tp ->
-                                    if (idx > 0) {
-                                        HorizontalDivider(color = KwBorder.copy(alpha = 0.6f), thickness = 1.dp)
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            if (idx == 0) {
-                                                Text(
-                                                    text = tr("Mobile", "मोबाइल"),
-                                                    fontSize = 12.sp,
-                                                    color = KwTextSecondary
-                                                )
-                                            }
-                                            Text(
-                                                text = buildAnnotatedString {
-                                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = KwText)) {
-                                                        append(tp.number)
-                                                    }
-                                                    if (tp.tag.isNotBlank()) {
-                                                        withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = KwTextSecondary)) {
-                                                            append(" · ${tp.tag}")
-                                                        }
-                                                    }
-                                                },
-                                                style = TextStyle(
-                                                    fontSize = 15.sp,
-                                                    fontFeatureSettings = TabularNumsFeature
-                                                ),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Surface(
-                                                onClick = {
-                                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${tp.number}"))
-                                                    safeStartActivity(context, intent, "No phone app available")
-                                                },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = KwRaised,
-                                                shadowElevation = 0.dp,
-                                                modifier = Modifier
-                                                    .size(KwTokens.MIN_TAP_AREA_DP.dp)
-                                                    .then(
-                                                        if (idx == 0) Modifier.testTag("customer_call_header_btn") else Modifier
-                                                    )
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Call,
-                                                        contentDescription = tr("Call", "कॉल करें"),
-                                                        tint = KwPrimary,
-                                                        modifier = Modifier.size(19.dp)
-                                                    )
-                                                }
-                                            }
-
-                                            Surface(
-                                                onClick = {
-                                                    val extraPrefs = com.example.ui.settings.SettingsExtraPrefsStore(context)
-                                                    val isHindi = settings?.language == "hi"
-                                                    val startOfToday = java.util.Calendar.getInstance().apply {
-                                                        set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                                        set(java.util.Calendar.MINUTE, 0)
-                                                        set(java.util.Calendar.SECOND, 0)
-                                                        set(java.util.Calendar.MILLISECOND, 0)
-                                                    }.timeInMillis
-                                                    val isOverdue = customer.promiseDate != null && customer.promiseDate!! < startOfToday
-                                                    val templateId = if (isOverdue) "overdue_notice" else "due_reminder"
-                                                    val amtFormatted = CurrencyUtils.formatInr(customer.totalUdhari)
-                                                    val promiseFormatted = customer.promiseDate?.let {
-                                                        SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(it))
-                                                    } ?: if (isHindi) "आज" else "today"
-                                                    val rendered = com.example.ui.settings.renderReminderMessageFromTemplate(
-                                                        extraPrefs = extraPrefs,
-                                                        templateId = templateId,
-                                                        isHindi = isHindi,
-                                                        customerName = customer.name,
-                                                        amountFormatted = amtFormatted,
-                                                        promiseDateFormatted = promiseFormatted,
-                                                        balanceFormatted = amtFormatted,
-                                                        shopName = shopName,
-                                                        shopUpi = shopUpi
-                                                    )
-                                                    com.example.ui.settings.sendRenderedCustomerReminder(
-                                                        context = context,
-                                                        phone = tp.number,
-                                                        renderedMessage = rendered,
-                                                        channel = extraPrefs.reminderChannel
-                                                    )
-                                                },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = KwRaised,
-                                                shadowElevation = 0.dp,
-                                                modifier = Modifier
-                                                    .size(KwTokens.MIN_TAP_AREA_DP.dp)
-                                                    .then(
-                                                        if (idx == 0) Modifier.testTag("send_hindi_whatsapp_reminder_btn") else Modifier
-                                                    )
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.ChatBubbleOutline,
-                                                        contentDescription = tr("Message", "मैसेज भेजें"),
-                                                        tint = KwPrimary,
-                                                        modifier = Modifier.size(19.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = tr("Mobile", "मोबाइल"),
-                                        fontSize = 12.sp,
-                                        color = KwTextSecondary
-                                    )
-                                    Text(
-                                        text = tr("Not set", "दर्ज नहीं"),
-                                        fontSize = 14.5.sp,
-                                        color = KwTextMuted
-                                    )
-                                }
-                            }
-
-                            HorizontalDivider(color = KwBorder, thickness = 1.dp)
-
-                            // Village / area row
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = tr("Village / area", "गाँव / क्षेत्र"),
-                                    fontSize = 12.sp,
-                                    color = KwTextSecondary
-                                )
-                                Text(
-                                    text = customer.village.ifBlank { tr("Not set", "दर्ज नहीं") },
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (customer.village.isNotBlank()) KwText else KwTextMuted
-                                )
-                            }
-
-                            HorizontalDivider(color = KwBorder, thickness = 1.dp)
-
-                            // Credit limit + Auto-block row
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = tr("Credit limit", "उधारी सीमा"),
-                                    fontSize = 12.sp,
-                                    color = KwTextSecondary
-                                )
-                                if (customer.creditLimit > BigDecimal.ZERO) {
-                                    val autoBlockLabel = if (customer.getAutoBlockAtLimit()) {
-                                        tr("Auto-block on", "ऑटो-ब्लॉक चालू")
-                                    } else {
-                                        tr("Auto-block off", "ऑटो-ब्लॉक बंद")
-                                    }
-                                    Text(
-                                        text = buildAnnotatedString {
-                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = KwText)) {
-                                                append(CurrencyUtils.formatInr(customer.creditLimit))
-                                            }
-                                            withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = KwTextSecondary)) {
-                                                append(" · $autoBlockLabel")
-                                            }
-                                        },
-                                        style = TextStyle(
-                                            fontSize = 15.sp,
-                                            fontFeatureSettings = TabularNumsFeature
-                                        )
-                                    )
-                                } else {
-                                    Text(
-                                        text = tr("No limit", "कोई सीमा नहीं"),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = KwTextSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // ========================================================
-                    // CARD 2: KHATA / OUTSTANDING CARD
-                    // ========================================================
+            item(key = "profile_summary_and_tabs") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // --------------------------------------------------------
+                    // UNIFIED SUMMARY CARD (identical on all 3 tabs)
+                    // --------------------------------------------------------
                     if (canViewFull) {
-                        Spacer(modifier = Modifier.height(14.dp))
-
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp),
-                            shape = RoundedCornerShape(20.dp),
+                                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+                                .padding(top = 4.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = KwCard,
                             border = BorderStroke(1.dp, KwBorder),
                             shadowElevation = 0.dp
@@ -995,317 +832,294 @@ fun CustomerDetailScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // Top row: Outstanding amount + semantic status pill
+                                // Line 1: Status icon + Outstanding amount + Eye toggle
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = "OUTSTANDING",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = KwTextSecondary,
-                                            letterSpacing = 0.7.sp
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = summaryStatusIcon,
+                                            contentDescription = summaryStatusDescription,
+                                            tint = summaryStatusTint,
+                                            modifier = Modifier.size(26.dp)
                                         )
                                         Text(
-                                            text = CurrencyUtils.formatInr(customer.totalUdhari),
+                                            text = formatMaskedInr(customer.totalUdhari, maskAmounts),
                                             style = TextStyle(
-                                                fontSize = 34.sp,
+                                                fontSize = 30.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 fontFeatureSettings = TabularNumsFeature
                                             ),
                                             color = outstandingInkColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.testTag("customer_outstanding_amount")
                                         )
                                     }
 
-                                    val (pillBg, pillBorder, pillFg, pillLabel, pillIcon) = when {
-                                        isOverdue -> StatusPillSpec(
-                                            bg = KwOverduePillBg,
-                                            border = KwOverduePillBorder,
-                                            fg = KwOverdue,
-                                            label = tr("Overdue", "देरी"),
-                                            icon = Icons.Default.Warning
-                                        )
-                                        hasUdhari -> StatusPillSpec(
-                                            bg = KwUdhariPillBg,
-                                            border = KwUdhariPillBorder,
-                                            fg = KwUdhari,
-                                            label = tr("Has Udhari", "उधारी बाकी"),
-                                            icon = Icons.Outlined.Schedule
-                                        )
-                                        else -> StatusPillSpec(
-                                            bg = KwClearPillBg,
-                                            border = KwClearPillBorder,
-                                            fg = KwClear,
-                                            label = tr("Clear", "क्लियर"),
-                                            icon = Icons.Default.Check
+                                    // Eye toggle button (>= 48dp tap target)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(KwTokens.MIN_TAP_AREA_DP.dp)
+                                            .clip(CircleShape)
+                                            .clickable { maskAmounts = !maskAmounts }
+                                            .testTag("customer_mask_amount_toggle"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (maskAmounts) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                                            contentDescription = if (maskAmounts) {
+                                                tr("Show amounts", "राशि दिखाएं")
+                                            } else {
+                                                tr("Hide amounts", "राशि छिपाएं")
+                                            },
+                                            tint = KwTextSecondary,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
+                                }
 
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = pillBg,
-                                        border = BorderStroke(1.dp, pillBorder),
-                                        shadowElevation = 0.dp
-                                    ) {
+                                // Line 2: Promise date line (hidden completely when no udhari)
+                                when (promiseState) {
+                                    ProfilePromiseState.Hidden -> Unit
+                                    is ProfilePromiseState.Promised -> {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 32.dp)
+                                                .then(
+                                                    if (canEditFull) {
+                                                        Modifier.clickable { openPromiseDatePicker() }
+                                                    } else Modifier
+                                                )
                                         ) {
                                             Icon(
-                                                imageVector = pillIcon,
-                                                contentDescription = null,
-                                                tint = pillFg,
-                                                modifier = Modifier.size(14.dp)
+                                                imageVector = Icons.Outlined.CalendarToday,
+                                                contentDescription = tr("Promise date", "वादा तारीख"),
+                                                tint = KwTextSecondary,
+                                                modifier = Modifier.size(15.dp)
                                             )
                                             Text(
-                                                text = pillLabel,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = pillFg,
-                                                maxLines = 1,
-                                                softWrap = false
+                                                text = tr("Promised ${promiseState.dateLabel}", "वादा ${promiseState.dateLabel}"),
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = KwTextSecondary,
+                                                maxLines = 2
                                             )
                                         }
                                     }
-                                }
-
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                val limitVal = if (customer.creditLimit > BigDecimal.ZERO) customer.creditLimit else BigDecimal("10000")
-                                val progressRatio = if (customer.totalUdhari > BigDecimal.ZERO) {
-                                    (customer.totalUdhari.toFloat() / limitVal.toFloat()).coerceIn(0.03f, 1f)
-                                } else 0f
-
-                                LinearProgressIndicator(
-                                    progress = { progressRatio },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(50)),
-                                    color = when {
-                                        isOverdue -> KwOverdue
-                                        progressRatio >= 1f -> KwUdhari
-                                        else -> KwPrimary
-                                    },
-                                    trackColor = KwRaised,
-                                    strokeCap = StrokeCap.Round
-                                )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val limitText = if (customer.creditLimit > BigDecimal.ZERO) {
-                                        "${CurrencyUtils.formatInr(customer.totalUdhari)} of ${CurrencyUtils.formatInr(customer.creditLimit)} limit"
-                                    } else {
-                                        "${CurrencyUtils.formatInr(customer.totalUdhari)} udhari · No limit"
-                                    }
-                                    Text(
-                                        text = limitText,
-                                        style = TextStyle(
-                                            fontSize = 12.5.sp,
-                                            fontFeatureSettings = TabularNumsFeature
-                                        ),
-                                        color = KwTextSecondary
-                                    )
-                                    if (promiseDateMillis != null && promiseDateMillis > 0L) {
-                                        Text(
-                                            text = "Promised ${shortDateFmt.format(Date(promiseDateMillis))}",
-                                            fontSize = 12.5.sp,
-                                            color = if (isOverdue) KwOverdue else KwTextSecondary
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-
-                                // Action Buttons: Collect udhari (the one green button) | New bill (neutral raised)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (canAccessCollections) {
-                                        KwPrimaryButton(
-                                            text = tr("Collect udhari", "उधारी वसूलें"),
-                                            onClick = { activeOverlay = CustomerDetailOverlay.COLLECT_UDHARI },
+                                    is ProfilePromiseState.Overdue -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("collect_payment_btn")
-                                        )
+                                                .defaultMinSize(minHeight = 32.dp)
+                                                .then(
+                                                    if (canEditFull) {
+                                                        Modifier.clickable { openPromiseDatePicker() }
+                                                    } else Modifier
+                                                )
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.CalendarToday,
+                                                contentDescription = tr("Overdue promise date", "देरी वाली वादा तारीख"),
+                                                tint = KwOverdue,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = promiseState.label,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = KwOverdue,
+                                                maxLines = 2
+                                            )
+                                        }
                                     }
-
-                                    Surface(
-                                        onClick = onNavigateToNewBill,
-                                        shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
-                                        color = KwRaised,
-                                        border = BorderStroke(1.dp, KwBorder),
-                                        shadowElevation = 0.dp,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(KwTokens.BUTTON_HEIGHT_DP.dp)
-                                            .testTag("customer_new_bill_btn")
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                    ProfilePromiseState.NoDate -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
-                                                text = tr("New bill", "नया बिल"),
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = KwText,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
+                                                text = tr("No date set", "तारीख सेट नहीं"),
+                                                fontSize = 13.5.sp,
+                                                color = KwTextSecondary
                                             )
+                                            if (canEditFull) {
+                                                TextButton(
+                                                    onClick = openPromiseDatePicker,
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                                                        .testTag("summary_set_promise_date_btn")
+                                                ) {
+                                                    Text(
+                                                        text = tr("Set date", "तारीख सेट करें"),
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = KwPrimary
+                                                    )
+                                                }
+                                            }
                                         }
+                                    }
+                                }
+
+                                // Credit limit bar: shown ONLY when balance > ₹0 and a credit limit is configured
+                                if (hasUdhari && customer.creditLimit > BigDecimal.ZERO) {
+                                    val progressRatio = (customer.totalUdhari.toFloat() / customer.creditLimit.toFloat())
+                                        .coerceIn(0.03f, 1f)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        LinearProgressIndicator(
+                                            progress = { progressRatio },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(50)),
+                                            color = when {
+                                                isOverdue -> KwOverdue
+                                                progressRatio >= 1f -> KwUdhari
+                                                else -> KwPrimary
+                                            },
+                                            trackColor = KwRaised,
+                                            strokeCap = StrokeCap.Round
+                                        )
+                                        Text(
+                                            text = "${formatMaskedInr(customer.totalUdhari, maskAmounts)} of ${formatMaskedInr(customer.creditLimit, maskAmounts)} limit",
+                                            style = TextStyle(
+                                                fontSize = 12.5.sp,
+                                                fontFeatureSettings = TabularNumsFeature
+                                            ),
+                                            color = KwTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-                } else if (canViewFull) {
-                    // ========================================================
-                    // COMPACT OUTSTANDING CARD ON BILLS & REPAYMENTS TABS
-                    // Matches Customer account · Bills / Repayments mockups
-                    // ========================================================
+
+                    // --------------------------------------------------------
+                    // COLLAPSED DETAILS SECTION (no data visible until opened)
+                    // --------------------------------------------------------
                     Surface(
+                        onClick = { detailsExpanded = !detailsExpanded },
+                        color = KwBg,
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        color = KwCard,
-                        border = BorderStroke(1.dp, KwBorder),
-                        shadowElevation = 0.dp
+                            .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+                            .defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                            .testTag("customer_details_toggle")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 4.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "OUTSTANDING",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KwTextSecondary,
-                                    letterSpacing = 0.7.sp
-                                )
-                                Text(
-                                    text = CurrencyUtils.formatInr(customer.totalUdhari),
-                                    style = TextStyle(
-                                        fontSize = 30.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFeatureSettings = TabularNumsFeature
-                                    ),
-                                    color = outstandingInkColor,
-                                    modifier = Modifier.testTag("compact_outstanding_amount")
-                                )
-                            }
-
-                            Column(
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = statusPillSpec.bg,
-                                    border = BorderStroke(1.dp, statusPillSpec.border),
-                                    shadowElevation = 0.dp
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = statusPillSpec.icon,
-                                            contentDescription = null,
-                                            tint = statusPillSpec.fg,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = statusPillSpec.label,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = statusPillSpec.fg,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-
-                                if (customer.creditLimit > BigDecimal.ZERO) {
-                                    Text(
-                                        text = "of ${CurrencyUtils.formatInr(customer.creditLimit)} limit",
-                                        style = TextStyle(
-                                            fontSize = 12.5.sp,
-                                            fontFeatureSettings = TabularNumsFeature
-                                        ),
-                                        color = KwTextSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // ============================================================
-                // TABS ROW: Khata | Bills | Repayments
-                // ============================================================
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = KwBg,
-                    contentColor = KwText,
-                    indicator = { tabPositions ->
-                        if (selectedTab < tabPositions.size) {
-                            TabRowDefaults.SecondaryIndicator(
-                                modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                                color = KwPrimary,
-                                height = 2.5.dp
+                            Text(
+                                text = tr("Details", "विवरण"),
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KwTextSecondary
+                            )
+                            Icon(
+                                imageVector = if (detailsExpanded) {
+                                    Icons.Default.KeyboardArrowDown
+                                } else {
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight
+                                },
+                                contentDescription = if (detailsExpanded) {
+                                    tr("Collapse details", "विवरण छुपाएं")
+                                } else {
+                                    tr("Expand details", "विवरण खोलें")
+                                },
+                                tint = KwTextSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                    },
-                    divider = {
-                        HorizontalDivider(color = KwBorder, thickness = 1.dp)
                     }
-                ) {
-                    listOf(
-                        0 to tr("Khata", "खाता"),
-                        1 to tr("Bills", "बिल"),
-                        2 to tr("Repayments", "भुगतान")
-                    ).forEach { (idx, label) ->
-                        val active = selectedTab == idx
-                        Tab(
-                            selected = active,
-                            onClick = { selectedTab = idx },
-                            text = {
-                                Text(
-                                    text = label,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = if (active) KwText else KwTextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
+
+                    AnimatedVisibility(visible = detailsExpanded) {
+                        CustomerDetailsExpandedCard(
+                            customer = customer,
+                            taggedPhones = taggedPhones,
+                            trustScore = customerInsight?.trustScore ?: 75,
+                            trustBadge = customerInsight?.trustBadge ?: "Good",
+                            canEditBasic = canEditBasic,
+                            onCall = { phone ->
+                                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+                                safeStartActivity(context, intent, "No phone app available")
+                            },
+                            onWhatsApp = { phone ->
+                                openReminderMessage(phone, "WhatsApp")
+                            },
+                            onAddPhone = { activeOverlay = CustomerDetailOverlay.EDIT_CUSTOMER },
+                            onOpenTrustExplanation = { showTrustScoreDialog = true }
+                        )
+                    }
+
+                    // --------------------------------------------------------
+                    // TABS: Khata | Bills | Repayments
+                    // --------------------------------------------------------
+                    TabRow(
+                        selectedTabIndex = selectedTab,
+                        containerColor = KwBg,
+                        contentColor = KwText,
+                        indicator = { tabPositions ->
+                            if (selectedTab < tabPositions.size) {
+                                TabRowDefaults.SecondaryIndicator(
+                                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                                    color = KwPrimary,
+                                    height = 2.5.dp
                                 )
                             }
-                        )
+                        },
+                        divider = {
+                            HorizontalDivider(color = KwBorder, thickness = 1.dp)
+                        }
+                    ) {
+                        listOf(
+                            0 to tr("Khata", "खाता"),
+                            1 to tr("Bills", "बिल"),
+                            2 to tr("Repayments", "भुगतान")
+                        ).forEach { (idx, label) ->
+                            val active = selectedTab == idx
+                            Tab(
+                                selected = active,
+                                onClick = { selectedTab = idx },
+                                modifier = Modifier.defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp),
+                                text = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (active) KwText else KwTextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1313,40 +1127,48 @@ fun CustomerDetailScreen(
             when (selectedTab) {
                 0 -> {
                     // ========================================================
-                    // TAB 0: KHATA LEDGER + "Statement →"
+                    // TAB 0: KHATA (newest first, date with year, Added/Received,
+                    // every row opens its bill or receipt, Statement link)
                     // ========================================================
-                    item {
+                    item(key = "khata_header") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(
                                     horizontal = KwTokens.SCREEN_PADDING_DP.dp,
-                                    vertical = 12.dp
+                                    vertical = 6.dp
                                 ),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = tr("Ledger", "लेजर"),
-                                fontSize = 16.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = KwText
                             )
                             if (canViewFull) {
-                                Text(
-                                    text = tr("Statement →", "स्टेटमेंट →"),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KwPrimary,
+                                Box(
                                     modifier = Modifier
+                                        .defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { activeOverlay = CustomerDetailOverlay.STATEMENT }
-                                        .testTag("open_customer_statement_btn")
-                                )
+                                        .padding(horizontal = 8.dp)
+                                        .testTag("open_customer_statement_btn"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tr("Statement →", "स्टेटमेंट →"),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KwPrimary
+                                    )
+                                }
                             }
                         }
                     }
 
-                    item {
+                    item(key = "khata_rows_card") {
                         var horizontalDragAccum by remember { mutableStateOf(0f) }
                         Surface(
                             modifier = Modifier
@@ -1381,7 +1203,7 @@ fun CustomerDetailScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = tr("No transactions recorded yet", "अभी तक कोई लेन-देन दर्ज नहीं है"),
+                                        text = tr("No transactions yet", "अभी तक कोई लेन-देन नहीं"),
                                         fontSize = 14.sp,
                                         color = KwTextSecondary
                                     )
@@ -1389,78 +1211,92 @@ fun CustomerDetailScreen(
                             } else {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     ledgerRowsDesc.forEachIndexed { idx, row ->
-                                        val linkedSale = remember(row.id, customerSales) {
-                                            if (row.isBill) {
-                                                val saleId = row.id.removePrefix("sale_")
-                                                customerSales.find { it.id == saleId }
-                                            } else null
-                                        }
+                                        val linkedBill = if (row.id.startsWith("sale_")) {
+                                            billById[row.id.removePrefix("sale_")]
+                                        } else null
+                                        val linkedPayerSale = if (row.id.startsWith("payer_sale_")) {
+                                            payerSaleById[row.id.removePrefix("payer_sale_")]
+                                        } else null
+                                        val linkedRepayment = if (row.id.startsWith("pay_")) {
+                                            repaymentById[row.id.removePrefix("pay_")]
+                                        } else null
+                                        val display = formatKhataEventDisplay(
+                                            row = row,
+                                            paidBillTotal = linkedBill?.totalSalePrice,
+                                            paidBillMode = linkedBill?.primarySale?.paymentMode,
+                                            masked = maskAmounts
+                                        )
+                                        val dateWithYear = formatProfileDate(
+                                            dateMillis = row.dateMillis,
+                                            nowMillis = nowMillis,
+                                            alwaysShowYear = true,
+                                            locale = Locale.getDefault()
+                                        )
+
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .then(
-                                                    if (linkedSale != null) {
-                                                        Modifier.clickable { selectedSaleForInspector = linkedSale }
-                                                    } else Modifier
-                                                )
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                                .defaultMinSize(minHeight = 56.dp)
+                                                .clickable {
+                                                    when {
+                                                        linkedBill != null -> selectedSaleForInspector = linkedBill.primarySale
+                                                        linkedPayerSale != null -> selectedSaleForInspector = linkedPayerSale
+                                                        linkedRepayment != null -> selectedRepaymentForReceipt = linkedRepayment
+                                                        row.id.startsWith("opening_") -> showOpeningBalanceDialog = true
+                                                    }
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Text(
-                                                text = shortDateFmt.format(Date(row.dateMillis)),
-                                                fontSize = 13.sp,
-                                                color = KwTextSecondary,
-                                                modifier = Modifier.width(56.dp)
-                                            )
-
                                             Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(end = 10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
                                             ) {
                                                 Text(
-                                                    text = row.title,
-                                                    fontSize = 15.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = KwText,
-                                                    maxLines = 2
+                                                    text = display.headline,
+                                                    style = TextStyle(
+                                                        fontSize = 14.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFeatureSettings = TabularNumsFeature
+                                                    ).forBilingualText(display.headline),
+                                                    color = when {
+                                                        display.isPaymentReceived -> KwClear
+                                                        display.isFullyPaidBill -> KwTextSecondary
+                                                        else -> KwText
+                                                    },
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = row.subtitle,
-                                                    style = TextStyle(
-                                                        fontSize = 13.sp,
-                                                        fontFeatureSettings = TabularNumsFeature
-                                                    ),
+                                                    text = dateWithYear,
+                                                    fontSize = 12.5.sp,
                                                     color = KwTextSecondary,
-                                                    maxLines = 2
+                                                    maxLines = 1
                                                 )
                                             }
 
                                             Column(horizontalAlignment = Alignment.End) {
-                                                val isBill = row.isBill
-                                                val amt = if (isBill) row.debitUdhari else row.creditPaid
                                                 Text(
-                                                    text = (if (isBill) "+" else "−") + CurrencyUtils.formatInr(amt),
+                                                    text = "Bal ${formatMaskedInr(row.runningBalance, maskAmounts)}",
                                                     style = TextStyle(
-                                                        fontSize = 16.sp,
-                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
                                                         fontFeatureSettings = TabularNumsFeature
                                                     ),
-                                                    // Neutral ink for bill debits (never ruby for non-overdue), green for repayments
-                                                    color = if (isBill) KwText else KwClear,
+                                                    color = KwText,
                                                     maxLines = 1,
                                                     softWrap = false
                                                 )
                                                 Text(
-                                                    text = "Bal ${CurrencyUtils.formatInr(row.runningBalance)}",
-                                                    style = TextStyle(
-                                                        fontSize = 12.5.sp,
-                                                        fontFeatureSettings = TabularNumsFeature
-                                                    ),
-                                                    color = KwTextSecondary,
-                                                    maxLines = 1,
-                                                    softWrap = false
+                                                    text = when {
+                                                        linkedBill != null || linkedPayerSale != null -> tr("View bill", "बिल देखें")
+                                                        linkedRepayment != null -> tr("View receipt", "रसीद देखें")
+                                                        else -> tr("Details", "विवरण")
+                                                    },
+                                                    fontSize = 11.5.sp,
+                                                    color = KwPrimary,
+                                                    maxLines = 1
                                                 )
                                             }
                                         }
@@ -1480,222 +1316,124 @@ fun CustomerDetailScreen(
 
                 1 -> {
                     // ========================================================
-                    // TAB 1: CUSTOMER BILLS TAB
-                    // - Filter chips with live counts: All · N | Udhari · N | Paid · N
-                    // - 3-column summary strip: Billed | Received | Due
-                    // - Month-grouped bill cards (November 2026, October 2026)
+                    // TAB 1: BILLS (consistent KwFilterChip, Due-only summary
+                    // card, month total beside heading, 1-line items, clean pill)
                     // ========================================================
                     val summary = accountHistory.billsSummary
 
-                    item {
+                    item(key = "bills_filter_chips") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 14.dp),
+                                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf(
-                                Triple(CustomerBillFilter.ALL, tr("All", "सभी"), summary.allCount),
-                                Triple(CustomerBillFilter.UDHARI, tr("Udhari", "उधारी"), summary.udhariCount),
-                                Triple(CustomerBillFilter.PAID, tr("Paid", "भुगतान किया"), summary.paidCount)
-                            ).forEach { (filter, label, count) ->
-                                val selected = selectedBillFilter == filter
-                                Surface(
-                                    onClick = { selectedBillFilter = filter },
-                                    shape = RoundedCornerShape(50),
-                                    color = if (selected) KwFilterActiveBg else KwRaised,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) KwFilterActiveBorder else KwBorder
-                                    ),
-                                    shadowElevation = 0.dp
-                                ) {
-                                    Text(
-                                        text = "$label · $count",
-                                        style = TextStyle(
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            fontFeatureSettings = TabularNumsFeature
-                                        ),
-                                        color = if (selected) KwPrimary else KwTextSecondary,
-                                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
+                            KwFilterChip(
+                                label = "${tr("All", "सभी")} · ${summary.allCount}",
+                                selected = selectedBillFilter == CustomerBillFilter.ALL,
+                                onClick = { selectedBillFilter = CustomerBillFilter.ALL }
+                            )
+                            KwFilterChip(
+                                label = "${tr("Udhari", "उधारी")} · ${summary.udhariCount}",
+                                selected = selectedBillFilter == CustomerBillFilter.UDHARI,
+                                onClick = { selectedBillFilter = CustomerBillFilter.UDHARI }
+                            )
+                            KwFilterChip(
+                                label = "${tr("Paid", "भुगतान")} · ${summary.paidCount}",
+                                selected = selectedBillFilter == CustomerBillFilter.PAID,
+                                onClick = { selectedBillFilter = CustomerBillFilter.PAID }
+                            )
                         }
                     }
 
-                    // Top summary boxes (§4: when customer has payer-covered bills, show Due + Paid by payers for the month)
                     if (canViewFull) {
-                        item {
-                            if (summary.hasAnyPayerBill) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
-                                        .padding(bottom = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = KwCard,
-                                        border = BorderStroke(1.dp, KwBorder),
-                                        shadowElevation = 0.dp
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Text(
-                                                text = tr("Due", "बाकी"),
-                                                fontSize = 12.sp,
-                                                color = KwTextSecondary
-                                            )
-                                            Text(
-                                                text = CurrencyUtils.formatInr(summary.totalDue),
-                                                style = TextStyle(
-                                                    fontSize = 18.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontFeatureSettings = TabularNumsFeature
-                                                ),
-                                                color = if (summary.totalDue > BigDecimal.ZERO) KwUdhari else KwText,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-
-                                    Surface(
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = KwCard,
-                                        border = BorderStroke(1.dp, KwBorder),
-                                        shadowElevation = 0.dp
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Text(
-                                                text = tr("Paid by payers", "पेयर द्वारा भुगतान"),
-                                                fontSize = 12.sp,
-                                                color = KwTextSecondary
-                                            )
-                                            Text(
-                                                text = CurrencyUtils.formatInr(summary.paidByPayersThisMonth),
-                                                style = TextStyle(
-                                                    fontSize = 18.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontFeatureSettings = TabularNumsFeature
-                                                ),
-                                                color = KwText,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                            Text(
-                                                text = tr("This month", "इस महीने"),
-                                                fontSize = 11.5.sp,
-                                                color = KwTextSecondary
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
-                                        .padding(bottom = 8.dp),
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = KwCard,
-                                    border = BorderStroke(1.dp, KwBorder),
-                                    shadowElevation = 0.dp
-                                ) {
+                        item(key = "bills_summary") {
+                            if (summary.totalDue > BigDecimal.ZERO) {
+                                if (summary.hasAnyPayerBill) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+                                            .padding(bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Column(
+                                        SummaryMetricTile(
                                             modifier = Modifier.weight(1f),
-                                            horizontalAlignment = Alignment.Start,
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = tr("Billed", "कुल बिल"),
-                                                fontSize = 12.sp,
-                                                color = KwTextSecondary
-                                            )
-                                            Text(
-                                                text = CurrencyUtils.formatInr(summary.totalBilled),
-                                                style = TextStyle(
-                                                    fontSize = 17.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontFeatureSettings = TabularNumsFeature
-                                                ),
-                                                color = KwText,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-
-                                        Column(
+                                            label = tr("Due", "बाकी"),
+                                            value = formatMaskedInr(summary.totalDue, maskAmounts),
+                                            valueColor = if (isOverdue) KwOverdue else KwText
+                                        )
+                                        SummaryMetricTile(
                                             modifier = Modifier.weight(1f),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            label = tr("Paid by payers", "पेयर द्वारा भुगतान"),
+                                            value = formatMaskedInr(summary.paidByPayersThisMonth, maskAmounts),
+                                            valueColor = KwText,
+                                            subLabel = tr("This month", "इस महीने")
+                                        )
+                                    }
+                                } else {
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+                                            .padding(bottom = 8.dp),
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = KwCard,
+                                        border = BorderStroke(1.dp, KwBorder),
+                                        shadowElevation = 0.dp
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(
-                                                text = tr("Received", "प्राप्त"),
-                                                fontSize = 12.sp,
-                                                color = KwTextSecondary
+                                            SummaryMetricColumn(
+                                                modifier = Modifier.weight(1f),
+                                                label = tr("Billed", "कुल बिल"),
+                                                value = formatMaskedInr(summary.totalBilled, maskAmounts),
+                                                valueColor = KwText,
+                                                alignment = Alignment.Start
                                             )
-                                            Text(
-                                                text = CurrencyUtils.formatInr(summary.totalReceived),
-                                                style = TextStyle(
-                                                    fontSize = 17.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontFeatureSettings = TabularNumsFeature
-                                                ),
-                                                color = KwText,
-                                                maxLines = 1,
-                                                softWrap = false
+                                            SummaryMetricColumn(
+                                                modifier = Modifier.weight(1f),
+                                                label = tr("Received", "प्राप्त"),
+                                                value = formatMaskedInr(summary.totalReceived, maskAmounts),
+                                                valueColor = KwText,
+                                                alignment = Alignment.CenterHorizontally
                                             )
-                                        }
-
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            horizontalAlignment = Alignment.End,
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = tr("Due", "बाकी"),
-                                                fontSize = 12.sp,
-                                                color = KwTextSecondary
-                                            )
-                                            Text(
-                                                text = CurrencyUtils.formatInr(summary.totalDue),
-                                                style = TextStyle(
-                                                    fontSize = 17.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontFeatureSettings = TabularNumsFeature
-                                                ),
-                                                color = if (isOverdue && summary.totalDue > BigDecimal.ZERO) KwOverdue else KwText,
-                                                maxLines = 1,
-                                                softWrap = false
+                                            SummaryMetricColumn(
+                                                modifier = Modifier.weight(1f),
+                                                label = tr("Due", "बाकी"),
+                                                value = formatMaskedInr(summary.totalDue, maskAmounts),
+                                                valueColor = if (isOverdue) KwOverdue else KwText,
+                                                alignment = Alignment.End
                                             )
                                         }
                                     }
                                 }
+                            } else if (summary.allCount > 0) {
+                                val billWord = if (summary.allCount == 1) tr("bill", "बिल") else tr("bills", "बिल")
+                                val oneLineText = if (summary.hasAnyPayerBill) {
+                                    "${summary.allCount} $billWord · ${formatMaskedInr(summary.totalBilled, maskAmounts)} · ${tr("Settled", "निपटारा")}"
+                                } else {
+                                    "${summary.allCount} $billWord · ${formatMaskedInr(summary.totalBilled, maskAmounts)} ${tr("billed", "कुल")} · ${tr("All paid", "सब भुगतान")}"
+                                }
+                                Text(
+                                    text = oneLineText,
+                                    style = TextStyle(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontFeatureSettings = TabularNumsFeature
+                                    ),
+                                    color = KwTextSecondary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+                                        .padding(bottom = 6.dp)
+                                )
                             }
                         }
                     }
@@ -1711,7 +1449,7 @@ fun CustomerDetailScreen(
                     val billMonthSections = groupItemsByMonthHeader(filteredBillItems) { it.monthHeader }
 
                     if (filteredBillItems.isEmpty()) {
-                        item {
+                        item(key = "bills_empty") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1727,19 +1465,38 @@ fun CustomerDetailScreen(
                         }
                     } else {
                         billMonthSections.forEach { section ->
+                            val monthTotal = computeBillSectionTotal(section.items)
                             item(key = "bill_month_${section.monthHeader}") {
-                                Text(
-                                    text = section.monthHeader,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KwGoldText,
-                                    modifier = Modifier.padding(
-                                        start = KwTokens.SCREEN_PADDING_DP.dp,
-                                        end = KwTokens.SCREEN_PADDING_DP.dp,
-                                        top = 14.dp,
-                                        bottom = 6.dp
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = KwTokens.SCREEN_PADDING_DP.dp,
+                                            end = KwTokens.SCREEN_PADDING_DP.dp,
+                                            top = 14.dp,
+                                            bottom = 6.dp
+                                        ),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = section.monthHeader,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KwGoldText
                                     )
-                                )
+                                    Text(
+                                        text = formatMaskedInr(monthTotal, maskAmounts),
+                                        style = TextStyle(
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = TabularNumsFeature
+                                        ),
+                                        color = KwTextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
 
                             items(section.items, key = { it.bill.id }) { historyItem ->
@@ -1753,8 +1510,9 @@ fun CustomerDetailScreen(
                                     CustomerAccountBillRowCard(
                                         historyItem = historyItem,
                                         product = productMap[historyItem.bill.primarySale.productId],
-                                        timeFormatted = billDateTimeFmt.format(Date(historyItem.bill.date)),
+                                        timeFormatted = formatProfileDateTime(historyItem.bill.date, nowMillis),
                                         isEdited = isEdited,
+                                        masked = maskAmounts,
                                         onClick = { selectedSaleForInspector = historyItem.bill.primarySale }
                                     )
                                 }
@@ -1764,7 +1522,7 @@ fun CustomerDetailScreen(
                         if (summary.hasAnyPayerBill) {
                             item(key = "payer_exclusion_note") {
                                 Text(
-                                    text = "Amounts paid by a payer are not added to ${customer.name}'s due.",
+                                    text = "Amounts paid by a payer are not added to $displayCustomerName's due.",
                                     fontSize = 12.5.sp,
                                     color = KwTextSecondary,
                                     modifier = Modifier.padding(
@@ -1779,185 +1537,103 @@ fun CustomerDetailScreen(
 
                 2 -> {
                     // ========================================================
-                    // TAB 2: REPAYMENTS TAB
-                    // - Promise date card (neutral KwCard with status pill + Set promise date CTA)
-                    // - Payments received header ("₹700 · 2 payments")
-                    // - Month-grouped repayment cards with green down-arrow, mode/date,
-                    //   "Applied to Bill #XXXX", and Share receipt icon button
+                    // TAB 2: REPAYMENTS (hide promise card when no udhari,
+                    // cleared bills with dates, labeled "Share receipt",
+                    // empty state "No payments yet" + Collect udhari button)
                     // ========================================================
-                    val hasPromiseDate = promiseDateMillis != null && promiseDateMillis > 0L
-                    val promisedAmt = customer.getPromisedAmount() ?: customer.totalUdhari
+                    if (hasUdhari) {
+                        val hasPromiseDate = promiseDateMillis != null && promiseDateMillis > 0L
+                        val promisedAmt = customer.getPromisedAmount() ?: customer.totalUdhari
 
-                    item {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
-                                .padding(top = 14.dp, bottom = 6.dp),
-                            shape = RoundedCornerShape(18.dp),
-                            color = KwCard,
-                            border = BorderStroke(1.dp, KwBorder),
-                            shadowElevation = 0.dp
-                        ) {
-                            Column(
+                        item(key = "repayments_promise_card") {
+                            Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+                                    .padding(top = 14.dp, bottom = 6.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                color = KwCard,
+                                border = BorderStroke(1.dp, KwBorder),
+                                shadowElevation = 0.dp
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = tr("Promise date", "वादा तारीख"),
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KwText
-                                    )
-
-                                    val (pBg, pBorder, pFg, pLabel) = when {
-                                        isOverdue -> Quad(
-                                            KwOverduePillBg,
-                                            KwOverduePillBorder,
-                                            KwOverdue,
-                                            "$daysLate days late"
-                                        )
-                                        hasPromiseDate && hasUdhari -> Quad(
-                                            KwUdhariPillBg,
-                                            KwUdhariPillBorder,
-                                            KwUdhari,
-                                            shortDateFmt.format(Date(promiseDateMillis!!))
-                                        )
-                                        else -> Quad(
-                                            KwRaised,
-                                            KwBorder,
-                                            KwTextSecondary,
-                                            tr("Not set", "सेट नहीं")
-                                        )
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = pBg,
-                                        border = BorderStroke(1.dp, pBorder),
-                                        shadowElevation = 0.dp
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.CalendarToday,
-                                                contentDescription = null,
-                                                tint = pFg,
-                                                modifier = Modifier.size(13.5.dp)
-                                            )
-                                            Text(
-                                                text = pLabel,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = pFg,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-
-                                val promiseBodyText = when {
-                                    !hasUdhari -> tr(
-                                        "No pending udhari for ${customer.name}. All bills are clear.",
-                                        "${customer.name} की कोई उधारी बाकी नहीं है।"
-                                    )
-                                    isOverdue -> tr(
-                                        "${customer.name} promised ${CurrencyUtils.formatInr(promisedAmt)} by ${shortDateFmt.format(Date(promiseDateMillis!!))}. It is now $daysLate days overdue.",
-                                        "${customer.name} ने ${shortDateFmt.format(Date(promiseDateMillis!!))} तक ${CurrencyUtils.formatInr(promisedAmt)} देने का वादा किया था।"
-                                    )
-                                    hasPromiseDate -> tr(
-                                        "${customer.name} promised to pay ${CurrencyUtils.formatInr(promisedAmt)} by ${shortDateFmt.format(Date(promiseDateMillis!!))}. You will get a reminder.",
-                                        "${customer.name} ${shortDateFmt.format(Date(promiseDateMillis!!))} तक ${CurrencyUtils.formatInr(promisedAmt)} देंगे। आपको रिमाइंडर मिलेगा।"
-                                    )
-                                    else -> tr(
-                                        "Set a date when ${customer.name} will pay the ${CurrencyUtils.formatInr(customer.totalUdhari)} udhari. You will get a reminder.",
-                                        "${customer.name} ${CurrencyUtils.formatInr(customer.totalUdhari)} उधारी कब देंगे, उसकी तारीख सेट करें। आपको रिमाइंडर मिलेगा।"
-                                    )
-                                }
-
-                                Text(
-                                    text = promiseBodyText,
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp,
-                                    color = KwTextSecondary
-                                )
-
-                                if (hasUdhari && canEditFull) {
-                                    Surface(
-                                        onClick = {
-                                            val cal = Calendar.getInstance()
-                                            if (promiseDateMillis != null && promiseDateMillis > 0L) {
-                                                cal.timeInMillis = promiseDateMillis
+                                        Text(
+                                            text = tr("Promise date", "वादा तारीख"),
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KwText
+                                        )
+                                        when (promiseState) {
+                                            is ProfilePromiseState.Overdue -> {
+                                                Text(
+                                                    text = promiseState.label,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = KwOverdue
+                                                )
                                             }
-                                            DatePickerDialog(
-                                                pickerThemedContext(context),
-                                                { _, y, m, d ->
-                                                    cal.set(y, m, d, 9, 0, 0)
-                                                    val target = cal.timeInMillis
-                                                    scope.launch {
-                                                        try {
-                                                            val updated = customer.copy(promiseDate = target)
-                                                            repository.saveCustomer(updated, actorRole = currentUser?.role)
-                                                            ReminderScheduler.scheduleCustomerReminder(context, updated)
-                                                        } catch (e: Exception) {
-                                                            Toast.makeText(
-                                                                context,
-                                                                e.localizedMessage ?: "Not permitted to set promise date",
-                                                                Toast.LENGTH_LONG
-                                                            ).show()
-                                                        }
-                                                    }
-                                                },
-                                                cal.get(Calendar.YEAR),
-                                                cal.get(Calendar.MONTH),
-                                                cal.get(Calendar.DAY_OF_MONTH)
-                                            ).show()
-                                        },
-                                        shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
-                                        color = KwRaised,
-                                        border = BorderStroke(1.dp, KwBorder),
-                                        shadowElevation = 0.dp,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(46.dp)
-                                            .testTag("set_promise_date_btn")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.CalendarToday,
-                                                contentDescription = null,
-                                                tint = KwText,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = if (hasPromiseDate) {
-                                                    tr("Change promise date", "वादा तारीख बदलें")
-                                                } else {
-                                                    tr("Set promise date", "वादा तारीख सेट करें")
-                                                },
-                                                fontSize = 14.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = KwText,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
+                                            is ProfilePromiseState.Promised -> {
+                                                Text(
+                                                    text = promiseState.dateLabel,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = KwUdhari
+                                                )
+                                            }
+                                            else -> {
+                                                Text(
+                                                    text = tr("No date set", "तारीख सेट नहीं"),
+                                                    fontSize = 13.sp,
+                                                    color = KwTextSecondary
+                                                )
+                                            }
                                         }
+                                    }
+
+                                    val promiseBodyText = when (promiseState) {
+                                        is ProfilePromiseState.Overdue -> tr(
+                                            "$displayCustomerName promised ${formatMaskedInr(promisedAmt, maskAmounts)} by ${formatProfileDate(promiseDateMillis!!, nowMillis)}.",
+                                            "$displayCustomerName ने ${formatProfileDate(promiseDateMillis!!, nowMillis)} तक ${formatMaskedInr(promisedAmt, maskAmounts)} देने का वादा किया था।"
+                                        )
+                                        is ProfilePromiseState.Promised -> tr(
+                                            "$displayCustomerName promised to pay ${formatMaskedInr(promisedAmt, maskAmounts)} by ${promiseState.dateLabel}.",
+                                            "$displayCustomerName ${promiseState.dateLabel} तक ${formatMaskedInr(promisedAmt, maskAmounts)} देंगे।"
+                                        )
+                                        else -> tr(
+                                            "Set a date when $displayCustomerName will pay ${formatMaskedInr(customer.totalUdhari, maskAmounts)}.",
+                                            "$displayCustomerName ${formatMaskedInr(customer.totalUdhari, maskAmounts)} कब देंगे, तारीख सेट करें।"
+                                        )
+                                    }
+                                    Text(
+                                        text = promiseBodyText,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 19.sp,
+                                        color = KwTextSecondary
+                                    )
+
+                                    if (canEditFull) {
+                                        KwSecondaryButton(
+                                            text = if (hasPromiseDate) {
+                                                tr("Change date", "तारीख बदलें")
+                                            } else {
+                                                tr("Set date", "तारीख सेट करें")
+                                            },
+                                            leadingIcon = Icons.Outlined.CalendarToday,
+                                            onClick = openPromiseDatePicker,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("set_promise_date_btn")
+                                        )
                                     }
                                 }
                             }
@@ -1965,9 +1641,9 @@ fun CustomerDetailScreen(
                     }
 
                     val repaymentCount = accountHistory.repaymentsDesc.size
-                    val repaymentCountWord = if (repaymentCount == 1) "payment" else "payments"
+                    val repaymentCountWord = if (repaymentCount == 1) tr("payment", "भुगतान") else tr("payments", "भुगतान")
 
-                    item {
+                    item(key = "repayments_header") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1982,12 +1658,12 @@ fun CustomerDetailScreen(
                         ) {
                             Text(
                                 text = tr("Payments received", "प्राप्त भुगतान"),
-                                fontSize = 16.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = KwText
                             )
                             Text(
-                                text = "${CurrencyUtils.formatInr(accountHistory.totalRepaymentsReceived)} · $repaymentCount $repaymentCountWord",
+                                text = "${formatMaskedInr(accountHistory.totalRepaymentsReceived, maskAmounts)} · $repaymentCount $repaymentCountWord",
                                 style = TextStyle(
                                     fontSize = 13.sp,
                                     fontFeatureSettings = TabularNumsFeature
@@ -2000,40 +1676,86 @@ fun CustomerDetailScreen(
                     val repaymentMonthSections = groupItemsByMonthHeader(accountHistory.repaymentsDesc) { it.monthHeader }
 
                     if (accountHistory.repaymentsDesc.isEmpty()) {
-                        item {
-                            Box(
+                        item(key = "repayments_empty") {
+                            Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(28.dp),
-                                contentAlignment = Alignment.Center
+                                    .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 12.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                color = KwCard,
+                                border = BorderStroke(1.dp, KwBorder),
+                                shadowElevation = 0.dp
                             ) {
-                                Text(
-                                    text = tr("No repayments received yet", "अभी तक कोई भुगतान प्राप्त नहीं हुआ"),
-                                    fontSize = 14.sp,
-                                    color = KwTextSecondary
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = tr("No payments yet", "अभी तक कोई भुगतान नहीं"),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KwTextSecondary
+                                    )
+                                    if (canAccessCollections) {
+                                        KwPrimaryButton(
+                                            text = tr("Collect udhari", "उधारी वसूलें"),
+                                            onClick = { activeOverlay = CustomerDetailOverlay.COLLECT_UDHARI },
+                                            enabled = hasUdhari
+                                        )
+                                        if (!hasUdhari) {
+                                            Text(
+                                                text = tr("No udhari due to collect", "वसूलने के लिए कोई उधारी बाकी नहीं"),
+                                                fontSize = 12.5.sp,
+                                                color = KwTextSecondary
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
                         repaymentMonthSections.forEach { section ->
+                            val monthTotal = computeRepaymentSectionTotal(section.items)
                             item(key = "repayment_month_${section.monthHeader}") {
-                                Text(
-                                    text = section.monthHeader,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KwGoldText,
-                                    modifier = Modifier.padding(
-                                        start = KwTokens.SCREEN_PADDING_DP.dp,
-                                        end = KwTokens.SCREEN_PADDING_DP.dp,
-                                        top = 10.dp,
-                                        bottom = 6.dp
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = KwTokens.SCREEN_PADDING_DP.dp,
+                                            end = KwTokens.SCREEN_PADDING_DP.dp,
+                                            top = 10.dp,
+                                            bottom = 6.dp
+                                        ),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = section.monthHeader,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KwGoldText
                                     )
-                                )
+                                    Text(
+                                        text = formatMaskedInr(monthTotal, maskAmounts),
+                                        style = TextStyle(
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = TabularNumsFeature
+                                        ),
+                                        color = KwTextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
 
                             items(section.items, key = { it.payment.id }) { repItem ->
                                 val pay = repItem.payment
                                 Surface(
+                                    onClick = { selectedRepaymentForReceipt = repItem },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 5.dp),
@@ -2042,53 +1764,49 @@ fun CustomerDetailScreen(
                                     border = BorderStroke(1.dp, KwBorder),
                                     shadowElevation = 0.dp
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(42.dp)
-                                                .clip(CircleShape)
-                                                .background(KwClearPillBg),
-                                            contentAlignment = Alignment.Center
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.ArrowDownward,
-                                                contentDescription = null,
-                                                tint = KwClear,
-                                                modifier = Modifier.size(19.dp)
-                                            )
-                                        }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(CircleShape)
+                                                    .background(KwClearPillBg),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ArrowDownward,
+                                                    contentDescription = tr("Payment received", "भुगतान प्राप्त"),
+                                                    tint = KwClear,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
 
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = CurrencyUtils.formatInr(pay.amount),
-                                                style = TextStyle(
-                                                    fontSize = 17.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontFeatureSettings = TabularNumsFeature
-                                                ),
-                                                color = KwText,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                            Text(
-                                                text = "${repItem.modeLabel} · ${billDateTimeFmt.format(Date(pay.date))}",
-                                                fontSize = 13.sp,
-                                                color = KwTextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (!repItem.appliedToLabel.isNullOrBlank()) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
                                                 Text(
-                                                    text = repItem.appliedToLabel,
+                                                    text = formatMaskedInr(pay.amount, maskAmounts),
+                                                    style = TextStyle(
+                                                        fontSize = 17.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFeatureSettings = TabularNumsFeature
+                                                    ),
+                                                    color = KwText,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                                Text(
+                                                    text = "${repItem.modeLabel} · ${formatProfileDateTime(pay.date, nowMillis)}",
                                                     fontSize = 13.sp,
                                                     color = KwTextSecondary,
                                                     maxLines = 1,
@@ -2097,31 +1815,56 @@ fun CustomerDetailScreen(
                                             }
                                         }
 
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    val receiptObj = RecordedRepaymentReceipt(
-                                                        receiptNumber = repItem.receiptCode,
-                                                        customerName = customer.name,
-                                                        customerPhone = customer.phone,
-                                                        amountReceived = pay.amount,
-                                                        outstandingBefore = customer.totalUdhari.add(pay.amount),
-                                                        balanceNow = customer.totalUdhari,
-                                                        paymentMode = repItem.modeLabel,
-                                                        newPromiseDateMillis = customer.promiseDate
-                                                    )
-                                                    shareReceiptViaWhatsApp(context, receiptObj, shopName)
-                                                },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Share,
-                                                contentDescription = tr("Share receipt", "रसीद भेजें"),
-                                                tint = KwTextSecondary,
-                                                modifier = Modifier.size(20.dp)
+                                        if (!repItem.appliedToLabel.isNullOrBlank()) {
+                                            Text(
+                                                text = repItem.appliedToLabel,
+                                                fontSize = 13.sp,
+                                                color = KwTextSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                        }
+
+                                        HorizontalDivider(color = KwBorder.copy(alpha = 0.7f), thickness = 1.dp)
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        val receiptObj = RecordedRepaymentReceipt(
+                                                            receiptNumber = repItem.receiptCode,
+                                                            customerName = displayCustomerName,
+                                                            customerPhone = primaryPhoneNumber,
+                                                            amountReceived = pay.amount,
+                                                            outstandingBefore = customer.totalUdhari.add(pay.amount),
+                                                            balanceNow = customer.totalUdhari,
+                                                            paymentMode = repItem.modeLabel,
+                                                            newPromiseDateMillis = if (hasUdhari) customer.promiseDate else null
+                                                        )
+                                                        shareReceiptViaWhatsApp(context, receiptObj, shopName)
+                                                    }
+                                                    .padding(horizontal = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Share,
+                                                    contentDescription = null,
+                                                    tint = KwPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = tr("Share receipt", "रसीद भेजें"),
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = KwPrimary
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2133,58 +1876,56 @@ fun CustomerDetailScreen(
         }
 
         // ====================================================================
-        // STICKY BOTTOM ACTION BAR ON BILLS & REPAYMENTS TABS
-        // Matches mockups: Collect udhari (single green CTA) | New bill (raised)
+        // PINNED BOTTOM ACTION BAR ON EVERY TAB (Khata, Bills, Repayments)
+        // Collect udhari stays visible but disabled with explanatory line at ₹0
         // ====================================================================
-        if (selectedTab != 0 && canViewFull) {
+        if (canViewFull) {
             HorizontalDivider(color = KwBorder, thickness = 1.dp)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = KwBg,
                 shadowElevation = 0.dp
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (canAccessCollections) {
-                        KwPrimaryButton(
-                            text = tr("Collect udhari", "उधारी वसूलें"),
-                            onClick = { activeOverlay = CustomerDetailOverlay.COLLECT_UDHARI },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("collect_payment_btn")
+                    if (!hasUdhari && canAccessCollections) {
+                        Text(
+                            text = tr(
+                                "No udhari due to collect",
+                                "वसूलने के लिए कोई उधारी बाकी नहीं"
+                            ),
+                            fontSize = 12.5.sp,
+                            color = KwTextSecondary,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-
-                    Surface(
-                        onClick = onNavigateToNewBill,
-                        shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
-                        color = KwRaised,
-                        border = BorderStroke(1.dp, KwBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(KwTokens.BUTTON_HEIGHT_DP.dp)
-                            .testTag("customer_new_bill_btn")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        ) {
-                            Text(
-                                text = tr("New bill", "नया बिल"),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = KwText,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                        if (canAccessCollections) {
+                            KwPrimaryButton(
+                                text = tr("Collect udhari", "उधारी वसूलें"),
+                                onClick = { activeOverlay = CustomerDetailOverlay.COLLECT_UDHARI },
+                                enabled = hasUdhari,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("collect_payment_btn")
                             )
                         }
+
+                        KwSecondaryButton(
+                            text = tr("New bill", "नया बिल"),
+                            onClick = onNavigateToNewBill,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("customer_new_bill_btn")
+                        )
                     }
                 }
             }
@@ -2192,20 +1933,381 @@ fun CustomerDetailScreen(
     }
 }
 
+@Composable
+private fun HeaderIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    testTagName: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .size(KwTokens.MIN_TAP_AREA_DP.dp)
+            .testTag(testTagName),
+        shape = RoundedCornerShape(13.dp),
+        color = KwCard,
+        border = BorderStroke(1.dp, KwBorder),
+        shadowElevation = 0.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomerDetailsExpandedCard(
+    customer: Customer,
+    taggedPhones: List<com.example.model.TaggedMobileNumber>,
+    trustScore: Int,
+    trustBadge: String,
+    canEditBasic: Boolean,
+    onCall: (String) -> Unit,
+    onWhatsApp: (String) -> Unit,
+    onAddPhone: () -> Unit,
+    onOpenTrustExplanation: () -> Unit
+) {
+    val trustTier = resolveCustomerTrustTier(trustScore, trustBadge)
+    val (trustBg, trustBorder, trustFg) = when (trustTier) {
+        CustomerTrustTier.POSITIVE -> Triple(KwClearPillBg, KwClearPillBorder, KwClear)
+        CustomerTrustTier.CAUTION -> Triple(KwUdhariPillBg, KwUdhariPillBorder, KwUdhari)
+        CustomerTrustTier.RISK -> Triple(KwOverduePillBg, KwOverduePillBorder, KwOverdue)
+    }
+    val trustIcon = when (trustTier) {
+        CustomerTrustTier.POSITIVE -> Icons.Default.Check
+        CustomerTrustTier.CAUTION -> Icons.Outlined.Schedule
+        CustomerTrustTier.RISK -> Icons.Default.Warning
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KwTokens.SCREEN_PADDING_DP.dp)
+            .padding(bottom = 10.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = KwCard,
+        border = BorderStroke(1.dp, KwBorder),
+        shadowElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Mobile number(s)
+            if (taggedPhones.isNotEmpty()) {
+                taggedPhones.forEachIndexed { idx, tp ->
+                    if (idx > 0) {
+                        HorizontalDivider(color = KwBorder.copy(alpha = 0.6f), thickness = 1.dp)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (idx == 0) {
+                                Text(
+                                    text = tr("Mobile", "मोबाइल"),
+                                    fontSize = 12.sp,
+                                    color = KwTextSecondary
+                                )
+                            }
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = KwText)) {
+                                        append(tp.number)
+                                    }
+                                    if (tp.tag.isNotBlank()) {
+                                        withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = KwTextSecondary)) {
+                                            append(" · ${tp.tag}")
+                                        }
+                                    }
+                                },
+                                style = TextStyle(
+                                    fontSize = 14.5.sp,
+                                    fontFeatureSettings = TabularNumsFeature
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HeaderIconButton(
+                                icon = Icons.Outlined.Call,
+                                contentDescription = tr("Call ${tp.number}", "कॉल करें ${tp.number}"),
+                                tint = KwPrimary,
+                                testTagName = if (idx == 0) "customer_call_header_btn" else "customer_call_btn_$idx",
+                                onClick = { onCall(tp.number) }
+                            )
+                            HeaderIconButton(
+                                icon = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = tr("WhatsApp ${tp.number}", "व्हाट्सएप ${tp.number}"),
+                                tint = KwPrimary,
+                                testTagName = "customer_whatsapp_btn_$idx",
+                                onClick = { onWhatsApp(tp.number) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = tr("Mobile", "मोबाइल"),
+                            fontSize = 12.sp,
+                            color = KwTextSecondary
+                        )
+                        Text(
+                            text = tr("No mobile saved", "मोबाइल नंबर नहीं है"),
+                            fontSize = 14.sp,
+                            color = KwTextMuted
+                        )
+                    }
+                    if (canEditBasic) {
+                        TextButton(
+                            onClick = onAddPhone,
+                            modifier = Modifier.defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                        ) {
+                            Text(
+                                text = tr("Add phone", "नंबर जोड़ें"),
+                                fontWeight = FontWeight.Bold,
+                                color = KwPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = KwBorder, thickness = 1.dp)
+
+            // Village / area
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = tr("Village / area", "गाँव / क्षेत्र"),
+                    fontSize = 12.sp,
+                    color = KwTextSecondary
+                )
+                val cleanVillage = normalizeDisplayName(customer.village)
+                Text(
+                    text = cleanVillage.ifBlank { tr("Not added", "दर्ज नहीं") },
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (cleanVillage.isNotBlank()) KwText else KwTextMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            HorizontalDivider(color = KwBorder, thickness = 1.dp)
+
+            // Credit limit & auto-block
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = tr("Credit limit", "उधारी सीमा"),
+                    fontSize = 12.sp,
+                    color = KwTextSecondary
+                )
+                if (customer.creditLimit > BigDecimal.ZERO) {
+                    val autoBlockLabel = if (customer.getAutoBlockAtLimit()) {
+                        tr("Auto-block on", "ऑटो-ब्लॉक चालू")
+                    } else {
+                        tr("Auto-block off", "ऑटो-ब्लॉक बंद")
+                    }
+                    Text(
+                        text = "${CurrencyUtils.formatInr(customer.creditLimit)} · $autoBlockLabel",
+                        style = TextStyle(
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = TabularNumsFeature
+                        ),
+                        color = KwText
+                    )
+                } else {
+                    Text(
+                        text = tr("No limit", "कोई सीमा नहीं"),
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KwTextSecondary
+                    )
+                }
+            }
+
+            HorizontalDivider(color = KwBorder, thickness = 1.dp)
+
+            // Trust score (tappable to see how it is calculated)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = KwTokens.MIN_TAP_AREA_DP.dp)
+                    .clickable(onClick = onOpenTrustExplanation)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag("customer_trust_pill"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = tr("Trust score", "ट्रस्ट स्कोर"),
+                        fontSize = 12.sp,
+                        color = KwTextSecondary
+                    )
+                    Text(
+                        text = tr("Tap to see how it is calculated", "गणना देखने के लिए टैप करें"),
+                        fontSize = 12.sp,
+                        color = KwPrimary
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = trustBg,
+                    border = BorderStroke(1.dp, trustBorder),
+                    shadowElevation = 0.dp
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Icon(
+                            imageVector = trustIcon,
+                            contentDescription = trustBadge,
+                            tint = trustFg,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "$trustScore · $trustBadge",
+                            style = TextStyle(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = TabularNumsFeature
+                            ),
+                            color = trustFg,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = tr("How trust score is calculated", "ट्रस्ट स्कोर कैसे बनता है"),
+                            tint = trustFg,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricTile(
+    modifier: Modifier,
+    label: String,
+    value: String,
+    valueColor: Color,
+    subLabel: String? = null
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = KwCard,
+        border = BorderStroke(1.dp, KwBorder),
+        shadowElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(text = label, fontSize = 12.sp, color = KwTextSecondary)
+            Text(
+                text = value,
+                style = TextStyle(
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = TabularNumsFeature
+                ),
+                color = valueColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (subLabel != null) {
+                Text(text = subLabel, fontSize = 11.5.sp, color = KwTextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricColumn(
+    modifier: Modifier,
+    label: String,
+    value: String,
+    valueColor: Color,
+    alignment: Alignment.Horizontal
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = alignment,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(text = label, fontSize = 12.sp, color = KwTextSecondary)
+        Text(
+            text = value,
+            style = TextStyle(
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = TabularNumsFeature
+            ),
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
 private data class StatusPillSpec(
-    val bg: androidx.compose.ui.graphics.Color,
-    val border: androidx.compose.ui.graphics.Color,
-    val fg: androidx.compose.ui.graphics.Color,
+    val bg: Color,
+    val border: Color,
+    val fg: Color,
     val label: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector
+    val icon: ImageVector,
+    val contentDescription: String
 )
 
 /**
- * Dedicated bill row card for Customer Account -> Bills tab:
- * - Top row: Bill # + date/time stacked on left, total amount on right.
- * - Middle row: Full product name (+ N item/items) wrapping cleanly without repeating customer name.
- * - Bottom row: Payment summary ("Paid ₹1,000 · Cash" or "Paid ₹140 · ₹700 collected later")
- *   paired with semantic status pill ("Udhari ₹515", "Cleared", "Paid", or "Overdue ₹515").
+ * Bill card on Customer Profile -> Bills tab:
+ * - Bill number + Edited tag (if edited) + 12-hour AM/PM date & time + total amount
+ * - Item names truncated to 1 line
+ * - Clean status pill: Paid, Udhari, Cleared, Overdue, Returned, Cancelled (no amount inside pill)
  */
 @Composable
 private fun CustomerAccountBillRowCard(
@@ -2213,14 +2315,12 @@ private fun CustomerAccountBillRowCard(
     product: Product?,
     timeFormatted: String,
     isEdited: Boolean,
+    masked: Boolean,
     onClick: () -> Unit
 ) {
     val bill = historyItem.bill
     val productSummary = remember(bill, product) {
         formatCustomerBillProductSummary(bill, product)
-    }
-    val paymentCaption = remember(historyItem) {
-        formatCustomerBillPaymentCaption(historyItem)
     }
 
     val badgeSpec = when (historyItem.displayStatus) {
@@ -2228,43 +2328,49 @@ private fun CustomerAccountBillRowCard(
             bg = KwOverduePillBg,
             border = KwOverduePillBorder,
             fg = KwOverdue,
-            label = "Overdue ${CurrencyUtils.formatInr(historyItem.remainingDue)}",
-            icon = Icons.Default.Warning
+            label = tr("Overdue", "देरी"),
+            icon = Icons.Default.Warning,
+            contentDescription = tr("Overdue bill", "देरी वाला बिल")
         )
         CustomerBillDisplayStatus.UDHARI -> StatusPillSpec(
             bg = KwUdhariPillBg,
             border = KwUdhariPillBorder,
             fg = KwUdhari,
-            label = "Udhari ${CurrencyUtils.formatInr(historyItem.remainingDue)}",
-            icon = Icons.Outlined.Schedule
+            label = tr("Udhari", "उधारी"),
+            icon = Icons.Outlined.Schedule,
+            contentDescription = tr("Udhari bill", "उधारी बिल")
         )
         CustomerBillDisplayStatus.CLEARED_LATER -> StatusPillSpec(
             bg = KwClearPillBg,
             border = KwClearPillBorder,
             fg = KwClear,
             label = tr("Cleared", "क्लियर"),
-            icon = Icons.Default.Check
+            icon = Icons.Default.CheckCircle,
+            contentDescription = tr("Cleared udhari bill", "क्लियर बिल")
         )
         CustomerBillDisplayStatus.PAID_UPFRONT -> StatusPillSpec(
             bg = KwClearPillBg,
             border = KwClearPillBorder,
             fg = KwClear,
             label = tr("Paid", "भुगतान"),
-            icon = Icons.Default.Check
+            icon = Icons.Default.CheckCircle,
+            contentDescription = tr("Paid bill", "भुगतान किया बिल")
         )
         CustomerBillDisplayStatus.RETURNED -> StatusPillSpec(
             bg = KwUdhariPillBg,
             border = KwUdhariPillBorder,
             fg = KwUdhari,
             label = tr("Returned", "वापसी"),
-            icon = Icons.Outlined.Schedule
+            icon = Icons.Outlined.Schedule,
+            contentDescription = tr("Returned bill", "वापस बिल")
         )
         CustomerBillDisplayStatus.CANCELLED -> StatusPillSpec(
             bg = KwRaised,
             border = KwBorder,
             fg = KwTextSecondary,
             label = tr("Cancelled", "रद्द"),
-            icon = Icons.Outlined.Schedule
+            icon = Icons.Outlined.Schedule,
+            contentDescription = tr("Cancelled bill", "रद्द बिल")
         )
     }
 
@@ -2282,9 +2388,8 @@ private fun CustomerAccountBillRowCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top row: Bill # + date/time on left | Total amount on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2303,7 +2408,7 @@ private fun CustomerAccountBillRowCard(
                         Text(
                             text = "Bill #${historyItem.shortBillNo}",
                             style = TextStyle(
-                                fontSize = 16.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = TabularNumsFeature
                             ),
@@ -2312,22 +2417,12 @@ private fun CustomerAccountBillRowCard(
                             softWrap = false
                         )
                         if (isEdited) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = KwRaised,
-                                border = BorderStroke(1.dp, KwBorder),
-                                shadowElevation = 0.dp
-                            ) {
-                                Text(
-                                    text = tr("Edited", "संपादित"),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = KwTextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
+                            Text(
+                                text = tr("Edited", "संपादित"),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KwTextSecondary
+                            )
                         }
                     }
                     Text(
@@ -2340,9 +2435,9 @@ private fun CustomerAccountBillRowCard(
                 }
 
                 Text(
-                    text = CurrencyUtils.formatInr(bill.totalSalePrice),
+                    text = formatMaskedInr(bill.totalSalePrice, masked),
                     style = TextStyle(
-                        fontSize = 17.sp,
+                        fontSize = 16.5.sp,
                         fontWeight = FontWeight.Bold,
                         fontFeatureSettings = TabularNumsFeature
                     ),
@@ -2352,32 +2447,20 @@ private fun CustomerAccountBillRowCard(
                 )
             }
 
-            // Middle line: Product summary (no repeated customer name, wraps cleanly)
-            Text(
-                text = productSummary,
-                style = TextStyle(
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
-                ).forBilingualText(productSummary),
-                color = KwText,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            // Bottom row: Payment details caption on left | Semantic status pill on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = paymentCaption,
+                    text = productSummary,
                     style = TextStyle(
-                        fontSize = 13.sp,
-                        fontFeatureSettings = TabularNumsFeature
-                    ),
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp
+                    ).forBilingualText(productSummary),
                     color = KwTextSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
                         .padding(end = 10.dp)
@@ -2391,22 +2474,19 @@ private fun CustomerAccountBillRowCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Icon(
                             imageVector = badgeSpec.icon,
-                            contentDescription = null,
+                            contentDescription = badgeSpec.contentDescription,
                             tint = badgeSpec.fg,
                             modifier = Modifier.size(13.5.dp)
                         )
                         Text(
                             text = badgeSpec.label,
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = TabularNumsFeature
-                            ),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                             color = badgeSpec.fg,
                             maxLines = 1,
                             softWrap = false
@@ -2418,10 +2498,169 @@ private fun CustomerAccountBillRowCard(
     }
 }
 
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+@Composable
+private fun RepaymentReceiptDialog(
+    repItem: CustomerRepaymentHistoryItem,
+    customerName: String,
+    currentBalance: BigDecimal,
+    nowMillis: Long,
+    masked: Boolean,
+    onShareReceipt: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KwCard,
+        title = {
+            Text(
+                text = tr("Receipt #${repItem.receiptCode}", "रसीद #${repItem.receiptCode}"),
+                fontWeight = FontWeight.Bold,
+                color = KwText
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = customerName,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KwText
+                )
+                Text(
+                    text = "${tr("Received", "प्राप्त")}: ${formatMaskedInr(repItem.payment.amount, masked)}",
+                    style = TextStyle(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = TabularNumsFeature
+                    ),
+                    color = KwClear
+                )
+                Text(
+                    text = "${tr("Method", "तरीका")}: ${repItem.modeLabel}",
+                    fontSize = 13.5.sp,
+                    color = KwTextSecondary
+                )
+                Text(
+                    text = "${tr("Date & time", "तारीख और समय")}: ${formatProfileDateTime(repItem.payment.date, nowMillis)}",
+                    fontSize = 13.5.sp,
+                    color = KwTextSecondary
+                )
+                if (!repItem.appliedToLabel.isNullOrBlank()) {
+                    Text(
+                        text = repItem.appliedToLabel,
+                        fontSize = 13.5.sp,
+                        color = KwText
+                    )
+                }
+                Text(
+                    text = "${tr("Current balance", "वर्तमान बाकी")}: ${formatMaskedInr(currentBalance, masked)}",
+                    style = TextStyle(
+                        fontSize = 13.5.sp,
+                        fontFeatureSettings = TabularNumsFeature
+                    ),
+                    color = KwTextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onShareReceipt) {
+                Text(
+                    text = tr("Share receipt", "रसीद भेजें"),
+                    fontWeight = FontWeight.Bold,
+                    color = KwPrimary
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = tr("Close", "बंद करें"), color = KwTextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun OpeningBalanceInfoDialog(
+    openingAmount: BigDecimal,
+    recordedAtMillis: Long,
+    masked: Boolean,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KwCard,
+        title = {
+            Text(
+                text = tr("Opening balance", "शुरुआती बाकी"),
+                fontWeight = FontWeight.Bold,
+                color = KwText
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "${tr("Amount", "राशि")}: ${formatMaskedInr(openingAmount, masked)}",
+                    style = TextStyle(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = TabularNumsFeature
+                    ),
+                    color = KwText
+                )
+                Text(
+                    text = "${tr("Added on", "दर्ज तारीख")}: ${formatProfileDate(recordedAtMillis, alwaysShowYear = true)}",
+                    fontSize = 13.5.sp,
+                    color = KwTextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = tr("Close", "बंद करें"), color = KwPrimary, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun TrustScoreExplanationDialog(
+    score: Int,
+    badge: String,
+    explanationLines: List<String>,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KwCard,
+        title = {
+            Text(
+                text = tr("Trust score: $score · $badge", "ट्रस्ट स्कोर: $score · $badge"),
+                fontWeight = FontWeight.Bold,
+                color = KwText
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                explanationLines.forEach { line ->
+                    Text(
+                        text = "• $line",
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = KwTextSecondary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = tr("Got it", "समझ गया"), color = KwPrimary, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
 
 private fun sendWhatsAppToCustomer(
-    context: android.content.Context,
+    context: Context,
     rawPhone: String,
     message: String
 ) {
@@ -2451,7 +2690,7 @@ private fun sendWhatsAppToCustomer(
 }
 
 private fun shareReceiptViaWhatsApp(
-    context: android.content.Context,
+    context: Context,
     receipt: RecordedRepaymentReceipt,
     shopName: String
 ) {

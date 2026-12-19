@@ -1208,12 +1208,39 @@ class CattleFeedRepository(private val context: Context) {
         } else {
             existingCustomer?.updatedAt ?: System.currentTimeMillis()
         }
-        customerDao.updateCustomerUdhari(
-            customerId = customerId,
-            totalUdhari = netUdhari.toPlainString(),
-            updatedAt = preservedUpdatedAt,
-            syncStatus = status
-        )
+        val hasStalePromise = existingCustomer != null &&
+            netUdhari.compareTo(BigDecimal.ZERO) <= 0 &&
+            (existingCustomer.promiseDate != null || existingCustomer.getPromisedAmount() != null)
+        if (hasStalePromise && existingCustomer != null) {
+            val clearedMeta = Customer.serializeCustomerMeta(
+                phones = existingCustomer.getTaggedPhones(),
+                autoBlockAtLimit = existingCustomer.getAutoBlockAtLimit(),
+                blockUdhariNow = existingCustomer.getBlockUdhariNow(),
+                reminderChannel = existingCustomer.getReminderChannel(),
+                notes = existingCustomer.getNotes(),
+                promisedAmount = null,
+                openingUdhari = existingCustomer.getOpeningUdhari(),
+                payerPerCustomerLimit = existingCustomer.getPayerPerCustomerLimit(),
+                payerTotalLimit = existingCustomer.getPayerTotalLimit(),
+                payerMonthEndDay = existingCustomer.getPayerMonthEndDay()
+            )
+            customerDao.updateCustomer(
+                existingCustomer.copy(
+                    totalUdhari = netUdhari,
+                    promiseDate = null,
+                    phonesJson = clearedMeta,
+                    updatedAt = preservedUpdatedAt,
+                    syncStatus = if (markPending) SyncStatus.PENDING else existingCustomer.syncStatus
+                )
+            )
+        } else {
+            customerDao.updateCustomerUdhari(
+                customerId = customerId,
+                totalUdhari = netUdhari.toPlainString(),
+                updatedAt = preservedUpdatedAt,
+                syncStatus = status
+            )
+        }
         netUdhari
     }
 
