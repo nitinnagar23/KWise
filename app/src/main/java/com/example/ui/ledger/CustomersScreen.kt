@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.Contacts
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -319,7 +318,7 @@ fun CustomersScreen(
 }
 
 /**
- * Shared Contacts Directory layout (Search + Village Chips + Sort + Grouped A-Z List + Details Icon),
+ * Shared Contacts Directory layout (Search + Village Chips + Sort + Grouped A-Z List),
  * reused by both Settings -> Contacts and Ledger -> Customers tab.
  */
 @Composable
@@ -791,26 +790,6 @@ private fun ContactDirectoryRow(
                         ).forBilingualText(subLine),
                         color = KwTextSecondary,
                         maxLines = 2
-                    )
-                }
-            }
-
-            Surface(
-                onClick = onClick,
-                shape = CircleShape,
-                color = KwRaised,
-                border = BorderStroke(1.dp, KwBorder),
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .size(40.dp)
-                    .testTag("customer_details_icon_${customer.id}")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = tr("Customer details", "ग्राहक विवरण"),
-                        tint = KwPrimary,
-                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

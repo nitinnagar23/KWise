@@ -1,0 +1,9 @@
+{
+  "name": "khatawise-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node gradle/preview-server.mjs .",
+    "start": "node gradle/preview-server.mjs ."
+  }
+}
