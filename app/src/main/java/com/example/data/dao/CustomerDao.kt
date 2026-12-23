@@ -31,6 +31,9 @@ interface CustomerDao {
     @Query("SELECT * FROM customers WHERE isDeleted = 0 AND promiseDate IS NOT NULL AND promiseDate >= :startTime AND promiseDate <= :endTime")
     suspend fun getCustomersWithPromiseDateInRange(startTime: Long, endTime: Long): List<Customer>
 
+    @Query("SELECT id FROM customers")
+    suspend fun getAllCustomerIds(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCustomer(customer: Customer)
 

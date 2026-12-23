@@ -279,6 +279,16 @@ class AppSecurityPreferences private constructor(context: Context) {
         refresh()
     }
 
+    /**
+     * Clears all app lock and sensitive-area security preferences when the shop is permanently deleted
+     * or wiped for a fresh shop registration. Marks migration complete so legacy keys are never re-imported.
+     */
+    fun clearAllForShopReset() {
+        prefs.edit().clear().putBoolean(KEY_MIGRATED_V2, true).commit()
+        legacyPrefs.edit().clear().commit()
+        refresh()
+    }
+
     companion object {
         private const val PREFS_NAME = "khatawise_app_security_prefs"
         private const val LEGACY_PREFS_NAME = "khatawise_settings_extra_prefs"

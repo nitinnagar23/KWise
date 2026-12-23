@@ -181,7 +181,7 @@ object OnboardingPreferences {
     }
 
     fun clearAll(context: Context) {
-        prefs(context).edit().clear().apply()
+        prefs(context).edit().clear().commit()
     }
 }
 
@@ -362,7 +362,8 @@ fun FirstTimeSetupWizardScreen(
                     shopGstin = finalGstin,
                     shopUpiId = finalUpiId,
                     watchThreshold = finalWatchThreshold.toDouble(),
-                    criticalThreshold = finalCriticalThreshold.toDouble()
+                    criticalThreshold = finalCriticalThreshold.toDouble(),
+                    replaceExisting = isFreshShopRegistration
                 )
                 syncEngine.startRealtimeListeners(adminUid)
                 syncEngine.triggerSync()

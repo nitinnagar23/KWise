@@ -235,6 +235,22 @@ class CalculatorViewModel : ViewModel() {
         _pendingConvertFromBudget.value = false
     }
 
+    /**
+     * Clears all in-memory calculator state when logging out, resetting a shop, or switching accounts.
+     */
+    fun resetForNewSession() {
+        _mode.value = CalculatorTabMode.ITEMS
+        lines.clear()
+        _budgetText.value = ""
+        _splitMode.value = BudgetSplitMode.EQUAL
+        _stepKg.value = DefaultCalculatorRoundingStepKg
+        _hasUsedLockBefore.value = false
+        prefsLoaded = false
+        editSeqCounter = 0L
+        _pendingConvertLines.value = null
+        _pendingConvertFromBudget.value = false
+    }
+
     companion object {
         private const val PREFS_NAME = "kw_calculator_prefs_v1"
         private const val KEY_ROUNDING_STEP_KG = "rounding_step_kg"

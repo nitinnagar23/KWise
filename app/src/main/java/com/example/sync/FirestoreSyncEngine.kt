@@ -20,6 +20,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.example.ui.auth.AdminFreshLoginLogic
 import com.example.ui.auth.AdminShopLookupOutcome
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
@@ -122,6 +124,15 @@ sealed class FirestoreSyncState {
     object Unauthenticated : FirestoreSyncState()
 }
 
+sealed class ShopCloudDeleteResult {
+    data class Success(
+        val deletedCount: Int,
+        val auditLogsSkippedDueToRules: Boolean = false
+    ) : ShopCloudDeleteResult()
+
+    data class Error(val message: String) : ShopCloudDeleteResult()
+}
+
 class FirestoreSyncEngine(
     private val context: Context,
     private val scope: CoroutineScope = CoroutineScope(
@@ -169,6 +180,8 @@ class FirestoreSyncEngine(
     private var lastFullPullEpochMs: Long = 0L
     @Volatile
     private var isReconnectingListeners: Boolean = false
+    @Volatile
+    private var isDeletingShop: Boolean = false
 
     companion object {
         private const val TAG = "KhataWiseFirestoreSync"
@@ -177,12 +190,12 @@ class FirestoreSyncEngine(
     }
 
     private fun scheduleListenerReconnect(userId: String) {
-        if (userId.isBlank() || isReconnectingListeners) return
+        if (userId.isBlank() || isReconnectingListeners || isDeletingShop) return
         isReconnectingListeners = true
         scope.launch {
             try {
                 kotlinx.coroutines.delay(5_000L)
-                if (auth?.currentUser != null) {
+                if (!isDeletingShop && auth?.currentUser != null && activeListenerUserId == userId) {
                     activeListenerUserId = null
                     startRealtimeListeners(userId)
                 }
@@ -200,6 +213,9 @@ class FirestoreSyncEngine(
                 if (user != null) {
                     scope.launch {
                         try {
+                            if (isDeletingShop) {
+                                return@launch
+                            }
                             val currentSettings = localDb.settingsDao().getSettings()
                             // Do NOT auto-start sync or push a placeholder shop doc during fresh login
                             // before the admin has chosen an existing shop or registered a new shop.
@@ -218,7 +234,7 @@ class FirestoreSyncEngine(
                         }
                     }
                 } else {
-                    stopRealtimeListeners()
+                    stopAndResetSyncState()
                     _syncState.value = FirestoreSyncState.Unauthenticated
                 }
             }
@@ -226,7 +242,7 @@ class FirestoreSyncEngine(
     }
 
     fun startRealtimeListeners(userId: String) {
-        if (userId.isBlank()) return
+        if (userId.isBlank() || isDeletingShop) return
         if (activeListenerUserId == userId && profileListener != null) return
         stopRealtimeListeners()
         activeListenerUserId = userId
@@ -241,8 +257,10 @@ class FirestoreSyncEngine(
                         scheduleListenerReconnect(userId)
                         return@addSnapshotListener
                     }
+                    if (isDeletingShop || activeListenerUserId != userId) return@addSnapshotListener
                     if (snapshot == null || !snapshot.exists()) return@addSnapshotListener
                     scope.launch {
+                        if (isDeletingShop || activeListenerUserId != userId) return@launch
                         try {
                             val shopName = snapshot.safeString("shopName").ifBlank { snapshot.safeString("storeName") }
                             val shopAddress = snapshot.safeString("shopAddress")
@@ -297,8 +315,10 @@ class FirestoreSyncEngine(
                         scheduleListenerReconnect(userId)
                         return@addSnapshotListener
                     }
+                    if (isDeletingShop || activeListenerUserId != userId) return@addSnapshotListener
                     if (snapshots == null || snapshots.isEmpty) return@addSnapshotListener
                     scope.launch {
+                        if (isDeletingShop || activeListenerUserId != userId) return@launch
                         try {
                             for (change in snapshots.documentChanges) {
                                 val doc = change.document
@@ -392,8 +412,10 @@ class FirestoreSyncEngine(
                         scheduleListenerReconnect(userId)
                         return@addSnapshotListener
                     }
+                    if (isDeletingShop || activeListenerUserId != userId) return@addSnapshotListener
                     if (snapshots == null || snapshots.isEmpty) return@addSnapshotListener
                     scope.launch {
+                        if (isDeletingShop || activeListenerUserId != userId) return@launch
                         try {
                             for (change in snapshots.documentChanges) {
                                 val doc = change.document
@@ -485,8 +507,10 @@ class FirestoreSyncEngine(
                         scheduleListenerReconnect(userId)
                         return@addSnapshotListener
                     }
+                    if (isDeletingShop || activeListenerUserId != userId) return@addSnapshotListener
                     if (snapshots == null || snapshots.isEmpty) return@addSnapshotListener
                     scope.launch {
+                        if (isDeletingShop || activeListenerUserId != userId) return@launch
                         try {
                             val affectedCustomerIds = mutableSetOf<String>()
                             for (change in snapshots.documentChanges) {
@@ -676,8 +700,10 @@ class FirestoreSyncEngine(
                         scheduleListenerReconnect(userId)
                         return@addSnapshotListener
                     }
+                    if (isDeletingShop || activeListenerUserId != userId) return@addSnapshotListener
                     if (snapshots == null) return@addSnapshotListener
                     scope.launch {
+                        if (isDeletingShop || activeListenerUserId != userId) return@launch
                         try {
                             val currentSettings = localDb.settingsDao().getSettings()
                             val activeUserId = currentSettings?.activeUserId
@@ -825,7 +851,17 @@ class FirestoreSyncEngine(
         staffListener = null
     }
 
+    fun stopAndResetSyncState() {
+        stopRealtimeListeners()
+        lastFullPullStoreUid = null
+        lastFullPullEpochMs = 0L
+        pendingSyncRequested = false
+        isReconnectingListeners = false
+        _syncState.value = FirestoreSyncState.Idle
+    }
+
     fun triggerSync() {
+        if (isDeletingShop) return
         scope.launch {
             try {
                 syncNow()
@@ -842,12 +878,20 @@ class FirestoreSyncEngine(
      * 3. Re-runs the push phase if [pendingSyncRequested] was set while sync was in flight (P-2).
      */
     suspend fun syncNow(): FirestoreSyncState = withContext(Dispatchers.IO) {
+        if (isDeletingShop) {
+            return@withContext FirestoreSyncState.Idle
+        }
         if (!syncMutex.tryLock()) {
             // P-2: Queue follow-up push so local writes during an active sync are never dropped
-            pendingSyncRequested = true
+            if (!isDeletingShop) {
+                pendingSyncRequested = true
+            }
             return@withContext _syncState.value
         }
         try {
+            if (isDeletingShop) {
+                return@withContext FirestoreSyncState.Idle
+            }
             val user = auth?.currentUser
             if (user == null) {
                 _syncState.value = FirestoreSyncState.Unauthenticated
@@ -1573,8 +1617,14 @@ class FirestoreSyncEngine(
             // -------------------------------------------------------------
             // PHASE 2: Push Local Unsynced Records to Cloud (loops if pendingSyncRequested was set while syncing, P-2)
             // -------------------------------------------------------------
+            if (isDeletingShop) {
+                return@withContext FirestoreSyncState.Idle
+            }
             var pushPasses = 0
             do {
+                if (isDeletingShop) {
+                    return@withContext FirestoreSyncState.Idle
+                }
                 pendingSyncRequested = false
                 pushPasses++
 
@@ -2053,8 +2103,122 @@ class FirestoreSyncEngine(
     }
 
     /**
+     * Permanently deletes the Admin's shop data from Firestore (all subcollections, active pairings,
+     * and the root `users/{adminUid}` document) while pausing realtime listeners and sync.
+     */
+    suspend fun deleteShopCloudData(adminUid: String): ShopCloudDeleteResult = withContext(Dispatchers.IO) {
+        if (adminUid.isBlank()) {
+            return@withContext ShopCloudDeleteResult.Error("Missing Admin ID for shop deletion.")
+        }
+        val currentUser = auth?.currentUser
+            ?: return@withContext ShopCloudDeleteResult.Error(
+                "Please sign in with your Admin Google account and connect to the internet to delete your shop."
+            )
+        if (currentUser.uid != adminUid) {
+            return@withContext ShopCloudDeleteResult.Error(
+                "Only the shop owner's Google account can permanently delete this shop."
+            )
+        }
+        val firestore = db ?: return@withContext ShopCloudDeleteResult.Error(
+            "Cloud sync service is not ready on this device."
+        )
+
+        isDeletingShop = true
+        stopAndResetSyncState()
+        try {
+            syncMutex.withLock {
+                val userDocRef = firestore.collection("users").document(adminUid)
+                var totalDeleted = 0
+                var auditLogsSkipped = false
+
+                suspend fun deleteRefsInBatches(refs: List<com.google.firebase.firestore.DocumentReference>): Int {
+                    var deleted = 0
+                    for (chunk in refs.chunked(400)) {
+                        val batch = firestore.batch()
+                        chunk.forEach { batch.delete(it) }
+                        batch.commit().await()
+                        deleted += chunk.size
+                    }
+                    return deleted
+                }
+
+                // 1. Delete all mutable business subcollections first
+                val subcollections = listOf(
+                    "customers",
+                    "transactions",
+                    "inventory",
+                    "bills",
+                    "suppliers",
+                    "staff"
+                )
+                for (name in subcollections) {
+                    val colRef = userDocRef.collection(name)
+                    while (true) {
+                        val snap = colRef.limit(400).get(Source.SERVER).await()
+                        if (snap.isEmpty) break
+                        totalDeleted += deleteRefsInBatches(snap.documents.map { it.reference })
+                    }
+                }
+
+                // 2. Delete all pairing codes issued for this shop
+                while (true) {
+                    val pairingSnap = firestore.collection("pairings")
+                        .whereEqualTo("adminUid", adminUid)
+                        .limit(400)
+                        .get(Source.SERVER)
+                        .await()
+                    if (pairingSnap.isEmpty) break
+                    totalDeleted += deleteRefsInBatches(pairingSnap.documents.map { it.reference })
+                }
+
+                // 3. Delete audit_logs (gracefully note if older deployed rules still deny delete)
+                try {
+                    val auditRef = userDocRef.collection("audit_logs")
+                    while (true) {
+                        val auditSnap = auditRef.limit(400).get(Source.SERVER).await()
+                        if (auditSnap.isEmpty) break
+                        totalDeleted += deleteRefsInBatches(auditSnap.documents.map { it.reference })
+                    }
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        Log.w(TAG, "audit_logs delete denied by deployed Firestore rules; deploy updated firestore.rules to purge audit history.")
+                        auditLogsSkipped = true
+                    } else {
+                        throw e
+                    }
+                }
+
+                // 4. Delete the root shop profile document so fresh login shows "No shop registered"
+                userDocRef.delete().await()
+                totalDeleted += 1
+
+                ShopCloudDeleteResult.Success(
+                    deletedCount = totalDeleted,
+                    auditLogsSkippedDueToRules = auditLogsSkipped
+                )
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "Failed to delete shop cloud data for $adminUid", e)
+            val message = when (e) {
+                is FirebaseFirestoreException -> when (e.code) {
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                        "Permission denied while deleting cloud shop data. Make sure you are signed in as the shop Admin."
+                    FirebaseFirestoreException.Code.UNAVAILABLE ->
+                        "No internet connection. Shop data was not deleted—please connect and try again."
+                    else -> e.localizedMessage ?: "Cloud deletion failed."
+                }
+                else -> e.localizedMessage ?: "Unable to delete shop data from the cloud. Please check your internet connection."
+            }
+            ShopCloudDeleteResult.Error(message)
+        } finally {
+            isDeletingShop = false
+        }
+    }
+
+    /**
      * Immediately persists a newly registered shop profile to Firestore with a fresh `updatedAt`
      * timestamp so subsequent sync pulls never overwrite it with older cloud metadata.
+     * When [replaceExisting] is true, replaces the document cleanly instead of merging stale shop fields.
      */
     suspend fun pushRegisteredShopProfileNow(
         adminUid: String,
@@ -2066,7 +2230,8 @@ class FirestoreSyncEngine(
         shopGstin: String,
         shopUpiId: String,
         watchThreshold: Double,
-        criticalThreshold: Double
+        criticalThreshold: Double,
+        replaceExisting: Boolean = false
     ) = withContext(Dispatchers.IO) {
         val firestore = db ?: return@withContext
         if (adminUid.isBlank()) return@withContext
@@ -2087,9 +2252,19 @@ class FirestoreSyncEngine(
                 "updatedAt" to now,
                 "lastSyncedAt" to FieldValue.serverTimestamp()
             )
-            firestore.collection("users").document(adminUid)
-                .set(storeData, SetOptions.merge())
-                .await()
+            if (replaceExisting) {
+                storeData["upiAccountsJson"] = ""
+                storeData["nextBillNumber"] = 1001
+                lastFullPullStoreUid = null
+                lastFullPullEpochMs = 0L
+                firestore.collection("users").document(adminUid)
+                    .set(storeData)
+                    .await()
+            } else {
+                firestore.collection("users").document(adminUid)
+                    .set(storeData, SetOptions.merge())
+                    .await()
+            }
             localDb.settingsDao().ensureDefaultSettings()
             localDb.settingsDao().updateLastSyncTime(now)
         } catch (e: Throwable) {

@@ -138,7 +138,7 @@ object InventoryMetaPrefs {
     }
 
     fun clearAll(context: Context) {
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         _hiddenFromBillingFlow.value = emptySet()
     }
 

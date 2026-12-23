@@ -110,7 +110,7 @@ fun AdminFreshLoginScreen(
             textContentColor = KwTextSecondary,
             title = {
                 Text(
-                    text = tr("Register a new shop?", "नई दुकान पंजीकृत करें?"),
+                    text = tr("Delete old shop & register new?", "पुरानी दुकान हटाएं और नई शुरू करें?"),
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
                     color = KwText
@@ -119,8 +119,8 @@ fun AdminFreshLoginScreen(
             text = {
                 Text(
                     text = tr(
-                        "You already have a registered shop under this Admin ID. Registering a new shop will open the setup wizard to enter fresh shop details.",
-                        "इस एडमिन आईडी पर पहले से एक दुकान पंजीकृत है। नई दुकान पंजीकृत करने पर नई दुकान की जानकारी भरने के लिए सेटअप विज़ार्ड खुलेगा।"
+                        "You already have a registered shop under this Admin ID. Registering a new shop will permanently delete the old shop's bills, customers, stock, and cloud backup before opening setup.",
+                        "इस एडमिन आईडी पर पहले से एक दुकान पंजीकृत है। नई दुकान शुरू करने पर पुरानी दुकान के सभी बिल, ग्राहक, स्टॉक और क्लाउड बैकअप स्थायी रूप से हट जाएंगे।"
                     ),
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -135,8 +135,8 @@ fun AdminFreshLoginScreen(
                     }
                 ) {
                     Text(
-                        text = tr("Continue", "जारी रखें"),
-                        color = KwPrimary,
+                        text = tr("Delete & Start New", "हटाएं और नई शुरू करें"),
+                        color = KwUdhari,
                         fontWeight = FontWeight.Bold
                     )
                 }

@@ -1926,15 +1926,38 @@ fun SettingsScreen(
     // Reset All Shop Data Confirmation (DELETE to confirm)
     // -------------------------------------------------------------
     if (showResetShopConfirmDialog) {
+        var isDeletingShopData by remember { mutableStateOf(false) }
         ResetAllShopDataConfirmationDialog(
-            onDismiss = { showResetShopConfirmDialog = false },
+            onDismiss = { if (!isDeletingShopData) showResetShopConfirmDialog = false },
             onConfirmReset = {
-                showResetShopConfirmDialog = false
+                if (isDeletingShopData) return@ResetAllShopDataConfirmationDialog
+                isDeletingShopData = true
                 scope.launch {
-                    repository.clearAllLocalDataAndSignOut()
-                    val msg = if (isHindi) "इस डिवाइस का स्थानीय दुकान डेटा रीसेट हो गया।" else "Local shop data on this device has been cleared."
-                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                    onSwitchUser()
+                    val outcome = repository.deleteShopAndClearAllData(currentUser?.role)
+                    isDeletingShopData = false
+                    when (outcome) {
+                        is com.example.data.repository.ShopDeleteOutcome.Error -> {
+                            Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                        }
+                        is com.example.data.repository.ShopDeleteOutcome.Success -> {
+                            showResetShopConfirmDialog = false
+                            val msg = if (outcome.auditLogsSkippedDueToRules) {
+                                if (isHindi) {
+                                    "दुकान का डेटा इस फ़ोन और क्लाउड से हट गया (पुरानी audit_logs Firestore नियमों में बंद थीं)।"
+                                } else {
+                                    "Shop deleted from this phone and cloud (update Firestore rules to purge old audit logs)."
+                                }
+                            } else {
+                                if (isHindi) {
+                                    "दुकान का सारा डेटा इस फ़ोन और आपके Google बैकअप से स्थायी रूप से हटा दिया गया है।"
+                                } else {
+                                    "All shop data has been permanently deleted from this phone and your Google backup."
+                                }
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            onSwitchUser()
+                        }
+                    }
                 }
             }
         )

@@ -59,6 +59,11 @@ data class PurchaseInvoiceItemRequest(
     val customPricePerKg: BigDecimal? = null
 )
 
+sealed class ShopDeleteOutcome {
+    data class Success(val auditLogsSkippedDueToRules: Boolean = false) : ShopDeleteOutcome()
+    data class Error(val message: String) : ShopDeleteOutcome()
+}
+
 class CattleFeedRepository(private val context: Context) {
     private val db = AppDatabase.getInstance(context)
     private val userDao = db.userDao()
@@ -84,6 +89,9 @@ class CattleFeedRepository(private val context: Context) {
     val allPurchaseInvoices: Flow<List<PurchaseInvoice>> = purchaseInvoiceDao.getAllInvoices().catch { emit(emptyList()) }
     val allSupplierPayments: Flow<List<SupplierPayment>> = supplierPaymentDao.getAllPayments().catch { emit(emptyList()) }
     val settingsFlow: Flow<AppSettings?> = settingsDao.observeSettings().catch { emit(AppSettings()) }
+    suspend fun getSettingsOnce(): AppSettings? = withContext(Dispatchers.IO) {
+        runCatching { settingsDao.getSettings() }.getOrNull()
+    }
     val allBillAuditLogs: Flow<List<BillAuditLog>> = billAuditLogDao.getAllAuditLogs().catch { emit(emptyList()) }
     val allEstimateDrafts: Flow<List<EstimateDraft>> = estimateDraftDao.getAllDrafts().catch { emit(emptyList()) }
 
@@ -252,28 +260,16 @@ class CattleFeedRepository(private val context: Context) {
 
     suspend fun clearActiveUserSession() = withContext(Dispatchers.IO) {
         _cachedActiveUser.value = null
-        sessionPrefs.edit().remove("active_user_id").apply()
+        sessionPrefs.edit().remove("active_user_id").commit()
         try {
-            com.example.PashuAaharApp.instance.firestoreSyncEngine.stopRealtimeListeners()
+            com.example.PashuAaharApp.instance.firestoreSyncEngine.stopAndResetSyncState()
             settingsDao.ensureDefaultSettings()
             settingsDao.updateActiveUserId(null)
         } catch (_: Throwable) {}
     }
 
     suspend fun resetLocalShopProfileForNewRegistration() = withContext(Dispatchers.IO) {
-        try {
-            settingsDao.ensureDefaultSettings()
-            settingsDao.updateStoreProfileFields(
-                shopName = "",
-                shopAddress = "",
-                shopPhone = "",
-                shopGstin = "",
-                shopUpiId = "",
-                watchThreshold = BigDecimal("2000"),
-                criticalThreshold = BigDecimal("5000")
-            )
-            settingsDao.updateLastSyncTime(0L)
-        } catch (_: Throwable) {}
+        wipeLocalShopDataInternal(clearSecurityPrefs = true, signOutGoogle = false)
     }
 
     suspend fun setupInitialAdmin(name: String, pin: String): User = withContext(Dispatchers.IO) {
@@ -1757,10 +1753,34 @@ class CattleFeedRepository(private val context: Context) {
         entries.sortedByDescending { it.date }
     }
 
-    suspend fun clearAllLocalDataAndSignOut() = withContext(Dispatchers.IO) {
+    private suspend fun wipeLocalShopDataInternal(
+        clearSecurityPrefs: Boolean,
+        signOutGoogle: Boolean
+    ) = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+        val appCtx = context.applicationContext
+
+        // 1. Stop sync listeners and clear cached sync state FIRST so no incoming snapshot writes back during wipe
+        try {
+            com.example.PashuAaharApp.instance.firestoreSyncEngine.stopAndResetSyncState()
+        } catch (e: Exception) {
+            android.util.Log.w("KhataWiseRepo", "Failed to stop sync engine during wipe", e)
+        }
+
+        // 2. Cancel all scheduled promise reminder alarms BEFORE deleting customer rows
+        try {
+            val customerIds = customerDao.getAllCustomerIds()
+            customerIds.forEach { customerId ->
+                runCatching { com.example.reminder.ReminderScheduler.cancelReminder(appCtx, customerId) }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("KhataWiseRepo", "Failed to cancel reminders during wipe", e)
+        }
+
+        // 3. Clear active user cache & session prefs synchronously
         _cachedActiveUser.value = null
         runCatching { sessionPrefs.edit().clear().commit() }
-        val appCtx = context.applicationContext
+
+        // 4. Clear ALL shop-scoped SharedPreferences synchronously with commit() to prevent stale reads
         val shopScopedPrefs = listOf(
             "khatawise_sync_meta",
             "kw_bill_extra_meta_v2",
@@ -1773,37 +1793,106 @@ class CattleFeedRepository(private val context: Context) {
             "khatawise_recent_searches",
             "kw_calculator_prefs_v1",
             "daily_rate_display_prefs",
+            "khatawise_promise_reminders",
             "khatawise_reminder_prefs",
             "supplier_metadata_prefs",
             "khatawise_settings_extra_prefs"
         )
         shopScopedPrefs.forEach { name ->
             runCatching {
-                appCtx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
+                appCtx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
             }
         }
         runCatching { com.example.ui.inventory.InventoryMetaPrefs.clearAll(appCtx) }
         runCatching { com.example.ui.settings.SettingsExtraPrefsStore.syncDisplayState(appCtx) }
-        try {
-            com.example.PashuAaharApp.instance.firestoreSyncEngine.stopRealtimeListeners()
-        } catch (_: Exception) {}
+        runCatching { com.example.ui.onboarding.OnboardingPreferences.clearAll(appCtx) }
+        if (clearSecurityPrefs) {
+            runCatching { com.example.security.AppSecurityPreferences.getInstance(appCtx).clearAllForShopReset() }
+        }
+
+        // 5. Delete local cached/generated shop files (bills, statements, QR codes, backups, reports, templates)
+        val cacheSubDirs = listOf("upi_qr", "bills", "statements", "images", "templates")
+        cacheSubDirs.forEach { sub ->
+            runCatching {
+                val dir = java.io.File(appCtx.cacheDir, sub)
+                if (dir.exists()) dir.deleteRecursively()
+            }
+        }
+        val fileSubDirs = listOf("backups", "reports")
+        fileSubDirs.forEach { sub ->
+            runCatching {
+                val dir = java.io.File(appCtx.filesDir, sub)
+                if (dir.exists()) dir.deleteRecursively()
+            }
+        }
+
+        // 6. Clear Room database tables and re-seed a clean default AppSettings row
         try {
             db.clearAllTables()
-            settingsDao.ensureDefaultSettings(AppSettings())
-        } catch (_: Exception) {}
+            settingsDao.insertSettings(AppSettings())
+        } catch (e: Exception) {
+            android.util.Log.e("KhataWiseRepo", "Failed to clear Room tables during wipe", e)
+        }
+
+        // 7. Clear caller popup overlay and phone index cache
         try {
             com.example.callerpopup.CallerPopupOverlayManager.dismiss()
-            com.example.callerpopup.CallerPhoneIndexStore.getInstance(com.example.PashuAaharApp.instance).clearAll()
-        } catch (_: Exception) {}
-        try {
-            com.example.ui.onboarding.OnboardingPreferences.clearAll(com.example.PashuAaharApp.instance)
-        } catch (_: Exception) {}
+            com.example.callerpopup.CallerPhoneIndexStore.getInstance(appCtx).clearAll()
+        } catch (e: Exception) {
+            android.util.Log.w("KhataWiseRepo", "Failed to clear caller popup cache during wipe", e)
+        }
+
+        // 8. Reset unlocked session flags and optionally sign out of Firebase Auth
         try {
             com.example.KhataWiseApp.lockAllSessions()
         } catch (_: Exception) {}
-        try {
-            com.example.auth.GoogleAuthManager.quickSignOut()
-        } catch (_: Exception) {}
+        if (signOutGoogle) {
+            try {
+                com.example.auth.GoogleAuthManager.quickSignOut()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Local-only sign out: clears all local shop data, caches, reminders, and signs out of Google.
+     * Does NOT delete cloud shop data in Firestore.
+     */
+    suspend fun clearAllLocalDataAndSignOut() = withContext(Dispatchers.IO) {
+        wipeLocalShopDataInternal(clearSecurityPrefs = false, signOutGoogle = true)
+    }
+
+    /**
+     * Permanently deletes the shop's cloud backup in Firestore FIRST, then wipes all local data,
+     * caches, reminders, security prefs, and signs out. Aborts without wiping local data if cloud deletion fails.
+     */
+    suspend fun deleteShopAndClearAllData(
+        performedByRole: Role? = null
+    ): ShopDeleteOutcome = withContext(Dispatchers.IO) {
+        val actorRole = resolveActorRole(performedByRole)
+        if (!can(actorRole, Permission.MANAGE_SHOP_PROFILE)) {
+            return@withContext ShopDeleteOutcome.Error(
+                "Only the shop Admin can permanently delete all shop data."
+            )
+        }
+        val currentSettings = runCatching { settingsDao.getSettings() }.getOrNull()
+        val authUid = com.example.auth.GoogleAuthManager.getUserId().orEmpty()
+        val adminUid = currentSettings?.storeAdminUid?.takeIf { it.isNotBlank() } ?: authUid
+        if (adminUid.isBlank() || authUid.isBlank()) {
+            return@withContext ShopDeleteOutcome.Error(
+                "Please sign in with your Admin Google account and connect to the internet to delete your shop."
+            )
+        }
+
+        val cloudResult = com.example.PashuAaharApp.instance.firestoreSyncEngine.deleteShopCloudData(adminUid)
+        when (cloudResult) {
+            is com.example.sync.ShopCloudDeleteResult.Error -> {
+                ShopDeleteOutcome.Error(cloudResult.message)
+            }
+            is com.example.sync.ShopCloudDeleteResult.Success -> {
+                wipeLocalShopDataInternal(clearSecurityPrefs = true, signOutGoogle = true)
+                ShopDeleteOutcome.Success(auditLogsSkippedDueToRules = cloudResult.auditLogsSkippedDueToRules)
+            }
+        }
     }
 
     suspend fun updateStaffMember(

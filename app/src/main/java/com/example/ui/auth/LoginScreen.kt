@@ -216,8 +216,16 @@ fun LoginScreen(
         scope.launch {
             try {
                 val savedUser = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                    val currentSettings = repository.getSettingsOnce()
                     val existingLocalUsers = repository.getActiveUsersList()
-                    val matchedUser = existingLocalUsers.find {
+                    val hasDifferentLocalShop = (!currentSettings?.storeAdminUid.isNullOrBlank() &&
+                        currentSettings!!.storeAdminUid != shop.shopId) ||
+                        (!currentSettings?.activeUserId.isNullOrBlank() &&
+                            currentSettings!!.activeUserId != firebaseUser.uid)
+                    if (hasDifferentLocalShop) {
+                        repository.resetLocalShopProfileForNewRegistration()
+                    }
+                    val matchedUser = if (hasDifferentLocalShop) null else existingLocalUsers.find {
                         it.id == firebaseUser.uid ||
                             (!firebaseUser.email.isNullOrBlank() && it.email.equals(firebaseUser.email, ignoreCase = true))
                     }
@@ -275,16 +283,29 @@ fun LoginScreen(
         }
     }
 
-    fun startRegisterNewShopForAdmin(firebaseUser: FirebaseUser) {
+    fun startRegisterNewShopForAdmin(
+        firebaseUser: FirebaseUser,
+        deleteExistingCloudShop: Boolean
+    ) {
         if (isCompletingAdminChoice) return
         isCompletingAdminChoice = true
         freshAdminError = null
 
         scope.launch {
             try {
+                if (deleteExistingCloudShop) {
+                    val deleteOutcome = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                        com.example.PashuAaharApp.instance.firestoreSyncEngine.deleteShopCloudData(firebaseUser.uid)
+                    }
+                    if (deleteOutcome is com.example.sync.ShopCloudDeleteResult.Error) {
+                        freshAdminError = deleteOutcome.message
+                        isCompletingAdminChoice = false
+                        return@launch
+                    }
+                }
+
                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                    com.example.PashuAaharApp.instance.firestoreSyncEngine.stopRealtimeListeners()
-                    com.example.ui.onboarding.OnboardingPreferences.clearAll(context)
+                    com.example.PashuAaharApp.instance.firestoreSyncEngine.stopAndResetSyncState()
                     repository.resetLocalShopProfileForNewRegistration()
 
                     val resolvedName = firebaseUser.displayName?.takeIf { it.isNotBlank() }
@@ -321,7 +342,7 @@ fun LoginScreen(
     }
 
     fun switchGoogleAccountFromFreshLogin() {
-        com.example.PashuAaharApp.instance.firestoreSyncEngine.stopRealtimeListeners()
+        com.example.PashuAaharApp.instance.firestoreSyncEngine.stopAndResetSyncState()
         GoogleAuthManager.signOut(
             context = context,
             credentialManager = credentialManager,
@@ -405,7 +426,9 @@ fun LoginScreen(
                 openConfirmedRegisteredShop(activeFreshAdmin, confirmedShop)
             },
             onRegisterNewShop = {
-                startRegisterNewShopForAdmin(activeFreshAdmin)
+                val hasExistingShop = freshAdminStep is AdminFreshLoginStep.ShopFoundOptions ||
+                    freshAdminStep is AdminFreshLoginStep.ReadOnlyShopConfirmation
+                startRegisterNewShopForAdmin(activeFreshAdmin, deleteExistingCloudShop = hasExistingShop)
             },
             onRetryLookup = {
                 startFreshAdminShopLookup(activeFreshAdmin)
@@ -1521,6 +1544,14 @@ private suspend fun claimDeviceWithCode(
 
         result.onSuccess { token ->
             withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                val existingSettings = repo.getSettingsOnce()
+                val hasDifferentLocalShop = existingSettings != null && (
+                    (existingSettings.storeAdminUid.isNotBlank() && existingSettings.storeAdminUid != token.adminUid) ||
+                        (!existingSettings.activeUserId.isNullOrBlank() && existingSettings.activeUserId != staffUser.uid)
+                )
+                if (hasDifferentLocalShop) {
+                    repo.resetLocalShopProfileForNewRegistration()
+                }
                 repo.savePairedStore(
                     storeAdminUid = token.adminUid,
                     shopName = token.storeName,

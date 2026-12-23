@@ -196,7 +196,26 @@ class MainActivity : FragmentActivity() {
                     var pendingQuickStartRoute by remember { mutableStateOf<String?>(null) }
                     var pendingNewBillCustomerId by remember { mutableStateOf<String?>(null) }
                     var pendingInventoryBillLines by remember { mutableStateOf<List<com.example.ui.billing.BillCartLine>>(emptyList()) }
+                    var lastSignedInUserId by remember { mutableStateOf<String?>(null) }
                     val activityScope = rememberCoroutineScope()
+
+                    LaunchedEffect(activeUser?.id) {
+                        val currentId = activeUser?.id
+                        if (currentId == null) {
+                            calculatorViewModel.resetForNewSession()
+                            pendingQuickStartRoute = null
+                            pendingNewBillCustomerId = null
+                            pendingInventoryBillLines = emptyList()
+                            showWelcomeTour = false
+                        } else if (lastSignedInUserId != null && lastSignedInUserId != currentId) {
+                            calculatorViewModel.resetForNewSession()
+                            pendingQuickStartRoute = null
+                            pendingNewBillCustomerId = null
+                            pendingInventoryBillLines = emptyList()
+                            showWelcomeTour = false
+                        }
+                        lastSignedInUserId = currentId
+                    }
 
                     val requiresAppUnlock = activeUser != null &&
                         !showSetupManually &&
@@ -219,6 +238,11 @@ class MainActivity : FragmentActivity() {
                                 KhataWiseApp.setAppUnlocked(true)
                                 showSetupManually = false
                                 if (launchSetupWizard) {
+                                    calculatorViewModel.resetForNewSession()
+                                    pendingQuickStartRoute = null
+                                    pendingNewBillCustomerId = null
+                                    pendingInventoryBillLines = emptyList()
+                                    showWelcomeTour = false
                                     isFreshShopRegistrationFlow = true
                                     firstTimeWizardInitialStep = 1
                                     showFirstTimeWizard = true
