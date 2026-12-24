@@ -27,15 +27,15 @@ enum class ContactsSortOption(
         showsAlphaRail = true
     ),
     VILLAGE(
-        title = "Village",
-        subtitle = "Grouped by village",
-        chipLabel = "Village",
+        title = "Area",
+        subtitle = "Grouped by area",
+        chipLabel = "Area",
         showsAlphaRail = false
     ),
     FATHER_NAME(
-        title = "Father's name",
+        title = "Care of / Ref",
         subtitle = null,
-        chipLabel = "Father",
+        chipLabel = "C/o",
         showsAlphaRail = false
     ),
     RECENTLY_ADDED(
@@ -241,7 +241,7 @@ fun buildContactsSections(
             grouped.entries
                 .sortedWith(compareBy<Map.Entry<String, MutableList<Customer>>> { it.key.isEmpty() }.thenBy { it.key })
                 .map { (key, list) ->
-                    val title = if (key.isEmpty()) "No village" else (displayByKey[key] ?: key)
+                    val title = if (key.isEmpty()) "No area" else (displayByKey[key] ?: key)
                     val sortedInVillage = list.sortedBy { it.name.trim().lowercase(Locale.ROOT) }
                     ContactsDirectorySection(
                         headerKey = "village_${key.ifEmpty { "none" }}",

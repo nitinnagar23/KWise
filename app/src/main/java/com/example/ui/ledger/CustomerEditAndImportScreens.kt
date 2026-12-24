@@ -214,8 +214,8 @@ fun AddOrEditCustomerScreen(
     }
 
     val currentUdhari = existingCustomer?.totalUdhari ?: BigDecimal.ZERO
-    val phoneTags = listOf("Self", "Father", "Home", "Work", "WhatsApp", "Other")
-    val nextTagSuggestions = listOf("Father", "Home", "Work", "Other")
+    val phoneTags = listOf("Self", "Family", "Home", "Work", "WhatsApp", "Other")
+    val nextTagSuggestions = listOf("Family", "Home", "Work", "Other")
 
     val existingCustomersFlow = remember {
         try {
@@ -294,7 +294,7 @@ fun AddOrEditCustomerScreen(
             val firstIdentity = buildString {
                 append(first.name.trim())
                 if (first.fatherName.isNotBlank()) {
-                    append(" s/o ${first.fatherName.trim()}")
+                    append(" c/o ${first.fatherName.trim()}")
                 }
                 if (first.village.isNotBlank()) {
                     append(", ${first.village.trim()}")
@@ -307,7 +307,7 @@ fun AddOrEditCustomerScreen(
                 "$count similar customers: $firstIdentity +${count - 1} more"
             }
             if (fatherNameInput.isBlank()) {
-                "$base · Add father's name?"
+                "$base · Add C/o / ref?"
             } else {
                 base
             }
@@ -375,8 +375,9 @@ fun AddOrEditCustomerScreen(
             // 1. NAME * + GUARDIAN NAME (side by side with equal visual weight) + relation prefix selector
             val guardianLabel = when (relationPrefix) {
                 "W/o" -> tr("Husband's name", "पति का नाम")
-                "C/o" -> tr("Care of (C/o)", "केयर ऑफ (C/o)")
-                else -> tr("Father's name", "पिता का नाम")
+                "S/o" -> tr("Father's name", "पिता का नाम")
+                "D/o" -> tr("Parent's name", "अभिभावक का नाम")
+                else -> tr("Care of / Reference (C/o)", "केयर ऑफ / संदर्भ (C/o)")
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -587,11 +588,11 @@ fun AddOrEditCustomerScreen(
                     }
                 }
 
-                // Inline green "+ Add another number (Father, Home, Work...)"
+                // Inline green "+ Add another number (Family, Home, Work...)"
                 Text(
                     text = tr(
-                        "+ Add another number (Father, Home, Work...)",
-                        "+ एक और नंबर जोड़ें (पिता, घर, काम...)"
+                        "+ Add another number (Family, Home, Work...)",
+                        "+ एक और नंबर जोड़ें (परिवार, घर, काम...)"
                     ),
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -649,13 +650,13 @@ fun AddOrEditCustomerScreen(
                 }
             }
 
-            // 3. VILLAGE / AREA (+ Saved chips + Duplicate check banner)
+            // 3. AREA (+ Saved chips + Duplicate check banner)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CustomerFormInputSection(
-                    label = tr("Village / area", "गाँव / क्षेत्र"),
+                    label = tr("Area", "क्षेत्र"),
                     value = villageInput,
                     onValueChange = { villageInput = it },
-                    placeholder = tr("Enter or select saved village", "गाँव या क्षेत्र लिखें या नीचे से चुनें"),
+                    placeholder = tr("Enter or select saved area", "क्षेत्र लिखें या नीचे से चुनें"),
                     testTag = "customer_form_village_input",
                     fieldBg = fieldBg,
                     fieldBorder = fieldBorder
@@ -1637,13 +1638,13 @@ fun ImportCustomersFlowScreen(
                 fileHeaders = parsed.first
                 rawDataRows = parsed.second
                 nameColIndex = parsed.first.indexOfFirst {
-                    it.contains("name", true) && !it.contains("father", true)
+                    it.contains("name", true) && !it.contains("father", true) && !it.contains("care", true)
                 }.takeIf { it >= 0 } ?: 0
                 mobileColIndex = parsed.first.indexOfFirst {
                     it.contains("phone", true) || it.contains("mobile", true)
                 }.takeIf { it >= 0 } ?: (1.coerceAtMost(parsed.first.lastIndex))
                 villageColIndex = parsed.first.indexOfFirst {
-                    it.contains("village", true) || it.contains("gaon", true) || it.contains("city", true)
+                    it.contains("area", true) || it.contains("village", true) || it.contains("gaon", true) || it.contains("city", true)
                 }.takeIf { it >= 0 } ?: (2.coerceAtMost(parsed.first.lastIndex))
                 udhariColIndex = parsed.first.indexOfFirst {
                     it.contains("udhari", true) || it.contains("baki", true) || it.contains("opening", true)
@@ -1652,7 +1653,7 @@ fun ImportCustomersFlowScreen(
                     it.contains("limit", true)
                 }
                 fatherColIndex = parsed.first.indexOfFirst {
-                    it.contains("father", true) || it.contains("s/o", true) || it.contains("pita", true)
+                    it.contains("care", true) || it.contains("c/o", true) || it.contains("ref", true) || it.contains("father", true) || it.contains("s/o", true) || it.contains("pita", true)
                 }
                 currentStep = ImportSubStep.EXCEL_MAPPING
             } else {
@@ -1866,8 +1867,8 @@ fun ImportCustomersFlowScreen(
                             )
                             Text(
                                 text = tr(
-                                    "Columns we can read: Name, Mobile, Village, Father's name, Credit limit and Opening udhari.",
-                                    "कॉलम जो हम पढ़ सकते हैं: Name, Mobile, Village, Father's name, Credit limit और Opening udhari."
+                                    "Columns we can read: Name, Mobile, Area, Care of / Ref, Credit limit and Opening udhari.",
+                                    "कॉलम जो हम पढ़ सकते हैं: Name, Mobile, Area, Care of / Ref, Credit limit और Opening udhari."
                                 ),
                                 fontSize = 13.5.sp,
                                 color = EditSubtleText,
@@ -2330,7 +2331,7 @@ fun ImportCustomersFlowScreen(
                             HorizontalDivider(color = kw(0xFFF1F5F9))
                             ColumnMapperRow("Mobile", fileHeaders, mobileColIndex, allowNotUsed = true) { mobileColIndex = it }
                             HorizontalDivider(color = kw(0xFFF1F5F9))
-                            ColumnMapperRow("Village", fileHeaders, villageColIndex, allowNotUsed = true) { villageColIndex = it }
+                            ColumnMapperRow("Area", fileHeaders, villageColIndex, allowNotUsed = true) { villageColIndex = it }
                             HorizontalDivider(color = kw(0xFFF1F5F9))
                             ColumnMapperRow("Opening udhari", fileHeaders, udhariColIndex, allowNotUsed = true) { udhariColIndex = it }
                             HorizontalDivider(color = kw(0xFFF1F5F9))
@@ -2938,8 +2939,8 @@ private fun shareSampleCustomerCsvTemplate(context: Context) {
     try {
         val csv = buildString {
             append('\uFEFF')
-            appendLine("Name,Mobile,Village,Father's name,Credit limit,Opening udhari")
-            appendLine("Customer Name,9800000000,Village Name,Father Name,10000,0")
+            appendLine("Name,Mobile,Area,Care of / Ref,Credit limit,Opening udhari")
+            appendLine("Customer Name,9800000000,Area Name,Ref Name,10000,0")
         }
         val dir = File(context.cacheDir, "templates").apply { mkdirs() }
         val file = File(dir, "khatawise_customer_template.csv")
@@ -2956,7 +2957,7 @@ private fun shareSampleCustomerCsvTemplate(context: Context) {
         }
         com.example.util.safeStartActivity(context, chooser, "No app found to open CSV template")
     } catch (_: Exception) {
-        Toast.makeText(context, "Template ready: Name, Mobile, Village, Father's name, Credit limit, Opening udhari", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Template ready: Name, Mobile, Area, Care of / Ref, Credit limit, Opening udhari", Toast.LENGTH_LONG).show()
     }
 }
 
@@ -2964,7 +2965,7 @@ private fun shareSkippedRowsCsv(context: Context, skipped: List<ParsedImportRow>
     try {
         val csv = buildString {
             append('\uFEFF')
-            appendLine("Row,Name,Mobile,Village,Opening udhari,Reason")
+            appendLine("Row,Name,Mobile,Area,Opening udhari,Reason")
             skipped.forEach { r ->
                 val safeName = com.example.util.BackupExportUtil.sanitizeCsvCell(r.name)
                 val safePhone = com.example.util.BackupExportUtil.sanitizeCsvCell(r.phone)

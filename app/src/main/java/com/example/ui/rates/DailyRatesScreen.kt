@@ -163,8 +163,7 @@ private object RateDisplayPrefs {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val hasSaved = prefs.contains("${product.id}_show1Kg")
         val defaultBag = !product.isLooseOnly && product.kgPerBag > BigDecimal.ONE
-        val default5Kg = !product.feedName.contains("Wheat Bran", ignoreCase = true) &&
-            !product.feedName.contains("Choker", ignoreCase = true)
+        val default5Kg = true
 
         val prev1Kg = prefs.getString("${product.id}_prev1Kg", null)?.toBigDecimalOrNull()
         val prev5Kg = prefs.getString("${product.id}_prev5Kg", null)?.toBigDecimalOrNull()
@@ -608,7 +607,7 @@ fun DailyRatesScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Filters (§8 & §12): All, Loose grain, Bagged, Out of stock (exception-based)
+            // Filters (§8 & §12): All, Loose, Pack / Unit, Out of stock (exception-based)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -618,8 +617,8 @@ fun DailyRatesScreen(
             ) {
                 val filters = listOf(
                     CommodityFilter.ALL to tr("All", "सभी"),
-                    CommodityFilter.LOOSE_ONLY to tr("Loose grain", "खुला अनाज"),
-                    CommodityFilter.BAGGED to tr("Bagged", "बोरी बंद"),
+                    CommodityFilter.LOOSE_ONLY to tr("Loose", "खुला"),
+                    CommodityFilter.BAGGED to tr("Pack / Unit", "पैकेट / यूनिट"),
                     CommodityFilter.OUT_OF_STOCK to tr("Out of stock", "स्टॉक ख़त्म")
                 )
                 filters.forEach { (filter, label) ->
@@ -849,7 +848,7 @@ private fun RateItemCard(
 
                 val bagAvailable = displayConfig.showBag && !product.isLooseOnly && product.kgPerBag > BigDecimal.ONE
                 RateUnitTile(
-                    label = if (bagAvailable) "Bag · ${bagKg.stripTrailingZeros().toPlainString()} kg" else tr("Bag", "बोरी"),
+                    label = if (bagAvailable) "Pack · ${bagKg.stripTrailingZeros().toPlainString()} kg" else tr("Pack", "पैकेट"),
                     priceText = if (bagAvailable) CurrencyUtils.formatInr(bagPrice) else null,
                     previousPriceText = if (bagAvailable && showPrevPrices && displayConfig.prevBagPrice != null && displayConfig.prevBagPrice.compareTo(bagPrice) != 0) {
                         "${CurrencyUtils.formatInr(displayConfig.prevBagPrice)} →"
@@ -1101,7 +1100,7 @@ private fun EditRateFullScreen(
                         text = tr("Save rate", "भाव सेव करें"),
                         strongHaptic = true,
                         onClick = {
-                            val cleanName = itemName.trim().ifBlank { product?.feedName ?: "Cattle Feed" }
+                            val cleanName = itemName.trim().ifBlank { product?.feedName ?: "Item" }
                             val parsed1Kg = price1KgInput.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO }
                                 ?: product?.effectiveLooseRatePerKg
                                 ?: BigDecimal("27")
@@ -1430,7 +1429,7 @@ private fun EditRateFullScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = tr("Bag", "बोरी"),
+                                    text = tr("Pack", "पैकेट"),
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = FlatTextPrimary

@@ -1276,8 +1276,8 @@ fun NoSearchResultsStateCard(
 
             Text(
                 text = tr(
-                    "Check the spelling or try a village or phone number.",
-                    "स्पेलिंग जांचें या गाँव का नाम या फ़ोन नंबर खोजें।"
+                    "Check the spelling or try an area or phone number.",
+                    "स्पेलिंग जांचें या क्षेत्र का नाम या फ़ोन नंबर खोजें।"
                 ),
                 fontSize = 14.sp,
                 color = StateSubtleText,
@@ -1544,9 +1544,9 @@ fun CouldNotLoadErrorCard(
 fun BillSyncConflictCard(
     billNumber: String,
     thisPhoneTime: String = "11:32 AM",
-    thisPhoneSummary: String = "Chana Churi 5 kg",
+    thisPhoneSummary: String = "Item A · 5 units",
     counterDeviceLabel: String = "Counter 1 · 11:35 AM",
-    counterDeviceSummary: String = "Chana Churi 4 kg",
+    counterDeviceSummary: String = "Item A · 4 units",
     onKeepSelected: (keepThisPhone: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {

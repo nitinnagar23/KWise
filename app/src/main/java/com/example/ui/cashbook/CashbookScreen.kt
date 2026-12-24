@@ -1642,7 +1642,7 @@ private fun AddCashEntryDialog(
                             onValueChange = { noteInput = it },
                             placeholder = {
                                 Text(
-                                    text = tr("Tempo freight for feed delivery", "आहार डिलीवरी के लिए भाड़ा"),
+                                    text = tr("e.g. Freight for delivery", "जैसे डिलीवरी के लिए भाड़ा"),
                                     color = FlatTextMuted,
                                     fontSize = 14.5.sp
                                 )

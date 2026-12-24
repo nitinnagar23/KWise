@@ -1173,7 +1173,7 @@ fun SupplierKhataScreen(
                                     val itemsDesc = inv.getItems().joinToString(", ") { item ->
                                         if (item.bags > 0) "${item.feedName} × ${item.bags} bags"
                                         else "${item.feedName} × ${CurrencyUtils.formatWeight(item.totalKg)} kg"
-                                    }.ifBlank { "Cattle Feed" }
+                                    }.ifBlank { "Item" }
                                     val charges = inv.ladhan.add(inv.utaar).add(inv.gaadiKiraya)
                                     val chargesPart = if (charges > BigDecimal.ZERO) " + charges ${CurrencyUtils.formatInr(charges)}" else ""
                                     val paidPart = if (inv.balanceAmount.compareTo(BigDecimal.ZERO) == 0) {

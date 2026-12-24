@@ -219,7 +219,7 @@ internal fun InventoryItemDetailView(
                     )
                     Text(
                         text = if (isBagged) {
-                            "Bagged · ${CurrencyUtils.formatWeight(product.kgPerBag)} kg bag"
+                            "Pack · ${CurrencyUtils.formatWeight(product.kgPerBag)} kg/unit"
                         } else {
                             "Loose · sold in kg"
                         },
@@ -588,7 +588,7 @@ internal fun InventoryItemDetailView(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isBagged) tr("Cost / bag", "लागत / बोरी") else tr("Cost / kg", "लागत / किलो"),
+                                text = if (isBagged) tr("Cost / pack", "लागत / पैकेट") else tr("Cost / kg", "लागत / किलो"),
                                 fontSize = 12.5.sp,
                                 color = FlatTextSecondary
                             )
@@ -882,7 +882,7 @@ internal fun QuickSellingRatesDialog(
                         onValueChange = { bagPriceInput = it },
                         label = {
                             Text(
-                                "${tr("Bag rate", "बोरी भाव")} (${CurrencyUtils.formatWeight(kgPerBag)} kg) (₹)"
+                                "${tr("Pack rate", "पैकेट भाव")} (${CurrencyUtils.formatWeight(kgPerBag)} kg) (₹)"
                             )
                         },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -940,7 +940,7 @@ internal fun InventoryAddOrEditItemView(
 
     var itemName by remember { mutableStateOf(existingProduct?.feedName ?: "") }
     var hindiName by remember { mutableStateOf(existingMeta?.hindiName ?: "") }
-    var selectedCategory by remember { mutableStateOf(existingMeta?.category ?: "Feed") }
+    var selectedCategory by remember { mutableStateOf(existingMeta?.category ?: "General") }
     var isLooseOnly by remember { mutableStateOf(existingProduct?.isLooseOnly ?: false) }
 
     var bagSizeInput by remember {
@@ -1028,7 +1028,7 @@ internal fun InventoryAddOrEditItemView(
             .map { it.name.trim() }
             .filter { it.isNotBlank() }
             .distinctBy { it.lowercase() }
-            .ifEmpty { listOf("Feed", "Grain", "Mineral", "Other") }
+            .ifEmpty { listOf("General", "Packaged", "Loose", "Other") }
     }
     val emptyNameToastMsg = tr("Please enter item name", "कृपया आइटम का नाम दर्ज करें")
 
@@ -1188,7 +1188,7 @@ internal fun InventoryAddOrEditItemView(
                     value = itemName,
                     onValueChange = { itemName = it },
                     placeholder = {
-                        Text("Cattle Feed", color = FlatTextMuted, fontSize = 15.sp)
+                        Text(tr("Item name", "आइटम का नाम"), color = FlatTextMuted, fontSize = 15.sp)
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -1206,7 +1206,7 @@ internal fun InventoryAddOrEditItemView(
                     value = hindiName,
                     onValueChange = { hindiName = it },
                     placeholder = {
-                        Text("पशु आहार", color = FlatTextMuted, fontSize = 15.sp)
+                        Text("हिंदी नाम", color = FlatTextMuted, fontSize = 15.sp)
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -1295,7 +1295,7 @@ internal fun InventoryAddOrEditItemView(
                                 modifier = Modifier.padding(vertical = 11.dp)
                             ) {
                                 Text(
-                                    text = tr("Bag + loose kg", "बोरी + खुला किलो"),
+                                    text = tr("Pack + loose", "पैकेट + खुला"),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (!looseSelected) Color.White else FlatTextPrimary,
@@ -1319,7 +1319,7 @@ internal fun InventoryAddOrEditItemView(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FieldLabel(text = tr("BAG SIZE", "बोरी का वज़न"))
+                        FieldLabel(text = tr("PACK SIZE", "पैकेट का वज़न"))
                         OutlinedTextField(
                             value = bagSizeInput,
                             onValueChange = { bagSizeInput = it.filter { c -> c.isDigit() || c == '.' } },
@@ -1352,7 +1352,7 @@ internal fun InventoryAddOrEditItemView(
                         onValueChange = { reorderInput = it.filter { c -> c.isDigit() || c == '.' } },
                         trailingIcon = {
                             Text(
-                                text = if (isLooseOnly) "kg" else "bags",
+                                text = if (isLooseOnly) "kg" else "packs",
                                 fontSize = 13.5.sp,
                                 color = FlatTextSecondary,
                                 modifier = Modifier.padding(end = 12.dp)
@@ -1379,7 +1379,7 @@ internal fun InventoryAddOrEditItemView(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FieldLabel(text = tr("OPENING BAGS", "शुरुआती बोरी"))
+                        FieldLabel(text = tr("OPENING PACKS", "शुरुआती पैकेट"))
                         OutlinedTextField(
                             value = openingBagsInput,
                             onValueChange = { openingBagsInput = it.filter { c -> c.isDigit() } },
@@ -1426,7 +1426,7 @@ internal fun InventoryAddOrEditItemView(
                         text = if (isLooseOnly) {
                             tr("COST PER KG (ONLY YOU)", "प्रति किलो लागत (केवल आप)")
                         } else {
-                            tr("COST PER BAG (ONLY YOU)", "प्रति बोरी लागत (केवल आप)")
+                            tr("COST PER PACK (ONLY YOU)", "प्रति पैकेट लागत (केवल आप)")
                         }
                     )
                     OutlinedTextField(
@@ -1539,8 +1539,8 @@ internal fun InventoryAddOrEditItemView(
                             )
                             Text(
                                 text = tr(
-                                    "1 kg, 5 kg and per bag, in Today's rates",
-                                    "1 किलो, 5 किलो और प्रति बोरी, आज के भाव में"
+                                    "Loose, standard and pack rates, in Today's rates",
+                                    "खुले, सामान्य और पैकेट के भाव, आज के भाव में"
                                 ),
                                 fontSize = 12.5.sp,
                                 color = InvAmberText
@@ -2155,7 +2155,7 @@ internal fun InventoryUpdateStockView(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         FieldLabel(
-                            text = if (isBagged) tr("COST PER BAG", "प्रति बोरी लागत") else tr("COST PER KG", "प्रति किलो लागत")
+                            text = if (isBagged) tr("COST PER PACK", "प्रति पैकेट लागत") else tr("COST PER KG", "प्रति किलो लागत")
                         )
                         OutlinedTextField(
                             value = costPerUnitInput,
@@ -2454,7 +2454,7 @@ internal fun InventoryUpdateStockView(
                         onValueChange = { adjustNote = it },
                         placeholder = {
                             Text(
-                                text = tr("Torn bag in godown", "गोदाम में फटी बोरी"),
+                                text = tr("Damaged pack in store", "स्टोर में क्षतिग्रस्त पैकेट"),
                                 color = FlatTextMuted,
                                 fontSize = 14.5.sp
                             )

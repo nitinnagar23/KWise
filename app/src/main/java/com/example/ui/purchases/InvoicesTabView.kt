@@ -295,7 +295,7 @@ internal fun PurchaseBillRowCard(
     val itemsDesc = remember(invoice) {
         val list = invoice.getItems()
         if (list.isEmpty()) {
-            "Cattle Feed"
+            "Item"
         } else {
             list.joinToString(", ") { item ->
                 if (item.bags > 0) "${item.feedName} × ${item.bags} bags"

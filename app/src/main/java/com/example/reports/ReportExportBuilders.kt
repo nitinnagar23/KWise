@@ -667,7 +667,7 @@ object ReportExportBuilders {
         val fileName = ReportsDataEngine.buildReportFileName("Customer_list", dateToken, "csv")
         return ReportCsvSpec(
             fileName = fileName,
-            headers = listOf("Name", "Father", "Village", "Phone", "Due"),
+            headers = listOf("Name", "Care of / Ref", "Area", "Phone", "Due"),
             rows = report.rows.map { r ->
                 listOf(
                     r.customer.name,
@@ -737,7 +737,7 @@ object ReportExportBuilders {
         val fileName = ReportsDataEngine.buildReportFileName("Supplier_list", dateToken, "csv")
         return ReportCsvSpec(
             fileName = fileName,
-            headers = listOf("Name", "Village", "Phone", "You owe"),
+            headers = listOf("Name", "Area", "Phone", "You owe"),
             rows = report.rows.map { r ->
                 listOf(
                     r.supplier.name,
@@ -813,12 +813,7 @@ object ReportExportBuilders {
     // Existing GST Report & Stock Report real PDF/CSV exports (§9.1)
     // ------------------------------------------------------------------------
     fun isNilRatedFeedProduct(prod: Product?): Boolean {
-        val name = prod?.feedName.orEmpty()
-        return prod?.isLooseOnly == true ||
-            name.contains("Gud", ignoreCase = true) ||
-            name.contains("Salt", ignoreCase = true) ||
-            name.contains("Makka", ignoreCase = true) ||
-            name.contains("Wheat", ignoreCase = true)
+        return prod?.isLooseOnly == true
     }
 
     fun buildGstReportPdf(
@@ -827,24 +822,26 @@ object ReportExportBuilders {
         periodDateRangeText: String,
         filteredSales: List<SaleEntry>,
         filteredPurchases: List<PurchaseInvoice>,
-        productsMap: Map<String, Product>
+        productsMap: Map<String, Product>,
+        defaultHsn: String = ""
     ): ReportPdfSpec {
         val groupedBills = groupSalesIntoBills(filteredSales)
-        val taxable2309 = filteredSales.filter { s ->
+        val taxableAmount = filteredSales.filter { s ->
             !isNilRatedFeedProduct(productsMap[s.productId])
         }.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalSalePrice.max(BigDecimal.ZERO)) }
             .setScale(0, RoundingMode.HALF_UP)
-        val nilRated = filteredSales.filter { s ->
+        val exemptAmount = filteredSales.filter { s ->
             isNilRatedFeedProduct(productsMap[s.productId])
         }.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalSalePrice.max(BigDecimal.ZERO)) }
             .setScale(0, RoundingMode.HALF_UP)
-        val totalTaxable = taxable2309.add(nilRated)
-        val cgst = taxable2309.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
-        val sgst = taxable2309.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
+        val totalTaxable = taxableAmount.add(exemptAmount)
+        val cgst = taxableAmount.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
+        val sgst = taxableAmount.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
         val totalGst = cgst.add(sgst)
         // Purchase invoice tax breakup is not captured separately; never fabricate a percentage ITC
         val inputTax = BigDecimal.ZERO
         val netPayable = totalGst.subtract(inputTax).max(BigDecimal.ZERO)
+        val hsnLabel = defaultHsn.trim().ifBlank { "—" }
 
         val dateToken = ReportsDataEngine.sanitizeFileToken(periodDateRangeText.replace("–", "-"), "Report")
         val fileName = ReportsDataEngine.buildReportFileName("GST_report", dateToken, "pdf")
@@ -866,8 +863,8 @@ object ReportExportBuilders {
                 PdfColumnSpec("Tax", 1.05f, PdfColumnAlign.RIGHT, boldValues = true)
             ),
             rows = listOf(
-                listOf("2309", "Cattle feed & oil cakes", CurrencyUtils.formatInr(taxable2309), "5%", CurrencyUtils.formatInr(totalGst)),
-                listOf("1005", "Loose / Nil-rated feed", CurrencyUtils.formatInr(nilRated), "0%", "₹0")
+                listOf(hsnLabel, "Taxable goods", CurrencyUtils.formatInr(taxableAmount), "5%", CurrencyUtils.formatInr(totalGst)),
+                listOf("—", "Exempt / Nil-rated", CurrencyUtils.formatInr(exemptAmount), "0%", "₹0")
             ),
             totalRow = listOf(
                 "Total",
@@ -884,21 +881,23 @@ object ReportExportBuilders {
         periodDateRangeText: String,
         filteredSales: List<SaleEntry>,
         filteredPurchases: List<PurchaseInvoice>,
-        productsMap: Map<String, Product>
+        productsMap: Map<String, Product>,
+        defaultHsn: String = ""
     ): ReportCsvSpec {
-        val taxable2309 = filteredSales.filter { s ->
+        val taxableAmount = filteredSales.filter { s ->
             !isNilRatedFeedProduct(productsMap[s.productId])
         }.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalSalePrice.max(BigDecimal.ZERO)) }
             .setScale(0, RoundingMode.HALF_UP)
-        val nilRated = filteredSales.filter { s ->
+        val exemptAmount = filteredSales.filter { s ->
             isNilRatedFeedProduct(productsMap[s.productId])
         }.fold(BigDecimal.ZERO) { acc, s -> acc.add(s.totalSalePrice.max(BigDecimal.ZERO)) }
             .setScale(0, RoundingMode.HALF_UP)
-        val cgst = taxable2309.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
-        val sgst = taxable2309.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
+        val cgst = taxableAmount.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
+        val sgst = taxableAmount.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
         val totalGst = cgst.add(sgst)
         val inputTax = BigDecimal.ZERO
         val netPayable = totalGst.subtract(inputTax).max(BigDecimal.ZERO)
+        val hsnLabel = defaultHsn.trim().ifBlank { "Not set" }
 
         val dateToken = ReportsDataEngine.sanitizeFileToken(periodDateRangeText.replace("–", "-"), "Report")
         val fileName = ReportsDataEngine.buildReportFileName("GST_report", dateToken, "csv")
@@ -909,9 +908,9 @@ object ReportExportBuilders {
                 listOf(
                     gstin.ifBlank { "Not configured" },
                     periodDateRangeText,
-                    "2309",
-                    "Cattle feed & oil cakes",
-                    ReportsDataEngine.formatPlainCsvAmount(taxable2309),
+                    hsnLabel,
+                    "Taxable goods",
+                    ReportsDataEngine.formatPlainCsvAmount(taxableAmount),
                     ReportsDataEngine.formatPlainCsvAmount(cgst),
                     ReportsDataEngine.formatPlainCsvAmount(sgst),
                     ReportsDataEngine.formatPlainCsvAmount(totalGst),
@@ -921,9 +920,9 @@ object ReportExportBuilders {
                 listOf(
                     gstin.ifBlank { "Not configured" },
                     periodDateRangeText,
-                    "1005",
-                    "Loose / Nil-rated feed",
-                    ReportsDataEngine.formatPlainCsvAmount(nilRated),
+                    "Exempt",
+                    "Exempt / Nil-rated",
+                    ReportsDataEngine.formatPlainCsvAmount(exemptAmount),
                     "0",
                     "0",
                     "0",

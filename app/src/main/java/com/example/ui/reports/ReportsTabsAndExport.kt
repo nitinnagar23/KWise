@@ -610,9 +610,9 @@ internal fun ReportsCustomerInsightsTab(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // Village-wise outstanding udhari
+        // Area-wise outstanding udhari
         Text(
-            text = tr("Village-wise outstanding udhari", "गाँव के अनुसार बकाया उधारी"),
+            text = tr("Area-wise outstanding udhari", "क्षेत्र के अनुसार बकाया उधारी"),
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
             color = FlatTextPrimary
@@ -626,7 +626,7 @@ internal fun ReportsCustomerInsightsTab(
         ) {
             if (villageSummaries.isEmpty()) {
                 Text(
-                    text = tr("No village outstanding balances.", "किसी गाँव में उधारी बकाया नहीं है।"),
+                    text = tr("No area outstanding balances.", "किसी क्षेत्र में उधारी बकाया नहीं है।"),
                     fontSize = 14.sp,
                     color = FlatTextMuted,
                     modifier = Modifier.padding(20.dp)
@@ -1059,8 +1059,8 @@ internal fun ReportsExportAndBackupScreen(
                         )
                         Text(
                             text = tr(
-                                "HSN 2309 sales and margin statement for your accountant.",
-                                "अकाउंटेंट के लिए HSN 2309 बिक्री और मुनाफा विवरण।"
+                                "Taxable sales and margin statement for your accountant.",
+                                "अकाउंटेंट के लिए कर-योग्य बिक्री और मुनाफा विवरण।"
                             ),
                             fontSize = 13.sp,
                             color = FlatTextSecondary
@@ -1080,7 +1080,8 @@ internal fun ReportsExportAndBackupScreen(
                                     sales = filteredSales,
                                     purchases = filteredPurchases,
                                     products = productMap,
-                                    customers = customerMap
+                                    customers = customerMap,
+                                    defaultHsn = extraPrefs.defaultHsn
                                 )
                             },
                             modifier = Modifier
@@ -1119,7 +1120,8 @@ internal fun ReportsExportAndBackupScreen(
                                     sales = filteredSales,
                                     purchases = filteredPurchases,
                                     products = productMap,
-                                    customers = customerMap
+                                    customers = customerMap,
+                                    defaultHsn = extraPrefs.defaultHsn
                                 )
                             },
                             modifier = Modifier

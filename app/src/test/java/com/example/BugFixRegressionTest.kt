@@ -450,16 +450,16 @@ class BugFixRegressionTest {
 
     @Test
     fun reportExportBuilders_isNilRatedFeedProductIdentifiesNilRatedVsTaxable() {
-        val looseItem = Product(id = "p0", feedName = "Loose Churi", isLooseOnly = true)
-        val bran = Product(id = "p1", feedName = "Wheat Bran Choker", isLooseOnly = false)
-        val makka = Product(id = "p2", feedName = "Makka Dalia", isLooseOnly = false)
-        val khal = Product(id = "p3", feedName = "Mustard Khal", isLooseOnly = false)
-        val mineral = Product(id = "p4", feedName = "Mineral Mixture Supplement", isLooseOnly = false)
+        val looseItem = Product(id = "p0", feedName = "Loose Item", isLooseOnly = true)
+        val packA = Product(id = "p1", feedName = "Item A", isLooseOnly = false)
+        val packB = Product(id = "p2", feedName = "Item B", isLooseOnly = false)
+        val packC = Product(id = "p3", feedName = "Item C", isLooseOnly = false)
+        val packD = Product(id = "p4", feedName = "Item D", isLooseOnly = false)
         assertTrue(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(looseItem))
-        assertTrue(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(bran))
-        assertTrue(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(makka))
-        assertFalse(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(khal))
-        assertFalse(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(mineral))
+        assertFalse(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(packA))
+        assertFalse(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(packB))
+        assertFalse(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(packC))
+        assertFalse(com.example.reports.ReportExportBuilders.isNilRatedFeedProduct(packD))
     }
 
     @Test

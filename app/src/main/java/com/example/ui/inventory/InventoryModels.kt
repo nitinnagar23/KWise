@@ -39,7 +39,7 @@ enum class InventoryFilter(val labelEn: String, val labelHi: String) {
     ALL("All", "सभी"),
     LOW("Low", "कम"),
     OUT("Out", "ख़त्म"),
-    BAGGED("Bagged", "बोरी"),
+    BAGGED("Pack / Unit", "पैकेट / यूनिट"),
     LOOSE("Loose", "खुला")
 }
 
@@ -62,7 +62,7 @@ enum class StockInPaymentMode(val labelEn: String, val labelHi: String, val dbSt
 
 data class InventoryItemMeta(
     val hindiName: String = "",
-    val category: String = "Feed",
+    val category: String = "General",
     val reorderBags: Int = 8,
     val reorderLooseKg: BigDecimal = BigDecimal("50"),
     val supplierName: String = "",
@@ -152,10 +152,10 @@ object InventoryMetaPrefs {
     )
 
     private val defaultCategories = listOf(
-        InventoryCategoryConfig(id = "cat_feed", name = "Feed", colorHex = 0xFF0E6F43L),
-        InventoryCategoryConfig(id = "cat_khal", name = "Oil cakes (khal)", colorHex = 0xFFD97706L),
-        InventoryCategoryConfig(id = "cat_grain", name = "Grain & churi", colorHex = 0xFF2563EBL),
-        InventoryCategoryConfig(id = "cat_minerals", name = "Minerals & supplements", colorHex = 0xFF7C3AEDL)
+        InventoryCategoryConfig(id = "cat_general", name = "General", colorHex = 0xFF0E6F43L),
+        InventoryCategoryConfig(id = "cat_packaged", name = "Packaged", colorHex = 0xFFD97706L),
+        InventoryCategoryConfig(id = "cat_loose", name = "Loose", colorHex = 0xFF2563EBL),
+        InventoryCategoryConfig(id = "cat_other", name = "Other", colorHex = 0xFF7C3AEDL)
     )
 
     fun loadCategories(context: Context): List<InventoryCategoryConfig> {
@@ -203,7 +203,7 @@ object InventoryMetaPrefs {
         invoices: List<PurchaseInvoice>
     ): InventoryItemMeta {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val defaultReorderBags = if (product.feedName.contains("Makka", ignoreCase = true)) 6 else 8
+        val defaultReorderBags = 8
         val defaultReorderKg = BigDecimal("50")
 
         val latestPurchaseSupplier = purchases
@@ -216,32 +216,11 @@ object InventoryMetaPrefs {
                 ?.wholesalerName
             ?: ""
 
-        val defaultCategory = when {
-            product.feedName.contains("Cake", ignoreCase = true) ||
-                product.feedName.contains("Khal", ignoreCase = true) ||
-                product.feedName.contains("Mustard", ignoreCase = true) ||
-                product.feedName.contains("Binola", ignoreCase = true) -> "Oil cakes (khal)"
-            product.feedName.contains("Makka", ignoreCase = true) ||
-                product.feedName.contains("Bajra", ignoreCase = true) ||
-                product.feedName.contains("Jau", ignoreCase = true) ||
-                product.feedName.contains("Churi", ignoreCase = true) ||
-                product.feedName.contains("Bran", ignoreCase = true) ||
-                product.feedName.contains("Chokar", ignoreCase = true) ||
-                product.feedName.contains("Wheat", ignoreCase = true) -> "Grain & churi"
-            product.feedName.contains("Mineral", ignoreCase = true) ||
-                product.feedName.contains("Calcium", ignoreCase = true) ||
-                product.feedName.contains("Salt", ignoreCase = true) ||
-                product.feedName.contains("Namak", ignoreCase = true) -> "Minerals & supplements"
-            else -> "Feed"
-        }
+        val defaultCategory = if (product.isLooseOnly) "Loose" else "General"
 
         val hindiName = prefs.getString("${product.id}_hindiName", "") ?: ""
         val rawCategory = prefs.getString("${product.id}_category", defaultCategory) ?: defaultCategory
-        val category = when (rawCategory) {
-            "Grain" -> "Grain & churi"
-            "Mineral" -> "Minerals & supplements"
-            else -> rawCategory
-        }
+        val category = rawCategory.ifBlank { defaultCategory }
         val reorderBags = prefs.getInt("${product.id}_reorderBags", defaultReorderBags).coerceAtLeast(1)
         val reorderLooseKgStr = prefs.getString("${product.id}_reorderLooseKg", defaultReorderKg.toPlainString())
         val reorderLooseKg = reorderLooseKgStr?.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO } ?: defaultReorderKg
@@ -263,7 +242,7 @@ object InventoryMetaPrefs {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putString("${productId}_hindiName", meta.hindiName.trim())
-            .putString("${productId}_category", meta.category.trim().ifBlank { "Feed" })
+            .putString("${productId}_category", meta.category.trim().ifBlank { "General" })
             .putInt("${productId}_reorderBags", meta.reorderBags.coerceAtLeast(1))
             .putString("${productId}_reorderLooseKg", meta.reorderLooseKg.toPlainString())
             .putString("${productId}_supplier", meta.supplierName.trim())
@@ -382,10 +361,10 @@ fun formatProductStockShort(product: Product, isHindi: Boolean = false): String 
     } else {
         val bagsStr = formatProductBagsCount(product)
         if (isHindi) {
-            "$bagsStr बोरी"
+            "$bagsStr यूनिट"
         } else {
             val isSingle = bagsStr == "1"
-            "$bagsStr ${if (isSingle) "bag" else "bags"}"
+            "$bagsStr ${if (isSingle) "unit" else "units"}"
         }
     }
 }
@@ -416,9 +395,9 @@ internal fun formatProductCardSubtitle(
         }
     } else {
         if (isHindi) {
-            "बोरी · रीऑर्डर ${meta.reorderBags} बोरी पर"
+            "पैकेट · रीऑर्डर ${meta.reorderBags} पर"
         } else {
-            "Bagged · reorder at ${meta.reorderBags}"
+            "Pack · reorder at ${meta.reorderBags}"
         }
     }
 }

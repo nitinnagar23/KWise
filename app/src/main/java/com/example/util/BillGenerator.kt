@@ -287,7 +287,7 @@ object BillGenerator {
                 val loc = listOf(father, bill.customerVillage).filter { it.isNotBlank() }.joinToString(" · ")
                 if (loc.isNotBlank()) sb.appendLine("📍 $loc")
             } else if (bill.customerVillage.isNotBlank()) {
-                sb.appendLine("📍 *Village:* ${bill.customerVillage}")
+                sb.appendLine("📍 *Area:* ${bill.customerVillage}")
             }
             if (bill.customerPhone.isNotBlank()) {
                 sb.appendLine("📞 *Phone:* ${bill.customerPhone}")

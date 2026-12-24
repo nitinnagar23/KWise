@@ -202,7 +202,7 @@ class SettingsExtraPrefsStore(context: Context) {
     }
 
     var shopType: String
-        get() = prefs.getString("shop_type", "Feed & grain") ?: "Feed & grain"
+        get() = prefs.getString("shop_type", "General store") ?: "General store"
         set(value) = prefs.edit().putString("shop_type", value).apply()
 
     var villageCity: String
@@ -247,7 +247,7 @@ class SettingsExtraPrefsStore(context: Context) {
         set(value) = prefs.edit().putString("gst_state", value).apply()
 
     var defaultHsn: String
-        get() = prefs.getString("default_hsn", "2309") ?: "2309"
+        get() = prefs.getString("default_hsn", "") ?: ""
         set(value) = prefs.edit().putString("default_hsn", value).apply()
 
     var gstRegistrationType: String
@@ -608,9 +608,9 @@ fun StoreProfileSubScreen(
     }
 
     val shopTypes = listOf(
-        "Kirana / Grocery" to tr("Kirana / Grocery", "किराना / ग्रोसरी"),
-        "Feed & grain" to tr("Feed & grain", "खल-चारा और अनाज"),
         "General store" to tr("General store", "जनरल स्टोर"),
+        "Retail / Grocery" to tr("Retail / Grocery", "रिटेल / किराना"),
+        "Wholesale" to tr("Wholesale", "थोक व्यापार"),
         "Other" to tr("Other", "अन्य")
     )
 
@@ -903,9 +903,9 @@ fun StoreProfileSubScreen(
                 )
             }
 
-            // VILLAGE / CITY
+            // AREA / CITY
             Column {
-                FieldSectionLabel(text = tr("VILLAGE / CITY", "गाँव / शहर"))
+                FieldSectionLabel(text = tr("AREA / CITY", "क्षेत्र / शहर"))
                 OutlinedTextField(
                     value = villageCity,
                     onValueChange = { villageCity = it },
@@ -1353,6 +1353,7 @@ fun UpiAndGstSubScreen(
                                     OutlinedTextField(
                                         value = defaultHsn,
                                         onValueChange = { defaultHsn = it.filter { ch -> ch.isDigit() }.take(8) },
+                                        placeholder = { Text(tr("e.g. Enter HSN", "जैसे HSN कोड लिखें"), color = KwTextMuted) },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         shape = RoundedCornerShape(12.dp),
@@ -4001,7 +4002,7 @@ fun BillAndPdfSubScreen(
                         HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 16.dp))
                         BillElementToggleRow(
                             title = tr("Store address & phone numbers", "दुकान का पता और फ़ोन नंबर"),
-                            subtitle = tr("Village/city address and primary/alternate mobile numbers", "पता और मुख्य/वैकल्पिक मोबाइल नंबर"),
+                            subtitle = tr("Area/city address and primary/alternate mobile numbers", "पता और मुख्य/वैकल्पिक मोबाइल नंबर"),
                             checked = showShopAddressPhone,
                             onCheckedChange = { showShopAddressPhone = it },
                             testTag = "bill_toggle_address_phone"
@@ -4024,8 +4025,8 @@ fun BillAndPdfSubScreen(
                         )
                         HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 16.dp))
                         BillElementToggleRow(
-                            title = tr("Customer village & phone", "ग्राहक का गाँव और फ़ोन"),
-                            subtitle = tr("Customer name, village/city and phone number", "ग्राहक का नाम, गाँव/शहर और मोबाइल नंबर"),
+                            title = tr("Customer area & phone", "ग्राहक का क्षेत्र और फ़ोन"),
+                            subtitle = tr("Customer name, area/city and phone number", "ग्राहक का नाम, क्षेत्र/शहर और मोबाइल नंबर"),
                             checked = showCustomerDetails,
                             onCheckedChange = { showCustomerDetails = it },
                             testTag = "bill_toggle_customer_details"
@@ -4050,8 +4051,8 @@ fun BillAndPdfSubScreen(
                         )
                         HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 16.dp))
                         BillElementToggleRow(
-                            title = tr("Bag & loose weight breakdown", "बोरी और खुले वज़न का विवरण"),
-                            subtitle = tr("Show bag count × bag kg + loose kg on each line", "बोरी संख्या × वज़न और खुला वज़न अलग-अलग दिखाएं"),
+                            title = tr("Pack & loose quantity breakdown", "पैकेट और खुले मात्रा का विवरण"),
+                            subtitle = tr("Show pack count × unit size + loose qty on each line", "पैकेट संख्या × मात्रा और खुली मात्रा अलग-अलग दिखाएं"),
                             checked = showWeightBreakdown,
                             onCheckedChange = { showWeightBreakdown = it },
                             testTag = "bill_toggle_weight_breakdown"
@@ -4059,7 +4060,7 @@ fun BillAndPdfSubScreen(
                         HorizontalDivider(color = KwBorder, modifier = Modifier.padding(horizontal = 16.dp))
                         BillElementToggleRow(
                             title = tr("Item rate & discount", "आइटम दर और छूट (Discount)"),
-                            subtitle = tr("Show per-bag/per-kg rate and line-level discounts", "प्रति बोरी/किलो दर और छूट दिखाएं"),
+                            subtitle = tr("Show per-pack/per-unit rate and line-level discounts", "प्रति पैकेट/यूनिट दर और छूट दिखाएं"),
                             checked = showRateDiscount,
                             onCheckedChange = { showRateDiscount = it },
                             testTag = "bill_toggle_rate_discount"

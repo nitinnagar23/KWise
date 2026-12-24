@@ -1621,7 +1621,7 @@ fun SupplierStatementScreen(
                     val itemsDesc = inv.getItems().joinToString(", ") { item ->
                         if (item.bags > 0) "${item.feedName} × ${item.bags} bags"
                         else "${item.feedName} × ${CurrencyUtils.formatWeight(item.totalKg)} kg"
-                    }.ifBlank { "Cattle Feed" }
+                    }.ifBlank { "Item" }
                     val charges = inv.ladhan.add(inv.utaar).add(inv.gaadiKiraya)
                     val chargesSuffix = if (charges > BigDecimal.ZERO) {
                         " (incl. charges ${CurrencyUtils.formatInr(charges)})"

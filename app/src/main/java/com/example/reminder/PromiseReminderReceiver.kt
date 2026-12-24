@@ -123,7 +123,7 @@ class PromiseReminderReceiver : BroadcastReceiver() {
                 val body = when {
                     isPreReminder -> "Upcoming promised payment tomorrow. Outstanding: $formattedDue"
                     isOverdue -> "Promised payment is overdue. Outstanding: $formattedDue"
-                    else -> "Promised payment for cattle feed. Outstanding: $formattedDue"
+                    else -> "Promised payment due today. Outstanding: $formattedDue"
                 }
 
                 val builder = NotificationCompat.Builder(context, CHANNEL_ID)

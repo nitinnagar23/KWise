@@ -31,7 +31,7 @@
     <!-- Billing -->
     <string name="select_customer">Select Customer</string>
     <string name="walk_in_customer">Walk-in Customer</string>
-    <string name="select_feed_items">Select Feed &amp; Commodities</string>
+    <string name="select_feed_items">Select Items</string>
     <string name="credit_limit_warning">Credit Limit Exceeded!</string>
     <string name="voice_input">Voice Bill Input</string>
     <string name="amount_due">Amount Due</string>

@@ -173,6 +173,8 @@ fun GstReportScreen(
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val extraPrefs = remember(context) { com.example.ui.settings.SettingsExtraPrefsStore(context) }
+    val defaultHsn = extraPrefs.defaultHsn.trim()
     val exportController = rememberReportExportController()
 
     var selectedPeriod by remember { mutableStateOf(ExtraReportPeriod.THIS_MONTH) }
@@ -205,9 +207,9 @@ fun GstReportScreen(
         )
     }
 
-    // Partition sales into 5% HSN 2309 (branded/bagged feed) vs Nil rated (loose/unbranded)
+    // Partition sales into Taxable vs Exempt / Nil rated
     val (taxable2309, nilRatedAmount) = remember(effectiveSales, productsMap) {
-        var hsn2309 = BigDecimal.ZERO
+        var taxable = BigDecimal.ZERO
         var nilRated = BigDecimal.ZERO
         effectiveSales.forEach { sale ->
             val rev = sale.totalSalePrice.max(BigDecimal.ZERO)
@@ -215,17 +217,17 @@ fun GstReportScreen(
             if (ReportExportBuilders.isNilRatedFeedProduct(prod)) {
                 nilRated = nilRated.add(rev)
             } else {
-                hsn2309 = hsn2309.add(rev)
+                taxable = taxable.add(rev)
             }
         }
-        hsn2309.setScale(0, RoundingMode.HALF_UP) to nilRated.setScale(0, RoundingMode.HALF_UP)
+        taxable.setScale(0, RoundingMode.HALF_UP) to nilRated.setScale(0, RoundingMode.HALF_UP)
     }
 
     val totalTaxableSales = remember(taxable2309, nilRatedAmount) {
         taxable2309.add(nilRatedAmount)
     }
 
-    // 5% GST on HSN 2309 (2.5% CGST + 2.5% SGST)
+    // 5% GST on taxable items (2.5% CGST + 2.5% SGST)
     val cgstCollected = remember(taxable2309) {
         taxable2309.multiply(BigDecimal("0.025")).setScale(0, RoundingMode.HALF_UP)
     }
@@ -266,7 +268,8 @@ fun GstReportScreen(
                                 periodDateRangeText = activePeriodText,
                                 filteredSales = effectiveSales,
                                 filteredPurchases = effectivePurchases,
-                                productsMap = productsMap
+                                productsMap = productsMap,
+                                defaultHsn = defaultHsn
                             )
                         )
                     }
@@ -283,7 +286,8 @@ fun GstReportScreen(
                                 periodDateRangeText = activePeriodText,
                                 filteredSales = effectiveSales,
                                 filteredPurchases = effectivePurchases,
-                                productsMap = productsMap
+                                productsMap = productsMap,
+                                defaultHsn = defaultHsn
                             )
                         )
                     }
@@ -601,20 +605,20 @@ fun GstReportScreen(
 
                         HorizontalDivider(color = FlatDarkBorder)
 
-                        // Row 1: 2309 · 5%
+                        // Row 1: Taxable items
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1.45f)) {
                                 Text(
-                                    text = "2309 · 5%",
+                                    text = "${defaultHsn.ifBlank { tr("Taxable", "कर-योग्य") }} · 5%",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = FlatTextPrimary
                                 )
                                 Text(
-                                    text = "Pashu aahar, khali, chokar",
+                                    text = tr("Taxable goods", "कर-योग्य सामान"),
                                     fontSize = 11.5.sp,
                                     color = FlatTextSecondary
                                 )
@@ -654,13 +658,13 @@ fun GstReportScreen(
                         ) {
                             Column(modifier = Modifier.weight(1.45f)) {
                                 Text(
-                                    text = "Nil rated",
+                                    text = tr("Exempt / Nil rated", "कर-मुक्त / Nil rated"),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = FlatTextPrimary
                                 )
                                 Text(
-                                    text = "Gud, salt, unbranded grain",
+                                    text = tr("Loose or exempt items", "खुले या कर-मुक्त आइटम"),
                                     fontSize = 11.5.sp,
                                     color = FlatTextSecondary
                                 )
@@ -743,8 +747,8 @@ fun GstReportScreen(
                 ) {
                     Text(
                         text = tr(
-                            "Most cattle feed is Nil or 5% GST. Share this summary with your CA before filing.",
-                            "अधिकांश पशु आहार पर Nil या 5% GST लगता है। रिटर्न भरने से पहले यह सारांश अपने CA के साथ साझा करें।"
+                            "Tax rates vary by item category. Verify HSN and GST rates with your CA before filing.",
+                            "आइटम के अनुसार कर दरें अलग हो सकती हैं। रिटर्न भरने से पहले अपने CA से HSN और GST दरों की जांच करें।"
                         ),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,

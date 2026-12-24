@@ -289,7 +289,7 @@ fun QuickAddCustomerDialog(
     val dupBannerText = if (isDark) Color(0xFFF5BE4F) else Color(0xFFB45309)
 
     var name by remember { mutableStateOf("") }
-    var relationPrefix by remember { mutableStateOf("S/o") }
+    var relationPrefix by remember { mutableStateOf("C/o") }
     var fatherName by remember { mutableStateOf("") }
     val phoneEntries = remember {
         mutableStateListOf(TaggedMobileNumber(number = "", tag = "Self"))
@@ -316,8 +316,8 @@ fun QuickAddCustomerDialog(
         }
     }
 
-    val availableTags = listOf("Self", "Father", "Home", "Work", "WhatsApp", "Other")
-    val nextTagSuggestions = listOf("Father", "Home", "Work", "Other")
+    val availableTags = listOf("Self", "Family", "Home", "Work", "WhatsApp", "Other")
+    val nextTagSuggestions = listOf("Family", "Home", "Work", "Other")
 
     val existingCustomersFlow = remember {
         try {
@@ -393,7 +393,7 @@ fun QuickAddCustomerDialog(
             val first = similarCustomers.first()
             val firstIdentity = buildString {
                 append(first.name.trim())
-                if (first.fatherName.isNotBlank()) append(" s/o ${first.fatherName.trim()}")
+                if (first.fatherName.isNotBlank()) append(" c/o ${first.fatherName.trim()}")
                 if (first.village.isNotBlank()) append(", ${first.village.trim()}")
             }
             val count = similarCustomers.size
@@ -402,7 +402,7 @@ fun QuickAddCustomerDialog(
             } else {
                 "$count similar customers: $firstIdentity +${count - 1} more"
             }
-            if (fatherName.isBlank()) "$base · Add father's name?" else base
+            if (fatherName.isBlank()) "$base · Add C/o / ref?" else base
         }
     }
 
@@ -521,8 +521,9 @@ fun QuickAddCustomerDialog(
                         ) {
                             val quickGuardianLabel = when (relationPrefix) {
                                 "W/o" -> tr("Husband's name", "पति का नाम")
-                                "C/o" -> tr("Care of (C/o)", "केयर ऑफ (C/o)")
-                                else -> tr("Father's name", "पिता का नाम")
+                                "S/o" -> tr("Father's name", "पिता का नाम")
+                                "D/o" -> tr("Parent's name", "अभिभावक का नाम")
+                                else -> tr("Care of / Reference (C/o)", "केयर ऑफ / संदर्भ (C/o)")
                             }
                             Text(
                                 text = quickGuardianLabel,
@@ -716,8 +717,8 @@ fun QuickAddCustomerDialog(
 
                         Text(
                             text = tr(
-                                "+ Add another number (Father, Home, Work...)",
-                                "+ एक और नंबर जोड़ें (पिता, घर, काम...)"
+                                "+ Add another number (Family, Home, Work...)",
+                                "+ एक और नंबर जोड़ें (परिवार, घर, काम...)"
                             ),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -733,10 +734,10 @@ fun QuickAddCustomerDialog(
                         )
                     }
 
-                    // 3. VILLAGE / AREA (+ Saved chips + Similar customer duplicate check)
+                    // 3. AREA (+ Saved chips + Similar customer duplicate check)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = tr("Village / area", "गाँव / क्षेत्र"),
+                            text = tr("Area", "क्षेत्र"),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = FlatTextSecondary
@@ -746,7 +747,7 @@ fun QuickAddCustomerDialog(
                             onValueChange = { village = it },
                             placeholder = {
                                 Text(
-                                    tr("Enter or select saved village", "गाँव / क्षेत्र का नाम लिखें"),
+                                    tr("Enter or select saved area", "क्षेत्र का नाम लिखें या चुनें"),
                                     color = FlatTextMuted,
                                     fontSize = 14.sp,
                                     maxLines = 1,
@@ -757,7 +758,7 @@ fun QuickAddCustomerDialog(
                                 if (village.isNotEmpty()) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = tr("Clear village", "गाँव साफ़ करें"),
+                                        contentDescription = tr("Clear area", "क्षेत्र साफ़ करें"),
                                         tint = FlatTextSecondary,
                                         modifier = Modifier
                                             .size(18.dp)

@@ -1663,8 +1663,8 @@ private fun CalculatorBudgetResultCard(
                     } else if (row.bagOnly) {
                         Text(
                             text = tr(
-                                "Sold by the bag · ${CurrencyUtils.formatInr(row.bagRate, false)} / bag",
-                                "केवल बोरी में · ${CurrencyUtils.formatInr(row.bagRate, false)} / बोरी"
+                                "Sold by the pack · ${CurrencyUtils.formatInr(row.bagRate, false)} / pack",
+                                "केवल पैकेट में · ${CurrencyUtils.formatInr(row.bagRate, false)} / पैकेट"
                             ),
                             style = TextStyle(
                                 fontSize = 12.5.sp,
@@ -1783,7 +1783,7 @@ private fun CalculatorBudgetResultCard(
                         errorText = null
                     )
                     BudgetSplitMode.WEIGHT -> InputSpec(
-                        label = if (row.bagOnly) tr("Bags", "बोरी") else tr("Weight (kg)", "वजन (kg)"),
+                        label = if (row.bagOnly) tr("Packs", "पैकेट") else tr("Weight (kg)", "वजन (kg)"),
                         value = lineState.weightInputStr,
                         placeholder = if (showAutoHint) {
                             if (row.bagOnly) row.allocatedBags.toString()

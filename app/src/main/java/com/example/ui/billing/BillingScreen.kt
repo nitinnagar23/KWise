@@ -1050,7 +1050,7 @@ fun BillingScreen(
                                                 modifier = Modifier.size(20.dp)
                                             )
                                             Text(
-                                                text = tr("Search name, father, village, phone…", "नाम, पिता, गांव, फ़ोन खोजें…"),
+                                                text = tr("Search name, C/o, area, phone…", "नाम, C/o, क्षेत्र, फ़ोन खोजें…"),
                                                 fontSize = 14.5.sp,
                                                 color = KwTextMuted,
                                                 maxLines = 1,

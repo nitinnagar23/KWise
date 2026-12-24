@@ -2105,7 +2105,7 @@ private fun CustomerDetailsExpandedCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = tr("Village / area", "गाँव / क्षेत्र"),
+                    text = tr("Area", "क्षेत्र"),
                     fontSize = 12.sp,
                     color = KwTextSecondary
                 )

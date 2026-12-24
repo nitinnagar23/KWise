@@ -760,8 +760,8 @@ private fun FriendlyEmptyRegisterIllustration(
             )
             Text(
                 text = tr(
-                    "Tap 'New Bill' above to record your first cattle feed or grain sale in seconds.",
-                    "अपनी पहली पशु आहार या अनाज बिक्री दर्ज करने के लिए ऊपर 'नया बिल' पर टैप करें।"
+                    "Tap 'New Bill' above to record your first sale in seconds.",
+                    "अपनी पहली बिक्री दर्ज करने के लिए ऊपर 'नया बिल' पर टैप करें।"
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = FlatTextSecondary,

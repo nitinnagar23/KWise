@@ -1421,7 +1421,7 @@ object ReportsDataEngine {
             CustomerListReportRow(
                 customer = c,
                 initials = computeInitials(c.name),
-                subtitleLine = formatCustomerSubtitle(c).ifBlank { "No village" },
+                subtitleLine = formatCustomerSubtitle(c).ifBlank { "No area" },
                 fullPhone = primaryPhone,
                 maskedPhone = maskPhoneForSharedListPdf(primaryPhone),
                 balanceDue = c.totalUdhari
@@ -1509,7 +1509,7 @@ object ReportsDataEngine {
             val isBagged = !prod.isLooseOnly && prod.kgPerBag > BigDecimal.ONE
             val stockKg = prod.currentStockKg.max(BigDecimal.ZERO)
             val packLabel = if (isBagged) {
-                "Bagged · ${CurrencyUtils.formatWeight(prod.kgPerBag)} kg"
+                "Pack · ${CurrencyUtils.formatWeight(prod.kgPerBag)} kg"
             } else {
                 "Loose"
             }

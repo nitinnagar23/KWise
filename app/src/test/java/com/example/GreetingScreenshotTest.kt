@@ -29,7 +29,7 @@ class GreetingScreenshotTest {
     composeTestRule.setContent {
       MyApplicationTheme {
         Box(modifier = Modifier.padding(16.dp)) {
-          Text("KhataWise - Cattle Feed Ledger")
+          Text("KhataWise - Shop Ledger")
         }
       }
     }

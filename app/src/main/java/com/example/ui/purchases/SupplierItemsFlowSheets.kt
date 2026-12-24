@@ -232,7 +232,7 @@ internal fun formatProductStockMeta(product: Product): String {
     } else {
         val bags = product.currentStockKg.divide(product.safeKgPerBag, 0, RoundingMode.FLOOR).toInt()
         val packKg = CurrencyUtils.formatWeight(product.kgPerBag)
-        "Bagged · $packKg kg · Stock ${SuppliersLogic.formatCountPlural(bags, "bag", "bags")}"
+        "Pack · $packKg kg · Stock ${SuppliersLogic.formatCountPlural(bags, "pack", "packs")}"
     }
 }
 
@@ -241,7 +241,7 @@ internal fun formatProductCompactMeta(product: Product): String {
         "Loose · Stock ${CurrencyUtils.formatWeight(product.currentStockKg)} kg"
     } else {
         val bags = product.currentStockKg.divide(product.safeKgPerBag, 0, RoundingMode.FLOOR).toInt()
-        "Bagged · Stock ${SuppliersLogic.formatCountPlural(bags, "bag", "bags")}"
+        "Pack · Stock ${SuppliersLogic.formatCountPlural(bags, "pack", "packs")}"
     }
 }
 
@@ -985,7 +985,7 @@ fun PurchaseNewItemScreen(
                     color = KwTextSecondary
                 )
                 KwSegmentedControl(
-                    options = listOf(tr("Bagged", "बोरा"), tr("Loose", "खुला")),
+                    options = listOf(tr("Pack / Unit", "पैकेट / यूनिट"), tr("Loose", "खुला")),
                     selectedIndex = if (isBagged) 0 else 1,
                     onSelect = { idx -> isBagged = (idx == 0) }
                 )

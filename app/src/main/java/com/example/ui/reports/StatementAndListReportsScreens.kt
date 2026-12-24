@@ -799,7 +799,7 @@ fun CustomerListReportScreen(
             item {
                 ReportScreenHeader(
                     title = tr("Customer list", "ग्राहक सूची"),
-                    subtitle = tr("Name, father, village, phone, balance", "नाम, पिता, गाँव, फ़ोन, बकाया"),
+                    subtitle = tr("Name, C/o, area, phone, balance", "नाम, C/o, क्षेत्र, फ़ोन, बकाया"),
                     onBack = onBack,
                     backTag = "customer_list_back_btn"
                 )
@@ -991,7 +991,7 @@ fun SupplierListReportScreen(
             item {
                 ReportScreenHeader(
                     title = tr("Supplier list", "सप्लायर सूची"),
-                    subtitle = tr("Name, village, phone, amount owed", "नाम, गाँव, फ़ोन, बकाया राशि"),
+                    subtitle = tr("Name, area, phone, amount owed", "नाम, क्षेत्र, फ़ोन, बकाया राशि"),
                     onBack = onBack,
                     backTag = "supplier_list_back_btn"
                 )

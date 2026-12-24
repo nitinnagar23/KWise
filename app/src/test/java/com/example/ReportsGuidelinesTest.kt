@@ -399,7 +399,7 @@ class ReportsGuidelinesTest {
         // Out first, then Low
         assertEquals("Out", all.rows[0].statusWord)
         assertEquals("Low", all.rows[1].statusWord)
-        assertTrue(all.rows[1].packAndMinLine.contains("Bagged · 50 kg · Min 8"))
+        assertTrue(all.rows[1].packAndMinLine.contains("Pack · 50 kg · Min 8"))
 
         val outOnly = ReportsDataEngine.buildLowStockReport(listOf(pOut, pLow, pOk), metas, LowStockFilter.OUT)
         assertEquals(1, outOnly.rows.size)

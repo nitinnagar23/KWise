@@ -290,38 +290,38 @@ class SuppliersFeatureTest {
 
     @Test
     fun itemPicker_matchesEnglishAndHindi_andPrioritizesSupplierItemsFirst() {
-        val p1 = Product(id = "1", feedName = "Chokar", kgPerBag = BigDecimal("50"))
-        val p2 = Product(id = "2", feedName = "बाजरा दाना", kgPerBag = BigDecimal("50"))
-        val p3 = Product(id = "3", feedName = "Mustard Khal", kgPerBag = BigDecimal("50"))
-        val p4 = Product(id = "4", feedName = "Deleted Feed", isDeleted = true)
+        val p1 = Product(id = "1", feedName = "Item Alpha", kgPerBag = BigDecimal("50"))
+        val p2 = Product(id = "2", feedName = "नमूना आइटम", kgPerBag = BigDecimal("50"))
+        val p3 = Product(id = "3", feedName = "Item Beta", kgPerBag = BigDecimal("50"))
+        val p4 = Product(id = "4", feedName = "Deleted Item", isDeleted = true)
 
         val defaultOrder = SuppliersLogic.filterAndSortItemsForPicker(
             products = listOf(p1, p2, p3, p4),
-            suppliedItemNames = listOf("Mustard Khal"),
+            suppliedItemNames = listOf("Item Beta"),
             query = ""
         )
         assertEquals(3, defaultOrder.size)
-        assertEquals("Mustard Khal", defaultOrder.first().feedName)
+        assertEquals("Item Beta", defaultOrder.first().feedName)
 
-        // English transliteration query matches Hindi item
-        val bajraMatches = SuppliersLogic.filterAndSortItemsForPicker(
+        // Direct English query matches English item
+        val alphaMatches = SuppliersLogic.filterAndSortItemsForPicker(
             products = listOf(p1, p2, p3),
             suppliedItemNames = emptyList(),
-            query = "bajra"
+            query = "alpha"
         )
-        assertEquals(listOf("बाजरा दाना"), bajraMatches.map { it.feedName })
+        assertEquals(listOf("Item Alpha"), alphaMatches.map { it.feedName })
 
-        // Hindi query matches English item
-        val sarsonMatches = SuppliersLogic.filterAndSortItemsForPicker(
+        // Direct Hindi query matches Hindi item
+        val hindiMatches = SuppliersLogic.filterAndSortItemsForPicker(
             products = listOf(p1, p2, p3),
             suppliedItemNames = emptyList(),
-            query = "सरसों"
+            query = "नमूना"
         )
-        assertEquals(listOf("Mustard Khal"), sarsonMatches.map { it.feedName })
+        assertEquals(listOf("नमूना आइटम"), hindiMatches.map { it.feedName })
 
         // Duplicate name warning (case-insensitive & trimmed)
-        assertTrue(SuppliersLogic.hasDuplicateProductName(listOf(p1, p2, p3, p4), "  chokar "))
-        assertFalse(SuppliersLogic.hasDuplicateProductName(listOf(p1, p2, p3, p4), "Deleted Feed"))
+        assertTrue(SuppliersLogic.hasDuplicateProductName(listOf(p1, p2, p3, p4), "  item alpha "))
+        assertFalse(SuppliersLogic.hasDuplicateProductName(listOf(p1, p2, p3, p4), "Deleted Item"))
     }
 
     @Test

@@ -537,8 +537,8 @@ internal fun ContactsDirectoryContent(
                 ContactsEmptyState(
                     title = tr("No matching contacts", "कोई मिलता-जुलता संपर्क नहीं मिला"),
                     subtitle = tr(
-                        "Try a different name, father's name, village, or phone number.",
-                        "कोई अन्य नाम, पिता का नाम, गाँव या मोबाइल नंबर खोजें।"
+                        "Try a different name, care of / ref, area, or phone number.",
+                        "कोई अन्य नाम, संबंध/संदर्भ, क्षेत्र या मोबाइल नंबर खोजें।"
                     ),
                     actionLabel = tr("Clear filters", "फ़िल्टर हटाएं"),
                     onAction = {
@@ -678,8 +678,8 @@ private fun ContactsSearchField(
                 if (query.isEmpty()) {
                     Text(
                         text = tr(
-                            "Search name, father, village, phone...",
-                            "नाम, पिता, गाँव या मोबाइल खोजें..."
+                            "Search name, C/o, area, phone...",
+                            "नाम, C/o, क्षेत्र या मोबाइल खोजें..."
                         ),
                         fontSize = 14.5.sp,
                         color = KwTextMuted,
@@ -983,14 +983,14 @@ private fun ContactsSortBottomSheet(
                 val labelText = when (option) {
                     ContactsSortOption.NAME_AZ -> tr("Name A–Z", "नाम A–Z")
                     ContactsSortOption.NAME_ZA -> tr("Name Z–A", "नाम Z–A")
-                    ContactsSortOption.VILLAGE -> tr("Village", "गाँव")
-                    ContactsSortOption.FATHER_NAME -> tr("Father's name", "पिता का नाम")
+                    ContactsSortOption.VILLAGE -> tr("Area", "क्षेत्र")
+                    ContactsSortOption.FATHER_NAME -> tr("Care of / Ref", "संबंध / संदर्भ")
                     ContactsSortOption.RECENTLY_ADDED -> tr("Recently added", "हाल ही में जोड़े गए")
                     ContactsSortOption.RECENTLY_BILLED -> tr("Recently billed", "हाल ही में बिल किए गए")
                 }
                 val subText = when (option) {
                     ContactsSortOption.NAME_AZ -> tr("Default", "डिफ़ॉल्ट")
-                    ContactsSortOption.VILLAGE -> tr("Grouped by village", "गाँव के अनुसार समूहित")
+                    ContactsSortOption.VILLAGE -> tr("Grouped by area", "क्षेत्र के अनुसार समूहित")
                     else -> null
                 }
 

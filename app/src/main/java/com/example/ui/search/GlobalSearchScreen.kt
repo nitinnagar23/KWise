@@ -763,8 +763,8 @@ fun GlobalSearchScreen(
                         )
                         Text(
                             text = tr(
-                                "Name, village or phone · bill number · item name · supplier · staff name",
-                                "नाम, गाँव या फ़ोन · बिल नंबर · आइटम का नाम · सप्लायर · स्टाफ का नाम"
+                                "Name, area or phone · bill number · item name · supplier · staff name",
+                                "नाम, क्षेत्र या फ़ोन · बिल नंबर · आइटम का नाम · सप्लायर · स्टाफ का नाम"
                             ),
                             fontSize = 13.sp,
                             color = kw(0xFF4B5563),

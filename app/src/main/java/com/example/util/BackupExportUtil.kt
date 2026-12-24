@@ -88,7 +88,8 @@ object BackupExportUtil {
         sales: List<SaleEntry>,
         purchases: List<PurchaseInvoice>,
         products: Map<String, Product>,
-        customers: Map<String, Customer>
+        customers: Map<String, Customer>,
+        defaultHsn: String = ""
     ) {
         val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
         val fileStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
@@ -107,7 +108,7 @@ object BackupExportUtil {
         sb.appendLine("Generated On,\"${dateFormat.format(Date())}\"")
         sb.appendLine()
 
-        sb.appendLine("Date,Bill ID,Customer Name,Village,Product,HSN/Category,Net Weight (kg),Returned Weight (kg),Selling Rate/kg (INR),Cost Rate/kg (INR),Taxable Sale Value (INR),COGS (INR),Gross Profit (INR),Paid Amount (INR),Udhari Due (INR),Bill Status")
+        sb.appendLine("Date,Bill ID,Customer Name,Area,Product,HSN/Category,Net Weight (kg),Returned Weight (kg),Selling Rate/kg (INR),Cost Rate/kg (INR),Taxable Sale Value (INR),COGS (INR),Gross Profit (INR),Paid Amount (INR),Udhari Due (INR),Bill Status")
 
         activeSales.sortedByDescending { it.date }.forEach { sale ->
             val netKg = sale.quantityKg.max(BigDecimal.ZERO)
@@ -123,9 +124,10 @@ object BackupExportUtil {
             val prod = products[sale.productId]
             val custName = sanitizeCsvCell(cust?.name ?: "Walk-in")
             val village = sanitizeCsvCell(cust?.village ?: "")
-            val prodName = sanitizeCsvCell(prod?.feedName ?: "Cattle Feed")
+            val prodName = sanitizeCsvCell(prod?.feedName ?: "Item")
             val billIdLabel = sanitizeCsvCell(sale.billNumber.ifBlank { sale.id.take(8).uppercase() })
             val statusLabel = sanitizeCsvCell(sale.billStatus)
+            val hsnLabel = if (defaultHsn.isNotBlank()) "${sanitizeCsvCell(defaultHsn)} (Taxable goods)" else "Taxable goods"
 
             sb.appendLine(
                 "\"${dateFormat.format(Date(sale.date))}\"," +
@@ -133,7 +135,7 @@ object BackupExportUtil {
                     "\"$custName\"," +
                     "\"$village\"," +
                     "\"$prodName\"," +
-                    "\"2309 (Cattle Feed)\"," +
+                    "\"$hsnLabel\"," +
                     "${netKg.toPlainString()}," +
                     "${sale.returnedKg.toPlainString()}," +
                     "${sale.pricePerKgAtSale.toPlainString()}," +
@@ -182,7 +184,8 @@ object BackupExportUtil {
         sales: List<SaleEntry>,
         purchases: List<PurchaseInvoice>,
         products: Map<String, Product>,
-        customers: Map<String, Customer>
+        customers: Map<String, Customer>,
+        defaultHsn: String = ""
     ) {
         val fileStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
         val file = File(ensureExportDir(context), "KhataWise_GST_Report_$fileStamp.pdf")
@@ -248,7 +251,8 @@ object BackupExportUtil {
             canvas.drawText("$shopName — GST & Profit Statement", 32f, y, titlePaint)
             y += 20f
             val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-            canvas.drawText("Period: $periodLabel   |   Generated: $dateStr   |   HSN: 2309 (Cattle Feed)", 32f, y, bodyPaint)
+            val hsnText = if (defaultHsn.isNotBlank()) "HSN: $defaultHsn" else "HSN: Not set"
+            canvas.drawText("Period: $periodLabel   |   Generated: $dateStr   |   $hsnText", 32f, y, bodyPaint)
             y += 14f
             canvas.drawLine(32f, y, 563f, y, linePaint)
             y += 22f
@@ -285,7 +289,7 @@ object BackupExportUtil {
                 val cogs = sale.costPerKgAtSale.multiply(netKg).setScale(CurrencyUtils.MONEY_SCALE, CurrencyUtils.ROUNDING)
                 val margin = rev.subtract(cogs)
                 val custName = (customers[sale.customerId]?.name ?: "Walk-in").take(16)
-                val prodName = (products[sale.productId]?.feedName ?: "Feed").take(18)
+                val prodName = (products[sale.productId]?.feedName ?: "Item").take(18)
 
                 canvas.drawText(shortDate.format(Date(sale.date)), 32f, y, bodyPaint)
                 canvas.drawText(custName, 110f, y, bodyPaint)

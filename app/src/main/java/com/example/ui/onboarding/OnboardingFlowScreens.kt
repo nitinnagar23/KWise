@@ -139,7 +139,7 @@ object OnboardingPreferences {
     }
 
     fun getShopType(context: Context): String =
-        prefs(context).getString(KEY_SHOP_TYPE, "Feed & grain") ?: "Feed & grain"
+        prefs(context).getString(KEY_SHOP_TYPE, "General store") ?: "General store"
 
     fun getVillageOrCity(context: Context): String =
         prefs(context).getString(KEY_VILLAGE_CITY, "") ?: ""
@@ -227,7 +227,7 @@ fun FirstTimeSetupWizardScreen(
         )
     }
     var selectedShopType by remember(isFreshShopRegistration) {
-        mutableStateOf(if (isFreshShopRegistration) "Feed & grain" else OnboardingPreferences.getShopType(context))
+        mutableStateOf(if (isFreshShopRegistration) "General store" else OnboardingPreferences.getShopType(context))
     }
     var ownerName by remember(resolvedOwnerName) {
         mutableStateOf(resolvedOwnerName)
@@ -289,8 +289,8 @@ fun FirstTimeSetupWizardScreen(
     }
 
     val requiredFieldsMsg = tr(
-        "Please enter shop name, mobile number, and village/city.",
-        "कृपया दुकान का नाम, मोबाइल नंबर और गाँव/शहर दर्ज करें।"
+        "Please enter shop name, mobile number, and area/city.",
+        "कृपया दुकान का नाम, मोबाइल नंबर और क्षेत्र/शहर दर्ज करें।"
     )
     val invalidUpiMsg = tr(
         "Enter a valid UPI ID, like name@bank",
@@ -543,9 +543,9 @@ fun FirstTimeSetupWizardScreen(
                     // SHOP TYPE
                     SetupFieldLabel(label = tr("SHOP TYPE", "दुकान का प्रकार"), required = false)
                     val shopTypes = listOf(
-                        "Kirana / Grocery" to tr("Kirana / Grocery", "किराना / ग्रोसरी"),
-                        "Feed & grain" to tr("Feed & grain", "पशु आहार और अनाज"),
                         "General store" to tr("General store", "जनरल स्टोर"),
+                        "Retail / Grocery" to tr("Retail / Grocery", "रिटेल / किराना"),
+                        "Wholesale" to tr("Wholesale", "थोक व्यापार"),
                         "Other" to tr("Other", "अन्य")
                     )
                     FlowRow(
@@ -615,15 +615,15 @@ fun FirstTimeSetupWizardScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // VILLAGE / CITY *
-                    SetupFieldLabel(label = tr("VILLAGE / CITY", "गाँव / शहर"), required = true)
+                    // AREA / CITY *
+                    SetupFieldLabel(label = tr("AREA / CITY", "क्षेत्र / शहर"), required = true)
                     SetupInputBox(
                         value = villageOrCity,
                         onValueChange = {
                             villageOrCity = it
                             step1Error = null
                         },
-                        placeholder = tr("Enter village or city", "गाँव या शहर का नाम"),
+                        placeholder = tr("Enter area or city", "क्षेत्र या शहर का नाम"),
                         testTag = "onboarding_village_input"
                     )
 
@@ -1147,7 +1147,7 @@ fun FirstTimeSetupWizardScreen(
                         )
                         ReadyActionCard(
                             title = tr("Set today's rates", "आज का भाव सेट करें"),
-                            subtitle = tr("1 kg, 5 kg and per bag", "1 किग्रा, 5 किग्रा और प्रति बोरी"),
+                            subtitle = tr("Loose, standard and pack rates", "खुले, सामान्य और पैकेट के भाव"),
                             icon = Icons.Outlined.LocalOffer,
                             iconBg = kw(0xFFFEF3C7),
                             iconTint = kw(0xFF92400E),
@@ -1434,7 +1434,7 @@ private fun TourSlide1Illustration() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Cattle Feed 2 bags", fontSize = 13.5.sp, color = OnbSubtleText)
+                Text("Item A · 2 packs", fontSize = 13.5.sp, color = OnbSubtleText)
                 Text("₹2,700", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = OnbNavyText)
             }
             HorizontalDivider(
@@ -1445,7 +1445,7 @@ private fun TourSlide1Illustration() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Chana Churi 5 kg", fontSize = 13.5.sp, color = OnbSubtleText)
+                Text("Item B · 5 units", fontSize = 13.5.sp, color = OnbSubtleText)
                 Text("₹230", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = OnbNavyText)
             }
             HorizontalDivider(

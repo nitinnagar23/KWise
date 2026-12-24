@@ -737,8 +737,8 @@ fun VoiceBillFlowScreen(
                         )
 
                         val examples = listOf(
-                            "“Ek bori makka”" to "1 bag Maize",
-                            "“Do kilo bajra”" to "2 kg Bajra",
+                            "“Ek pack Item A”" to "1 pack Item A",
+                            "“Do unit Item B”" to "2 units Item B",
                             "“Customer 1 ko udhari mein”" to "Udhari to Customer 1"
                         )
                         examples.forEach { (phrase, meaning) ->
@@ -1078,7 +1078,7 @@ fun VoiceBillFlowScreen(
                             }
                         }
                     } else {
-                        // Ambiguous item card (e.g., "khal" · 1 bag -> Which khal?)
+                        // Ambiguous item card (multiple matching items -> ask user to pick)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = VoiceAmberCardBg,
@@ -1116,7 +1116,7 @@ fun VoiceBillFlowScreen(
                                             color = FlatTextPrimary
                                         )
                                         Text(
-                                            text = tr("Which khal?", "कौन सी खल?"),
+                                            text = tr("Which item?", "कौन सा आइटम?"),
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = VoiceAmber
@@ -1287,43 +1287,27 @@ private fun parseVoiceTranscript(
 
         val isBag = cLower.contains("bori") || cLower.contains("bag") || cLower.contains("katta") || cLower.contains("बोरी")
 
-        // Check if ambiguous "khal" without specifying mustard/binola
-        val mentionsKhal = cLower.contains("khal") || cLower.contains("cake") || cLower.contains("खल")
-        val specifiesKhalType = cLower.contains("mustard") || cLower.contains("sarson") || cLower.contains("binola") || cLower.contains("cotton")
-
-        if (mentionsKhal && !specifiesKhalType) {
-            val khalCandidates = products.filter {
-                val n = it.feedName.lowercase(Locale.ROOT)
-                n.contains("khal") || n.contains("cake") || n.contains("mustard") || n.contains("binola")
-            }.ifEmpty {
-                products.take(2)
-            }
-            val unitWord = if (isBag) "bag" else "kg"
+        // Match product strictly by name tokens; ask user to pick if multiple items match
+        val tokenMatches = products.filter { prod ->
+            val pLower = prod.feedName.lowercase(Locale.ROOT)
+            words.any { w -> w.length >= 3 && pLower.contains(w) }
+        }
+        if (tokenMatches.size > 1) {
+            val unitWord = if (isBag) "pack" else "unit"
             results.add(
                 VoiceParsedItemCandidate(
                     id = "voice_item_$idx",
-                    rawPhrase = "“khal” · $qty $unitWord",
+                    rawPhrase = "“$clause” · $qty $unitWord",
                     quantityCount = qty,
                     isBagUnit = isBag,
                     matchedProduct = null,
-                    candidateProducts = khalCandidates.take(2),
+                    candidateProducts = tokenMatches.take(3),
                     isAmbiguous = true
                 )
             )
             return@forEachIndexed
         }
-
-        // Otherwise match product strictly by name tokens or explicit feed keywords
-        val matchedProd = products.firstOrNull { prod ->
-            val pLower = prod.feedName.lowercase(Locale.ROOT)
-            words.any { w -> w.length >= 3 && pLower.contains(w) }
-        } ?: when {
-            cLower.contains("cattle") || cLower.contains("feed") || cLower.contains("pashu") ->
-                products.firstOrNull { !it.isLooseOnly }
-            cLower.contains("chana") || cLower.contains("churi") || cLower.contains("makka") || cLower.contains("bajra") ->
-                products.firstOrNull { it.isLooseOnly }
-            else -> null
-        }
+        val matchedProd = tokenMatches.firstOrNull()
 
         if (matchedProd != null) {
             results.add(
@@ -1944,7 +1928,7 @@ fun SaveAsDraftBottomSheet(
                 OutlinedTextField(
                     value = draftName,
                     onValueChange = { draftName = it },
-                    placeholder = { Text(tr("e.g. Customer name · feed", "जैसे ग्राहक का नाम · फीड")) },
+                    placeholder = { Text(tr("e.g. Customer name · draft", "जैसे ग्राहक का नाम · ड्राफ्ट")) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -2168,7 +2152,7 @@ fun SaveAsDraftBottomSheet(
                 chosenCustomer = cust
                 if (draftName.isBlank() || draftName.contains("·")) {
                     val firstName = cust.name.trim().split(Regex("\\s+")).firstOrNull() ?: cust.name
-                    draftName = "$firstName · feed"
+                    draftName = "$firstName · draft"
                 }
                 showCustomerPicker = false
             }

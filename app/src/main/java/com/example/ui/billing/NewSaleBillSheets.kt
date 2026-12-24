@@ -722,7 +722,7 @@ fun SelectCustomerSheet(
                 KwBillFocusInputBox(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = tr("Search name, father, village, phone…", "नाम, पिता, गांव, फ़ोन खोजें…"),
+                    placeholder = tr("Search name, C/o, area, phone…", "नाम, C/o, क्षेत्र, फ़ोन खोजें…"),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
@@ -931,7 +931,7 @@ fun SelectSupplierSheet(
                 KwBillFocusInputBox(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = tr("Search supplier, village, phone…", "सप्लायर, गाँव, फ़ोन खोजें…"),
+                    placeholder = tr("Search supplier, area, phone…", "सप्लायर, क्षेत्र, फ़ोन खोजें…"),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
@@ -1270,12 +1270,12 @@ fun AddItemsSheet(
                     onClick = { activeFilter = AddItemFilter.ALL }
                 )
                 KwFilterChip(
-                    label = tr("Loose grain", "खुला अनाज"),
+                    label = tr("Loose", "खुला"),
                     selected = activeFilter == AddItemFilter.LOOSE_GRAIN,
                     onClick = { activeFilter = AddItemFilter.LOOSE_GRAIN }
                 )
                 KwFilterChip(
-                    label = tr("Bagged", "कट्टा / बोरी"),
+                    label = tr("Pack / Unit", "पैकेट / यूनिट"),
                     selected = activeFilter == AddItemFilter.BAGGED,
                     onClick = { activeFilter = AddItemFilter.BAGGED }
                 )

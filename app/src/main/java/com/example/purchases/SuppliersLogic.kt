@@ -80,40 +80,7 @@ object SuppliersLogic {
 
     private val GSTIN_REGEX = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 
-    private val BILINGUAL_ITEM_SYNONYMS: List<Pair<String, String>> = listOf(
-        "bajra" to "बाजरा",
-        "makka" to "मक्का",
-        "maize" to "मक्का",
-        "chana" to "चना",
-        "gram" to "चना",
-        "churi" to "चूरी",
-        "khal" to "खल",
-        "mustard" to "सरसों",
-        "sarson" to "सरसों",
-        "chokar" to "चोकर",
-        "bran" to "चोकर",
-        "wheat" to "गेहूं",
-        "gehun" to "गेहूं",
-        "binola" to "बिनौला",
-        "cotton" to "बिनौला",
-        "daliya" to "दलिया",
-        "pashu" to "पशु",
-        "feed" to "आहार",
-        "aahar" to "आहार",
-        "jowar" to "ज्वार",
-        "gwar" to "ग्वार",
-        "guar" to "ग्वार",
-        "kapas" to "कपास",
-        "barley" to "जौ",
-        "jau" to "जौ",
-        "oilcake" to "खली",
-        "khali" to "खली",
-        "mineral" to "मिनरल",
-        "salt" to "नमक",
-        "namak" to "नमक",
-        "gur" to "गुड़",
-        "jaggery" to "गुड़"
-    )
+    private val BILINGUAL_ITEM_SYNONYMS: List<Pair<String, String>> = emptyList()
 
     fun formatCountPlural(count: Int, singular: String, plural: String): String {
         return "$count ${if (count == 1) singular else plural}"
@@ -438,7 +405,7 @@ object SuppliersLogic {
 
     /**
      * Guidelines §7.2:
-     * - Matches both English and Hindi item names (including transliterations like "bajra" ↔ "बाजरा")
+     * - Matches both English and Hindi item names directly
      * - If the supplier has an "Items supplied" list, shows those items first.
      */
     fun filterAndSortItemsForPicker(

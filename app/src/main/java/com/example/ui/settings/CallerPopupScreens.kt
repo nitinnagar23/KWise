@@ -790,7 +790,7 @@ fun CallerPopupSettingsScreen(
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 CallerPopupSwitchRow(
-                                    title = tr("Father name", "पिता का नाम"),
+                                    title = tr("Care of / Ref", "संबंध / संदर्भ"),
                                     subtitle = null,
                                     checked = config.showFatherName,
                                     enabled = controlsEnabled,
@@ -805,7 +805,7 @@ fun CallerPopupSettingsScreen(
                                     modifier = Modifier.padding(horizontal = 16.dp)
                                 )
                                 CallerPopupSwitchRow(
-                                    title = tr("Village", "गाँव"),
+                                    title = tr("Area", "क्षेत्र"),
                                     subtitle = null,
                                     checked = config.showVillage,
                                     enabled = controlsEnabled,
@@ -835,9 +835,9 @@ fun CallerPopupSettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 CallerPopupTextInputField(
-                                    label = tr("Father prefix", "पिता के नाम का उपसर्ग"),
+                                    label = tr("Care of / Ref prefix", "संबंध / संदर्भ उपसर्ग"),
                                     value = config.fatherPrefix,
-                                    placeholder = "S/o",
+                                    placeholder = "C/o",
                                     maxChars = CallerPopupConfig.MAX_FATHER_PREFIX_LENGTH,
                                     enabled = controlsEnabled,
                                     testTag = "caller_popup_father_prefix_input",
@@ -878,8 +878,8 @@ fun CallerPopupSettingsScreen(
 
                                 Text(
                                     text = tr(
-                                        "Leave a call label blank to hide the tag. Leave Father prefix blank to show the father's name alone. Hindi is supported.",
-                                        "टैग छिपाने के लिए कॉल लेबल खाली छोड़ें। केवल पिता का नाम दिखाने के लिए उपसर्ग खाली छोड़ें। हिंदी समर्थित है।"
+                                        "Leave a call label blank to hide the tag. Leave Care of / Ref prefix blank to show the name alone. Hindi is supported.",
+                                        "टैग छिपाने के लिए कॉल लेबल खाली छोड़ें। केवल नाम दिखाने के लिए उपसर्ग खाली छोड़ें। हिंदी समर्थित है।"
                                     ),
                                     fontSize = 12.sp,
                                     lineHeight = 17.5.sp,
@@ -1760,7 +1760,7 @@ private fun CallerPopupCustomPositionEditor(
                                 maxLines = 1
                             )
                             Text(
-                                text = "S/o Guardian · Village",
+                                text = "C/o Ref Name · Area",
                                 fontSize = 7.5.sp,
                                 color = KwTextSecondary,
                                 maxLines = 1,

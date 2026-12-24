@@ -31,7 +31,7 @@
     <!-- Billing -->
     <string name="select_customer">ग्राहक चुनें</string>
     <string name="walk_in_customer">नकद ग्राहक</string>
-    <string name="select_feed_items">पशु आहार / अनाज चुनें</string>
+    <string name="select_feed_items">आइटम चुनें</string>
     <string name="credit_limit_warning">उधारी सीमा (Credit Limit) पार!</string>
     <string name="voice_input">बोलकर लिखें</string>
     <string name="amount_due">कुल देय राशि</string>

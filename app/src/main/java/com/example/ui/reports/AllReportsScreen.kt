@@ -410,8 +410,8 @@ internal fun AllReportsScreen(
                         target = AllReportTarget.CUSTOMER_LIST,
                         titleEn = "Customer list",
                         titleHi = "ग्राहक सूची",
-                        descriptionEn = "Name, father, village, phone, balance",
-                        descriptionHi = "नाम, पिता, गाँव, फ़ोन, बकाया",
+                        descriptionEn = "Name, C/o, area, phone, balance",
+                        descriptionHi = "नाम, C/o, क्षेत्र, फ़ोन, बकाया",
                         icon = Icons.Outlined.Groups,
                         testTag = "all_reports_item_customer_list"
                     )
@@ -501,8 +501,8 @@ internal fun AllReportsScreen(
                         target = AllReportTarget.SUPPLIER_LIST,
                         titleEn = "Supplier list",
                         titleHi = "सप्लायर सूची",
-                        descriptionEn = "Name, village, phone, amount owed",
-                        descriptionHi = "नाम, गाँव, फ़ोन, बकाया राशि",
+                        descriptionEn = "Name, area, phone, amount owed",
+                        descriptionHi = "नाम, क्षेत्र, फ़ोन, बकाया राशि",
                         icon = Icons.Outlined.Storefront,
                         testTag = "all_reports_item_supplier_list"
                     )

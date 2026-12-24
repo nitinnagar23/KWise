@@ -1123,8 +1123,8 @@ internal fun BarcodeScannerScreen(
                     )
                     Text(
                         text = tr(
-                            "Enter or paste a bag barcode / SKU",
-                            "बोरी का बारकोड या SKU दर्ज करें"
+                            "Enter or paste an item barcode / SKU",
+                            "आइटम का बारकोड या SKU दर्ज करें"
                         ),
                         fontSize = 12.5.sp,
                         color = FlatTextSecondary
@@ -1346,7 +1346,7 @@ internal fun BarcodeScannerScreen(
                             modifier = Modifier.weight(1f)
                         )
                         ScannerMetricBox(
-                            label = tr("Bag rate", "बोरी भाव"),
+                            label = tr("Pack rate", "पैकेट भाव"),
                             value = displayBagRate,
                             modifier = Modifier.weight(1f)
                         )
@@ -2262,7 +2262,7 @@ internal fun InventoryCategoriesScreen(
         val counts = mutableMapOf<String, Int>()
         categories.forEach { cat -> counts[cat.name.lowercase(Locale.ROOT)] = 0 }
         products.forEach { prod ->
-            val currentCat = (metaMap[prod.id]?.category ?: "Feed").trim().lowercase(Locale.ROOT)
+            val currentCat = (metaMap[prod.id]?.category ?: "General").trim().lowercase(Locale.ROOT)
             counts[currentCat] = (counts[currentCat] ?: 0) + 1
         }
         counts
