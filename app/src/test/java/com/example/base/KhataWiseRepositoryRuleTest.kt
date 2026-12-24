@@ -26,14 +26,14 @@ class KhataWiseRepositoryRuleTest : FirestoreEmulatorTestBase() {
         custRef.set(
             mapOf(
                 "id" to "cust_test_1",
-                "name" to "Karan Sharma",
-                "phone" to "9876543210",
+                "name" to "Customer A",
+                "phone" to "9000000001",
                 "currentBalance" to 4500.0
             )
         ).await()
 
         val custDoc = custRef.get().await()
-        assertEquals("Karan Sharma", custDoc.getString("name"))
+        assertEquals("Customer A", custDoc.getString("name"))
     }
 
     @Test

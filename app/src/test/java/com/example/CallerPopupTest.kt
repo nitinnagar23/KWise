@@ -19,13 +19,13 @@ class CallerPopupTest {
 
     @Test
     fun normalizePhoneToLast10Digits_matchesAllIndianFormatsAndRejectsShortOrHidden() {
-        assertEquals("9876543210", CallerPopupLogic.normalizePhoneToLast10Digits("9876543210"))
-        assertEquals("9876543210", CallerPopupLogic.normalizePhoneToLast10Digits("+919876543210"))
-        assertEquals("9876543210", CallerPopupLogic.normalizePhoneToLast10Digits("919876543210"))
-        assertEquals("9876543210", CallerPopupLogic.normalizePhoneToLast10Digits("09876543210"))
-        assertEquals("9876543210", CallerPopupLogic.normalizePhoneToLast10Digits("+91 98765-43210"))
-        assertEquals("9876543210", CallerPopupLogic.normalizePhoneToLast10Digits("0 98765 43210"))
-        assertEquals("9876543210", CallerPopupLogic.normalizePhoneToLast10Digits("0091 98765 43210"))
+        assertEquals("9000000001", CallerPopupLogic.normalizePhoneToLast10Digits("9000000001"))
+        assertEquals("9000000001", CallerPopupLogic.normalizePhoneToLast10Digits("+919000000001"))
+        assertEquals("9000000001", CallerPopupLogic.normalizePhoneToLast10Digits("919000000001"))
+        assertEquals("9000000001", CallerPopupLogic.normalizePhoneToLast10Digits("09000000001"))
+        assertEquals("9000000001", CallerPopupLogic.normalizePhoneToLast10Digits("+91 90000-00001"))
+        assertEquals("9000000001", CallerPopupLogic.normalizePhoneToLast10Digits("0 90000 00001"))
+        assertEquals("9000000001", CallerPopupLogic.normalizePhoneToLast10Digits("0091 90000 00001"))
 
         // Numbers shorter than 10 digits or blank/hidden must not match (§2.1)
         assertNull(CallerPopupLogic.normalizePhoneToLast10Digits(null))
@@ -37,80 +37,80 @@ class CallerPopupTest {
 
     @Test
     fun buildPhoneIndex_excludesDeletedAndPicksMostRecentlyBilledOnDuplicate() {
-        val rahul = Customer(
+        val customerA = Customer(
             id = "c1",
-            name = "Rahul",
-            fatherName = "Ramesh",
-            phone = "+91 98765 43210",
+            name = "Customer A",
+            fatherName = "Guardian A",
+            phone = "+91 90000 00001",
             phonesJson = Customer.serializeCustomerMeta(
                 phones = listOf(
-                    TaggedMobileNumber("+91 98765 43210", "Self"),
-                    TaggedMobileNumber("098111-22233", "Father")
+                    TaggedMobileNumber("+91 90000 00001", "Self"),
+                    TaggedMobileNumber("090000-00002", "Father")
                 )
             ),
-            village = "Gohra",
+            village = "Village A",
             updatedAt = 1000L
         )
         val duplicateOlderBill = Customer(
             id = "c2",
-            name = "Ramu",
-            fatherName = "Suresh",
-            phone = "9876543210",
-            village = "Aaghapur",
+            name = "Customer B",
+            fatherName = "Guardian B",
+            phone = "9000000001",
+            village = "Village B",
             updatedAt = 2000L
         )
         val deletedCustomer = Customer(
             id = "c3",
             name = "Deleted Person",
-            phone = "9999988888",
-            village = "Gohra",
+            phone = "9000000009",
+            village = "Village A",
             isDeleted = true
         )
 
         val index = CallerPopupLogic.buildPhoneIndex(
-            customers = listOf(rahul, duplicateOlderBill, deletedCustomer),
+            customers = listOf(customerA, duplicateOlderBill, deletedCustomer),
             lastBilledByCustomerId = mapOf(
-                "c1" to 5000L, // Rahul billed more recently than Ramu
+                "c1" to 5000L, // Customer A billed more recently than Customer B
                 "c2" to 3000L
             )
         )
 
-        // Shared number resolves to Rahul (most recently billed)
-        val shared = index["9876543210"]
+        // Shared number resolves to Customer A (most recently billed)
+        val shared = index["9000000001"]
         assertNotNull(shared)
         assertEquals("c1", shared!!.customerId)
-        assertEquals("Rahul", shared.name)
-        assertEquals("Ramesh", shared.fatherName)
-        assertEquals("Gohra", shared.village)
+        assertEquals("Customer A", shared.name)
+        assertEquals("Guardian A", shared.fatherName)
+        assertEquals("Village A", shared.village)
 
         // Secondary tagged number also indexed
-        val secondary = index["9811122233"]
+        val secondary = index["9000000002"]
         assertNotNull(secondary)
         assertEquals("c1", secondary!!.customerId)
 
         // Deleted customer excluded immediately (§7)
-        assertNull(index["9999988888"])
+        assertNull(index["9000000009"])
     }
 
     @Test
     fun findDuplicateNumbers_warnsOnOtherCustomerAndIgnoresSelfWhenEditing() {
         val existing = listOf(
-            Customer(id = "c1", name = "Rahul", phone = "+91 98765 43210", village = "Gohra"),
-            Customer(id = "c2", name = "Sumit", phone = "9812345678", village = "Aaghapur")
+            Customer(id = "c1", name = "Customer A", phone = "+91 90000 00001", village = "Village A"),
+            Customer(id = "c2", name = "Customer C", phone = "9000000003", village = "Village B")
         )
 
-        // Adding a new customer with Rahul's number triggers warning
+        // Adding a new customer with Customer A's number triggers warning
         val matchesNew = CallerPopupLogic.findDuplicateNumbers(
-            enteredNumbers = listOf("09876543210"),
+            enteredNumbers = listOf("09000000001"),
             existingCustomers = existing,
             excludeCustomerId = null
         )
         assertEquals(1, matchesNew.size)
         assertEquals("c1", matchesNew.first().existingCustomer.id)
 
-        // Editing Rahul's own record does not self-warn
+        // Editing Customer A's own record does not self-warn
         val matchesSelf = CallerPopupLogic.findDuplicateNumbers(
-            enteredNumbers = listOf("9876543210"),
+            enteredNumbers = listOf("9000000001"),
             existingCustomers = existing,
             excludeCustomerId = "c1"
         )
@@ -119,7 +119,7 @@ class CallerPopupTest {
 
     @Test
     fun shouldShowPopup_enforcesMasterDirectionLockScreenAndMatchRules() {
-        val entry = CallerIndexEntry("c1", "Rahul", "Ramesh", "Gohra")
+        val entry = CallerIndexEntry("c1", "Customer A", "Guardian A", "Village A")
         val defaultConfig = CallerPopupConfig()
 
         assertTrue(CallerPopupLogic.shouldShowPopup(defaultConfig, CallDirection.INCOMING, false, entry))
@@ -153,31 +153,31 @@ class CallerPopupTest {
     @Test
     fun wordingAndSublineFormatting_respectAllGuidelinesSection4Rules() {
         val defaultConfig = CallerPopupConfig()
-        val full = CallerPopupLogic.formatSubline("Ramesh", "Gohra", defaultConfig)
-        assertEquals("S/o Ramesh", full.fatherSegment)
-        assertEquals("Gohra", full.villageSegment)
-        assertEquals("S/o Ramesh · Gohra", full.joined())
+        val full = CallerPopupLogic.formatSubline("Guardian A", "Village A", defaultConfig)
+        assertEquals("S/o Guardian A", full.fatherSegment)
+        assertEquals("Village A", full.villageSegment)
+        assertEquals("S/o Guardian A · Village A", full.joined())
 
         // Empty prefix shows father's name alone
-        val emptyPrefix = CallerPopupLogic.formatSubline("Ramesh", "Gohra", defaultConfig.copy(fatherPrefix = ""))
-        assertEquals("Ramesh", emptyPrefix.fatherSegment)
-        assertEquals("Ramesh · Gohra", emptyPrefix.joined())
+        val emptyPrefix = CallerPopupLogic.formatSubline("Guardian A", "Village A", defaultConfig.copy(fatherPrefix = ""))
+        assertEquals("Guardian A", emptyPrefix.fatherSegment)
+        assertEquals("Guardian A · Village A", emptyPrefix.joined())
 
         // Hindi prefix supported
-        val hindiPrefix = CallerPopupLogic.formatSubline("रमेश", "गोहरा", defaultConfig.copy(fatherPrefix = "पुत्र"))
-        assertEquals("पुत्र रमेश", hindiPrefix.fatherSegment)
+        val hindiPrefix = CallerPopupLogic.formatSubline("अभिभावक ए", "गाँव ए", defaultConfig.copy(fatherPrefix = "पुत्र"))
+        assertEquals("पुत्र अभिभावक ए", hindiPrefix.fatherSegment)
         assertTrue(CallerPopupLogic.containsDevanagari(hindiPrefix.joined()))
 
         // Father toggle off -> village only
-        val fatherOff = CallerPopupLogic.formatSubline("Ramesh", "Gohra", defaultConfig.copy(showFatherName = false))
+        val fatherOff = CallerPopupLogic.formatSubline("Guardian A", "Village A", defaultConfig.copy(showFatherName = false))
         assertEquals("", fatherOff.fatherSegment)
-        assertEquals("Gohra", fatherOff.villageSegment)
-        assertEquals("Gohra", fatherOff.joined())
+        assertEquals("Village A", fatherOff.villageSegment)
+        assertEquals("Village A", fatherOff.joined())
 
         // Both off -> empty (card shows name only)
         val bothOff = CallerPopupLogic.formatSubline(
-            "Ramesh",
-            "Gohra",
+            "Guardian A",
+            "Village A",
             defaultConfig.copy(showFatherName = false, showVillage = false)
         )
         assertFalse(bothOff.hasAnyContent)
@@ -192,15 +192,15 @@ class CallerPopupTest {
     @Test
     fun talkBackAnnouncement_andOemAndSetupRules_matchGuidelines() {
         val defaultConfig = CallerPopupConfig()
-        val incomingPayload = CallerPopupPayload("Rahul", "Ramesh", "Gohra", CallDirection.INCOMING)
-        val outgoingPayload = CallerPopupPayload("Rahul", "Ramesh", "Gohra", CallDirection.OUTGOING)
+        val incomingPayload = CallerPopupPayload("Customer A", "Guardian A", "Village A", CallDirection.INCOMING)
+        val outgoingPayload = CallerPopupPayload("Customer A", "Guardian A", "Village A", CallDirection.OUTGOING)
 
         assertEquals(
-            "Customer calling: Rahul, son of Ramesh, Gohra.",
+            "Customer calling: Customer A, son of Guardian A, Village A.",
             CallerPopupLogic.buildTalkBackAnnouncement(incomingPayload, defaultConfig)
         )
         assertEquals(
-            "Customer being called: Rahul, son of Ramesh, Gohra.",
+            "Customer being called: Customer A, son of Guardian A, Village A.",
             CallerPopupLogic.buildTalkBackAnnouncement(outgoingPayload, defaultConfig)
         )
 
@@ -224,8 +224,8 @@ class CallerPopupTest {
         assertFalse(CallerPopupLogic.shouldShowPermissionLostBanner(activeSetupDone.copy(enabled = false), isAndroid10Plus = true, hasOverlayPermission = false))
         assertFalse(CallerPopupLogic.shouldShowPermissionLostBanner(activeSetupDone, isAndroid10Plus = false, hasOverlayPermission = false))
 
-        assertEquals("R", CallerPopupLogic.avatarInitial("rahul"))
-        assertEquals("र", CallerPopupLogic.avatarInitial("राहुल"))
+        assertEquals("C", CallerPopupLogic.avatarInitial("customer"))
+        assertEquals("ग", CallerPopupLogic.avatarInitial("ग्राहक"))
     }
 
     @Test
@@ -233,22 +233,22 @@ class CallerPopupTest {
         val dedup = CallerPopupDeduplicator(windowMs = 6_000L)
 
         // First trigger from CallScreeningService succeeds
-        assertTrue(dedup.shouldTrigger("9876543210", CallDirection.INCOMING, nowMs = 10_000L))
+        assertTrue(dedup.shouldTrigger("9000000001", CallDirection.INCOMING, nowMs = 10_000L))
 
         // Immediate duplicate from PHONE_STATE BroadcastReceiver for the same call is suppressed
-        assertFalse(dedup.shouldTrigger("9876543210", CallDirection.INCOMING, nowMs = 10_350L))
-        assertFalse(dedup.shouldTrigger("9876543210", CallDirection.INCOMING, nowMs = 15_999L))
+        assertFalse(dedup.shouldTrigger("9000000001", CallDirection.INCOMING, nowMs = 10_350L))
+        assertFalse(dedup.shouldTrigger("9000000001", CallDirection.INCOMING, nowMs = 15_999L))
 
         // Different caller or different direction is allowed immediately
-        assertTrue(dedup.shouldTrigger("9811122233", CallDirection.INCOMING, nowMs = 11_000L))
-        assertTrue(dedup.shouldTrigger("9811122233", CallDirection.OUTGOING, nowMs = 11_100L))
+        assertTrue(dedup.shouldTrigger("9000000002", CallDirection.INCOMING, nowMs = 11_000L))
+        assertTrue(dedup.shouldTrigger("9000000002", CallDirection.OUTGOING, nowMs = 11_100L))
 
         // Same caller after dedup window expires is allowed
-        assertTrue(dedup.shouldTrigger("9811122233", CallDirection.OUTGOING, nowMs = 17_200L))
+        assertTrue(dedup.shouldTrigger("9000000002", CallDirection.OUTGOING, nowMs = 17_200L))
 
         // Call ends (IDLE) -> immediate redial from same number is allowed again
         dedup.reset()
-        assertTrue(dedup.shouldTrigger("9811122233", CallDirection.OUTGOING, nowMs = 17_500L))
+        assertTrue(dedup.shouldTrigger("9000000002", CallDirection.OUTGOING, nowMs = 17_500L))
     }
 
     @Test

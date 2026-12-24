@@ -1315,7 +1315,7 @@ fun LoginScreen(
                     OutlinedTextField(
                         value = qrInputText,
                         onValueChange = { qrInputText = it },
-                        placeholder = { Text("khatawise://pair?code=48219507") },
+                        placeholder = { Text("khatawise://pair?code=00000000") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

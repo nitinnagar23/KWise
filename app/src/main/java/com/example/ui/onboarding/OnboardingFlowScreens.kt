@@ -782,7 +782,7 @@ fun FirstTimeSetupWizardScreen(
                                 null
                             }
                         },
-                        placeholder = "999999@upi",
+                        placeholder = "name@bank",
                         isError = upiValidationError != null,
                         trailingContent = {
                             Text(
@@ -834,8 +834,8 @@ fun FirstTimeSetupWizardScreen(
                     }
 
                     // QR Preview Card
-                    val qrUpiTarget = upiId.trim().ifBlank { "shop@upi" }
-                    val qrShopLabel = shopName.trim().ifBlank { "KhataWise Store" }
+                    val trimmedUpi = upiId.trim()
+                    val qrShopLabel = shopName.trim().ifBlank { "Your Shop Name" }
                     Spacer(modifier = Modifier.height(12.dp))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -850,20 +850,48 @@ fun FirstTimeSetupWizardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            QrCodeView(
-                                data = "upi://pay?pa=$qrUpiTarget&pn=$qrShopLabel&cu=INR",
-                                modifier = Modifier.size(76.dp)
-                            )
-                            Text(
-                                text = tr(
-                                    "Customers scan this on bills and PDFs to pay you directly.",
-                                    "ग्राहक सीधे भुगतान करने के लिए बिल और PDF पर इसे स्कैन करते हैं।"
-                                ),
-                                fontSize = 13.5.sp,
-                                color = OnbSubtleText,
-                                lineHeight = 19.sp,
-                                modifier = Modifier.weight(1f)
-                            )
+                            if (trimmedUpi.isNotEmpty() && isValidUpiFormat(trimmedUpi)) {
+                                QrCodeView(
+                                    data = "upi://pay?pa=$trimmedUpi&pn=$qrShopLabel&cu=INR",
+                                    modifier = Modifier.size(76.dp)
+                                )
+                                Text(
+                                    text = tr(
+                                        "Customers scan this on bills and PDFs to pay you directly.",
+                                        "ग्राहक सीधे भुगतान करने के लिए बिल और PDF पर इसे स्कैन करते हैं।"
+                                    ),
+                                    fontSize = 13.5.sp,
+                                    color = OnbSubtleText,
+                                    lineHeight = 19.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.size(76.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = kw(0xFFF1F5F9),
+                                    border = BorderStroke(1.dp, OnbCardBorder)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "QR",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = OnbSubtleText
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = tr(
+                                        "Enter your UPI ID above to preview the payment QR code for bills and PDFs.",
+                                        "बिल और PDF के लिए पेमेंट QR कोड देखने हेतु ऊपर अपनी UPI ID दर्ज करें।"
+                                    ),
+                                    fontSize = 13.5.sp,
+                                    color = OnbSubtleText,
+                                    lineHeight = 19.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
 
@@ -918,7 +946,7 @@ fun FirstTimeSetupWizardScreen(
                                 SetupInputBox(
                                     value = gstinInput,
                                     onValueChange = { gstinInput = it.uppercase().take(15) },
-                                    placeholder = "08ABCDE1234F1Z5",
+                                    placeholder = "15-character GSTIN",
                                     testTag = "onboarding_gstin_input"
                                 )
                             }
@@ -1190,7 +1218,7 @@ fun FirstTimeSetupWizardScreen(
  */
 @Composable
 fun WelcomeTourScreen(
-    upiId: String = "shop@upi",
+    upiId: String = "",
     onFinishTour: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1256,7 +1284,7 @@ fun WelcomeTourScreen(
         ) {
             when (slideIndex) {
                 0 -> TourSlide1Illustration()
-                1 -> TourSlide2Illustration(upiId = upiId.ifBlank { "999999@upi" })
+                1 -> TourSlide2Illustration(upiId = upiId)
                 2 -> TourSlide3Illustration()
                 else -> TourSlide4Illustration()
             }
@@ -1385,7 +1413,7 @@ private fun TourSlide1Illustration() {
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = "RY",
+                            text = "C1",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = kw(0xFF1E4D8C)
@@ -1491,7 +1519,7 @@ private fun TourSlide2Illustration(upiId: String) {
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "KM",
+                                    text = "C1",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = kw(0xFF1E4D8C)
@@ -1499,7 +1527,7 @@ private fun TourSlide2Illustration(upiId: String) {
                             }
                         }
                         Text(
-                            text = "Kailash Meena",
+                            text = "Customer 1",
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = OnbNavyText
@@ -1535,7 +1563,7 @@ private fun TourSlide2Illustration(upiId: String) {
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "RY",
+                                    text = "C2",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = kw(0xFF1E4D8C)
@@ -1543,7 +1571,7 @@ private fun TourSlide2Illustration(upiId: String) {
                             }
                         }
                         Text(
-                            text = "Customer 1",
+                            text = "Customer 2",
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = OnbNavyText
@@ -1573,7 +1601,7 @@ private fun TourSlide2Illustration(upiId: String) {
             color = OnbSoftGreenBg
         ) {
             Text(
-                text = "Namaste, your udhari is due. Pay by UPI: $upiId",
+                text = "Namaste, your udhari is due. Pay by UPI: ${upiId.ifBlank { "name@bank" }}",
                 fontSize = 13.sp,
                 color = OnbNavyText,
                 lineHeight = 18.sp,

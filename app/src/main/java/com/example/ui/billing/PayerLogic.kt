@@ -337,8 +337,8 @@ object PayerLogic {
 
     /**
      * Formats the customer-account sub-line for a bill that has a payer share:
-     * - Full payer bill: "Paid by Sharma Dairy"
-     * - Split bill: "Sharma Dairy ₹1,000 · Cash ₹450" (or Online / Unpaid)
+     * - Full payer bill: "Paid by Payer Name"
+     * - Split bill: "Payer Name ₹1,000 · Cash ₹450" (or Online / Unpaid)
      */
     fun formatCustomerBillPayerSubline(
         payerName: String,

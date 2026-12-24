@@ -992,7 +992,7 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(14.dp))
 
         // -------------------------------------------------------------
-        // 1. HERO CARD: Store Name (largest), "Nitin Nagar · Admin" below it,
+        // 1. HERO CARD: Store Name (largest), "Owner Name · Admin" below it,
         //    and City & Phone sharing one quiet line (no UPI chip).
         // -------------------------------------------------------------
         Card(

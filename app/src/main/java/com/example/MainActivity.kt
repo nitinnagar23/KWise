@@ -257,7 +257,7 @@ class MainActivity : FragmentActivity() {
                         )
                     } else if (showWelcomeTour) {
                         WelcomeTourScreen(
-                            upiId = settings?.shopUpiId?.ifBlank { "999999@upi" } ?: "999999@upi",
+                            upiId = settings?.shopUpiId.orEmpty(),
                             onFinishTour = {
                                 showWelcomeTour = false
                                 showFirstTimeWizard = false

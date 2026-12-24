@@ -170,7 +170,7 @@ class ExampleUnitTest {
     fun shopAnalyticsTreatsScaledZeroUdhariAsSettled() {
         val customer = com.example.model.Customer(
             id = "c1",
-            name = "Ramesh",
+            name = "Customer A",
             totalUdhari = java.math.BigDecimal("0.00")
         )
         val oldSale = com.example.model.SaleEntry(
@@ -477,13 +477,13 @@ class ExampleUnitTest {
         assertEquals("'+12345", com.example.util.BackupExportUtil.sanitizeCsvCell("+12345"))
         assertEquals("'-cmd|' /C calc'!A0", com.example.util.BackupExportUtil.sanitizeCsvCell("-cmd|' /C calc'!A0"))
         assertEquals("'@IMPORTXML()", com.example.util.BackupExportUtil.sanitizeCsvCell("@IMPORTXML()"))
-        assertEquals("Ramesh \"\"Patel\"\"", com.example.util.BackupExportUtil.sanitizeCsvCell("Ramesh \"Patel\""))
+        assertEquals("Customer \"\"Quote\"\"", com.example.util.BackupExportUtil.sanitizeCsvCell("Customer \"Quote\""))
     }
 
     @Test
     fun customerNegativeOpeningUdhariPreservesAdvanceBalance() {
         val rawMeta = com.example.model.Customer.serializeCustomerMeta(
-            phones = listOf(com.example.model.TaggedMobileNumber("9876543210", "Self")),
+            phones = listOf(com.example.model.TaggedMobileNumber("9000000001", "Self")),
             notes = "Paid advance",
             openingUdhari = java.math.BigDecimal("-500.00")
         )
@@ -602,16 +602,16 @@ class ExampleUnitTest {
 
         // Customer Line 2 puts S/o FatherName first, then village (§10)
         assertEquals(
-            "S/o Tikam Nagar · Gohra",
-            com.example.ui.components.formatCustomerSubLine("Tikam Nagar", "Gohra", "9876543210")
+            "S/o Guardian A · Village A",
+            com.example.ui.components.formatCustomerSubLine("Guardian A", "Village A", "9000000001")
         )
         assertEquals(
-            "S/o Tikam Nagar · Gohra",
-            com.example.ui.components.formatCustomerSubLine("S/o Tikam Nagar", "Gohra")
+            "S/o Guardian A · Village A",
+            com.example.ui.components.formatCustomerSubLine("S/o Guardian A", "Village A")
         )
         assertEquals(
-            "Gohra · 9876543210",
-            com.example.ui.components.formatCustomerSubLine("", "Gohra", "9876543210")
+            "Village A · 9000000001",
+            com.example.ui.components.formatCustomerSubLine("", "Village A", "9000000001")
         )
 
         // Hindi & English typography equality (§3): Devanagari gets 1.05x size & 1.5x line-height
@@ -631,34 +631,34 @@ class ExampleUnitTest {
     @Test
     fun testLedgerCustomerFormattingAndFiltering() {
         // Title-case normalization for Latin names while preserving Devanagari and intentional acronyms
-        assertEquals("Kajal", com.example.ui.components.normalizeDisplayName("kajal"))
-        assertEquals("Tikam Nagar", com.example.ui.components.normalizeDisplayName("  tikam   nagar "))
-        assertEquals("पार्वती देवी", com.example.ui.components.normalizeDisplayName("पार्वती देवी"))
-        assertEquals("SBI Agro", com.example.ui.components.normalizeDisplayName("SBI agro"))
+        assertEquals("Sample Name", com.example.ui.components.normalizeDisplayName("sample name"))
+        assertEquals("Guardian A", com.example.ui.components.normalizeDisplayName("  guardian   a "))
+        assertEquals("सैंपल नाम", com.example.ui.components.normalizeDisplayName("सैंपल नाम"))
+        assertEquals("ABC Agro", com.example.ui.components.normalizeDisplayName("ABC agro"))
 
         // Relation prefixes (S/o, W/o, D/o, C/o) format & form round-trip
-        assertEquals("S/o Kajal", com.example.ui.components.formatRelationName("kajal"))
-        assertEquals("W/o Ramesh", com.example.ui.components.formatRelationName("w/o ramesh"))
-        assertEquals("D/o Mohan Lal", com.example.ui.components.formatRelationName("D/o mohan lal"))
-        assertEquals("C/o Gupta Store", com.example.ui.components.formatRelationName("c/o gupta store"))
-        assertEquals("W/o Ramesh · Gohra", com.example.ui.components.formatCustomerSubLine("w/o ramesh", "gohra"))
+        assertEquals("S/o Guardian A", com.example.ui.components.formatRelationName("guardian a"))
+        assertEquals("W/o Guardian B", com.example.ui.components.formatRelationName("w/o guardian b"))
+        assertEquals("D/o Guardian C", com.example.ui.components.formatRelationName("D/o guardian c"))
+        assertEquals("C/o Sample Store", com.example.ui.components.formatRelationName("c/o sample store"))
+        assertEquals("W/o Guardian B · Village A", com.example.ui.components.formatCustomerSubLine("w/o guardian b", "village a"))
 
-        assertEquals("S/o" to "Tikam Nagar", com.example.ui.components.splitRelationPrefix("Tikam Nagar"))
-        assertEquals("W/o" to "Ramesh", com.example.ui.components.splitRelationPrefix("W/o Ramesh"))
-        assertEquals("Tikam Nagar", com.example.ui.components.encodeRelationName("S/o", "tikam nagar"))
-        assertEquals("W/o Ramesh", com.example.ui.components.encodeRelationName("W/o", "ramesh"))
-        assertEquals("D/o Mohan", com.example.ui.components.encodeRelationName("D/o", "mohan"))
-        assertEquals("C/o Sharma", com.example.ui.components.encodeRelationName("C/o", "sharma"))
+        assertEquals("S/o" to "Guardian A", com.example.ui.components.splitRelationPrefix("Guardian A"))
+        assertEquals("W/o" to "Guardian B", com.example.ui.components.splitRelationPrefix("W/o Guardian B"))
+        assertEquals("Guardian A", com.example.ui.components.encodeRelationName("S/o", "guardian a"))
+        assertEquals("W/o Guardian B", com.example.ui.components.encodeRelationName("W/o", "guardian b"))
+        assertEquals("D/o Guardian C", com.example.ui.components.encodeRelationName("D/o", "guardian c"))
+        assertEquals("C/o Guardian D", com.example.ui.components.encodeRelationName("C/o", "guardian d"))
         assertEquals("", com.example.ui.components.encodeRelationName("W/o", "   "))
 
-        // Deterministic pastel avatar tints distinguish same-initial adjacent customers (Rahul vs Ramu)
-        val rahulLight = com.example.ui.components.customerAvatarColors("Rahul", isDarkTheme = false)
-        val ramuLight = com.example.ui.components.customerAvatarColors("Ramu", isDarkTheme = false)
-        assertEquals(rahulLight, com.example.ui.components.customerAvatarColors("rahul ", isDarkTheme = false))
-        assertNotEquals(rahulLight, ramuLight)
+        // Deterministic pastel avatar tints distinguish same-initial adjacent customers (Customer A vs Customer B)
+        val custALight = com.example.ui.components.customerAvatarColors("Customer A", isDarkTheme = false)
+        val custBLight = com.example.ui.components.customerAvatarColors("Customer B", isDarkTheme = false)
+        assertEquals(custALight, com.example.ui.components.customerAvatarColors("customer a ", isDarkTheme = false))
+        assertNotEquals(custALight, custBLight)
         assertNotEquals(
-            com.example.ui.components.customerAvatarColors("Rahul", isDarkTheme = true),
-            com.example.ui.components.customerAvatarColors("Ramu", isDarkTheme = true)
+            com.example.ui.components.customerAvatarColors("Customer A", isDarkTheme = true),
+            com.example.ui.components.customerAvatarColors("Customer B", isDarkTheme = true)
         )
 
         // Compact ledger status badge labels (English + Hindi)
@@ -678,27 +678,27 @@ class ExampleUnitTest {
         val criticalThreshold = java.math.BigDecimal("5000")
 
         val settledWithPastPromise = com.example.model.Customer(
-            name = "Parvati",
+            name = "Customer A",
             totalUdhari = java.math.BigDecimal.ZERO,
             promiseDate = twoDaysAgo
         )
         val overduePromiseCust = com.example.model.Customer(
-            name = "Yogesh",
+            name = "Customer B",
             totalUdhari = java.math.BigDecimal("600"),
             promiseDate = twoDaysAgo
         )
         val regularDueCust = com.example.model.Customer(
-            name = "Rahul",
+            name = "Customer C",
             totalUdhari = java.math.BigDecimal("600"),
             promiseDate = tomorrow
         )
         val overLimitCust = com.example.model.Customer(
-            name = "Ramu",
+            name = "Customer D",
             totalUdhari = java.math.BigDecimal("2500"),
             creditLimit = java.math.BigDecimal("2000")
         )
         val criticalCust = com.example.model.Customer(
-            name = "Mahesh",
+            name = "Customer E",
             totalUdhari = java.math.BigDecimal("5500")
         )
 
@@ -728,37 +728,37 @@ class ExampleUnitTest {
 
         val overdueCust = com.example.model.Customer(
             id = "c1",
-            name = "Yogesh",
+            name = "Customer B",
             totalUdhari = java.math.BigDecimal("600"),
             promiseDate = yesterday
         )
         val todayCust = com.example.model.Customer(
             id = "c2",
-            name = "Rahul",
+            name = "Customer C",
             totalUdhari = java.math.BigDecimal("400"),
             promiseDate = startOfToday + 3600_000L
         )
         val dueSoonCust = com.example.model.Customer(
             id = "c3",
-            name = "Ramu",
+            name = "Customer D",
             totalUdhari = java.math.BigDecimal("1000"),
             promiseDate = in3Days
         )
         val dueFarFutureCust = com.example.model.Customer(
             id = "c4",
-            name = "Mahesh",
+            name = "Customer E",
             totalUdhari = java.math.BigDecimal("2500"),
             promiseDate = in30Days
         )
         val noDateCust = com.example.model.Customer(
             id = "c5",
-            name = "Parvati",
+            name = "Customer A",
             totalUdhari = java.math.BigDecimal("900"),
             promiseDate = null
         )
         val settledCust = com.example.model.Customer(
             id = "c6",
-            name = "Suresh",
+            name = "Customer F",
             totalUdhari = java.math.BigDecimal.ZERO,
             promiseDate = null
         )
@@ -826,16 +826,16 @@ class ExampleUnitTest {
 
         // Decluttered 3-line customer card builder skips missing lines and normalizes prefixes/casing
         val fullLines = com.example.ui.ledger.buildCustomerCardTextLines(
-            com.example.model.Customer(name = "parvati devi", fatherName = "w/o ramesh kumar", village = "gohra")
+            com.example.model.Customer(name = "sample buyer", fatherName = "w/o guardian a", village = "village a")
         )
-        assertEquals("Parvati Devi", fullLines.fullName)
-        assertEquals("W/o Ramesh Kumar", fullLines.relationLine)
-        assertEquals("Gohra", fullLines.addressLine)
+        assertEquals("Sample Buyer", fullLines.fullName)
+        assertEquals("W/o Guardian A", fullLines.relationLine)
+        assertEquals("Village A", fullLines.addressLine)
 
         val nameOnlyLines = com.example.ui.ledger.buildCustomerCardTextLines(
-            com.example.model.Customer(name = "yogesh nagar", fatherName = "", village = "")
+            com.example.model.Customer(name = "second buyer", fatherName = "", village = "")
         )
-        assertEquals("Yogesh Nagar", nameOnlyLines.fullName)
+        assertEquals("Second Buyer", nameOnlyLines.fullName)
         assertEquals("", nameOnlyLines.relationLine)
         assertEquals("", nameOnlyLines.addressLine)
 
@@ -852,30 +852,30 @@ class ExampleUnitTest {
     fun testContactsDirectorySharedForLedger() {
         val c1 = com.example.model.Customer(
             id = "c1",
-            name = "parvati devi",
-            fatherName = "w/o ramesh kumar",
-            village = "gohra",
-            phone = "+91 98765 43210",
+            name = "party a",
+            fatherName = "w/o guardian a",
+            village = "village a",
+            phone = "+91 90000 00001",
             totalUdhari = java.math.BigDecimal("1200")
         )
         val c2 = com.example.model.Customer(
             id = "c2",
-            name = "amit singh",
-            fatherName = "tikam",
-            village = "rampur",
-            phone = "9123456789"
+            name = "alpha one",
+            fatherName = "guardian b",
+            village = "village b",
+            phone = "9000000002"
         )
         val deleted = com.example.model.Customer(
             id = "c3",
             name = "deleted user",
-            village = "gohra",
+            village = "village a",
             isDeleted = true
         )
         val list = listOf(c1, c2, deleted)
 
         // Subline formats relation & village without any money clutter
         assertEquals(
-            "W/o Ramesh Kumar · Gohra",
+            "W/o Guardian A · Village A",
             com.example.ui.ledger.formatContactDirectorySubLine(c1)
         )
 
@@ -883,16 +883,16 @@ class ExampleUnitTest {
         val chips = com.example.ui.ledger.buildContactsVillageChips(list)
         assertEquals(2, chips.first().count) // All · 2
         assertNull(chips.first().key)
-        assertEquals(setOf("gohra", "rampur"), chips.drop(1).map { it.key }.toSet())
+        assertEquals(setOf("village a", "village b"), chips.drop(1).map { it.key }.toSet())
 
         // Filter searches by phone digits & village chip
         assertEquals(
             listOf("c1"),
-            com.example.ui.ledger.filterContactsDirectory(list, "9876543210", null).map { it.id }
+            com.example.ui.ledger.filterContactsDirectory(list, "9000000001", null).map { it.id }
         )
         assertEquals(
             listOf("c2"),
-            com.example.ui.ledger.filterContactsDirectory(list, "", "rampur").map { it.id }
+            com.example.ui.ledger.filterContactsDirectory(list, "", "village b").map { it.id }
         )
 
         // Alpha grouping (A-Z) and recently billed sort

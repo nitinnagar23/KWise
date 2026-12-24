@@ -29,9 +29,9 @@ import java.util.Calendar
 class ReportsGuidelinesTest {
 
     private val shopHeader = ReportShopHeaderInfo(
-        shopName = "Nitin Pashu Aahar",
-        villageOrAddress = "Rampur",
-        phone = "9876543210"
+        shopName = "Sample Shop",
+        villageOrAddress = "Village A",
+        phone = "9000000001"
     )
 
     private fun dateMillis(year: Int, monthOneBased: Int, day: Int, hour: Int = 10): Long {
@@ -108,10 +108,10 @@ class ReportsGuidelinesTest {
     fun customerStatement_equationHolds_normalNoBillsNoPaymentsAndAdvance() {
         val cust = Customer(
             id = "c1",
-            name = "Rahul Verma",
-            fatherName = "Ram Lal",
-            village = "Rampur",
-            phone = "9876543210",
+            name = "Customer A",
+            fatherName = "Guardian A",
+            village = "Village A",
+            phone = "9000000001",
             totalUdhari = BigDecimal("1850")
         )
         val range = rangeDec1To9()
@@ -176,7 +176,7 @@ class ReportsGuidelinesTest {
 
         // Verify full phone on Customer's own statement PDF (§7)
         val stmtPdf = ReportExportBuilders.buildCustomerStatementPdf(normal, shopHeader).getOrThrow()
-        assertTrue(stmtPdf.partyBlock!!.subtitleLine.contains("9876543210"))
+        assertTrue(stmtPdf.partyBlock!!.subtitleLine.contains("9000000001"))
         assertTrue(stmtPdf.fileName.matches(Regex("^[A-Za-z0-9_-]+\\.pdf$")))
 
         // 2) No bills in period (payments only)
@@ -224,8 +224,8 @@ class ReportsGuidelinesTest {
         val range = rangeDec1To9()
         val invBefore = PurchaseInvoice(
             id = "inv0",
-            wholesalerName = "Sharma Agro Mills",
-            wholesalerPhone = "9811223344",
+            wholesalerName = "Supplier A",
+            wholesalerPhone = "9000000002",
             invoiceNumber = "SA-1",
             totalInvoiceCost = BigDecimal("10000"),
             paidAmount = BigDecimal("4000"),
@@ -233,8 +233,8 @@ class ReportsGuidelinesTest {
         )
         val invDec = PurchaseInvoice(
             id = "inv1",
-            wholesalerName = "Sharma Agro Mills",
-            wholesalerPhone = "9811223344",
+            wholesalerName = "Supplier A",
+            wholesalerPhone = "9000000002",
             invoiceNumber = "SA-2",
             totalInvoiceCost = BigDecimal("8500"),
             paidAmount = BigDecimal("2500"),
@@ -242,7 +242,7 @@ class ReportsGuidelinesTest {
         )
         val spDec = SupplierPayment(
             id = "sp1",
-            wholesalerName = "Sharma Agro Mills",
+            wholesalerName = "Supplier A",
             amount = BigDecimal("3000"),
             paymentMode = "UPI",
             date = dateMillis(2026, 12, 7)
@@ -262,7 +262,7 @@ class ReportsGuidelinesTest {
     @Test
     fun salesReport_totalEqualsCashPlusUpiPlusUdhari_andExcludesDeletedCancelled() {
         val range = rangeDec1To9()
-        val c1 = Customer(id = "c1", name = "Mohan Singh")
+        val c1 = Customer(id = "c1", name = "Customer B")
         val sales = listOf(
             makeSale(
                 id = "s1", billNumber = "201", customerId = "c1",
@@ -306,7 +306,7 @@ class ReportsGuidelinesTest {
     @Test
     fun cashbookMoneyIn_equals_dayBookCollected_andZeroEntryDaysOmitted() {
         val range = rangeDec1To9()
-        val c1 = Customer(id = "c1", name = "राहुल शर्मा")
+        val c1 = Customer(id = "c1", name = "ग्राहक ए")
         val sales = listOf(
             makeSale(
                 id = "s1", billNumber = "301", customerId = "c1",
@@ -361,24 +361,24 @@ class ReportsGuidelinesTest {
 
     @Test
     fun customerAndSupplierLists_sortedHighestDueFirst_andPhonesMaskedOnListPdfs() {
-        val cLow = Customer(id = "c1", name = "Amit", fatherName = "Suresh", village = "Khera", phone = "9876543210", totalUdhari = BigDecimal("500"))
-        val cHigh = Customer(id = "c2", name = "Deepak", fatherName = "Mahesh", village = "Rampur", phone = "9123456789", totalUdhari = BigDecimal("4200"))
-        val cClear = Customer(id = "c3", name = "Vikram", fatherName = "Hari", village = "Nagar", phone = "9000011111", totalUdhari = BigDecimal.ZERO)
+        val cLow = Customer(id = "c1", name = "Customer A", fatherName = "Guardian A", village = "Village A", phone = "9000000001", totalUdhari = BigDecimal("500"))
+        val cHigh = Customer(id = "c2", name = "Customer B", fatherName = "Guardian B", village = "Village B", phone = "9000000002", totalUdhari = BigDecimal("4200"))
+        val cClear = Customer(id = "c3", name = "Customer C", fatherName = "Guardian C", village = "Village C", phone = "9000000003", totalUdhari = BigDecimal.ZERO)
 
         val listReport = ReportsDataEngine.buildCustomerListReport(listOf(cLow, cHigh, cClear))
-        assertEquals(listOf("Deepak", "Amit", "Vikram"), listReport.rows.map { it.customer.name })
-        assertEquals("9123456789", listReport.rows.first().fullPhone)
-        assertEquals("••••••6789", listReport.rows.first().maskedPhone)
+        assertEquals(listOf("Customer B", "Customer A", "Customer C"), listReport.rows.map { it.customer.name })
+        assertEquals("9000000002", listReport.rows.first().fullPhone)
+        assertEquals("••••••0002", listReport.rows.first().maskedPhone)
 
         // §7: Multi-party Customer List PDF masks phone numbers
         val listPdf = ReportExportBuilders.buildCustomerListPdf(listReport, shopHeader)
-        assertTrue(listPdf.rows.all { row -> !row[2].contains("9123456789") && !row[2].contains("9876543210") })
-        assertEquals("••••••6789", listPdf.rows.first()[2])
+        assertTrue(listPdf.rows.all { row -> !row[2].contains("9000000002") && !row[2].contains("9000000001") })
+        assertEquals("••••••0002", listPdf.rows.first()[2])
 
         // Search filter works by name or phone
-        val filtered = ReportsDataEngine.buildCustomerListReport(listOf(cLow, cHigh, cClear), query = "43210")
+        val filtered = ReportsDataEngine.buildCustomerListReport(listOf(cLow, cHigh, cClear), query = "0001")
         assertEquals(1, filtered.totalCount)
-        assertEquals("Amit", filtered.rows.first().customer.name)
+        assertEquals("Customer A", filtered.rows.first().customer.name)
     }
 
     @Test
@@ -421,7 +421,7 @@ class ReportsGuidelinesTest {
         assertEquals("4 supplier bills", ReportsDataEngine.formatSupplierBillCount(4))
 
         // §6 filename sanitization (only [A-Za-z0-9_-])
-        val cleanName = ReportsDataEngine.buildReportFileName("Rahul & Sons / Stmt!", "1Dec-9Dec2026", "pdf")
+        val cleanName = ReportsDataEngine.buildReportFileName("Customer & Sons / Stmt!", "1Dec-9Dec2026", "pdf")
         assertTrue(cleanName.matches(Regex("^[A-Za-z0-9_-]+\\.pdf$")))
 
         // Indian FY Quarter: Dec 9 2026 -> Oct 1 – Dec 9 2026
@@ -434,13 +434,13 @@ class ReportsGuidelinesTest {
 
     @Test
     fun csvExport_includesUtf8Bom_hindiText_plainNumbers_andFormulaSafety() {
-        val cHindi = Customer(id = "c1", name = "रामेश्वर यादव", fatherName = "=SUM(A1:A2)", village = "रामपुर", phone = "9876543210", totalUdhari = BigDecimal("12500.50"))
+        val cHindi = Customer(id = "c1", name = "ग्राहक ए", fatherName = "=SUM(A1:A2)", village = "गाँव ए", phone = "9000000001", totalUdhari = BigDecimal("12500.50"))
         val report = ReportsDataEngine.buildCustomerListReport(listOf(cHindi))
         val csvSpec = ReportExportBuilders.buildCustomerListCsv(report, asOfMillis = dateMillis(2026, 12, 9))
         val csvContent = ReportExportEngine.buildCsvContentWithBom(csvSpec)
 
         assertTrue("CSV must start with UTF-8 BOM", csvContent.startsWith("\uFEFF"))
-        assertTrue("Hindi name preserved", csvContent.contains("रामेश्वर यादव"))
+        assertTrue("Hindi name preserved", csvContent.contains("ग्राहक ए"))
         assertTrue("Plain number without rupee/comma", csvContent.contains(",12500.5"))
         assertFalse("CSV amounts must not contain rupee symbol", csvContent.contains("₹"))
         assertTrue("Formula injection neutralized", csvContent.contains("'=SUM(A1:A2)"))
@@ -482,37 +482,37 @@ class ReportsGuidelinesTest {
         val range = rangeDec1To9()
         val seeds = listOf(
             SupplierProfileSeed(
-                firmName = "Ganga Feed Traders",
-                city = "Hapur",
-                phone = "9988776655",
+                firmName = "Supplier B",
+                city = "City B",
+                phone = "9000000022",
                 openingBalance = BigDecimal("5000")
             ),
             SupplierProfileSeed(
-                firmName = "Yamuna Mills",
-                city = "Meerut",
-                phone = "9811002233",
+                firmName = "Supplier C",
+                city = "City C",
+                phone = "9000000033",
                 openingBalance = BigDecimal("2000")
             )
         )
         val priorInv = PurchaseInvoice(
-            id = "inv_y_prior",
-            wholesalerName = "Yamuna Mills",
-            invoiceNumber = "YM-1",
+            id = "inv_c_prior",
+            wholesalerName = "Supplier C",
+            invoiceNumber = "SC-1",
             totalInvoiceCost = BigDecimal("4000"),
             paidAmount = BigDecimal("1000"),
             date = dateMillis(2026, 11, 20)
         )
         val decInv = PurchaseInvoice(
-            id = "inv_y_dec",
-            wholesalerName = "Yamuna Mills",
-            invoiceNumber = "YM-2",
+            id = "inv_c_dec",
+            wholesalerName = "Supplier C",
+            invoiceNumber = "SC-2",
             totalInvoiceCost = BigDecimal("3000"),
             paidAmount = BigDecimal("500"),
             date = dateMillis(2026, 12, 3)
         )
         val decPay = SupplierPayment(
-            id = "sp_y_dec",
-            wholesalerName = "Yamuna Mills",
+            id = "sp_c_dec",
+            wholesalerName = "Supplier C",
             amount = BigDecimal("1500"),
             paymentMode = "BANK",
             date = dateMillis(2026, 12, 5)
@@ -524,39 +524,39 @@ class ReportsGuidelinesTest {
             savedSuppliers = seeds
         )
         assertEquals(2, listReport.totalCount)
-        // Sorted highest owed first: Yamuna (6000), Ganga (5000)
-        assertEquals(listOf("Yamuna Mills", "Ganga Feed Traders"), listReport.rows.map { it.supplier.name })
+        // Sorted highest owed first: Supplier C (6000), Supplier B (5000)
+        assertEquals(listOf("Supplier C", "Supplier B"), listReport.rows.map { it.supplier.name })
         assertEquals(0, BigDecimal("11000").compareTo(listReport.totalOwed))
-        val gangaRow = listReport.rows[1]
-        assertEquals("Hapur", gangaRow.supplier.village)
-        assertEquals("••••••6655", gangaRow.maskedPhone)
-        assertEquals(0, BigDecimal("5000").compareTo(gangaRow.supplier.amountOwed))
+        val supplierBRow = listReport.rows[1]
+        assertEquals("City B", supplierBRow.supplier.village)
+        assertEquals("••••••0022", supplierBRow.maskedPhone)
+        assertEquals(0, BigDecimal("5000").compareTo(supplierBRow.supplier.amountOwed))
 
         // Supplier with 0 invoices still produces valid statement honoring openingBalance
-        val gangaStmt = ReportsDataEngine.buildSupplierStatement(
-            supplier = gangaRow.supplier,
+        val supplierBStmt = ReportsDataEngine.buildSupplierStatement(
+            supplier = supplierBRow.supplier,
             allInvoices = listOf(priorInv, decInv),
             allSupplierPayments = listOf(decPay),
             range = range
         )
-        assertTrue(gangaStmt.isEquationValid)
-        assertEquals(0, BigDecimal("5000").compareTo(gangaStmt.openingOwed))
-        assertEquals(0, BigDecimal.ZERO.compareTo(gangaStmt.totalPurchases))
-        assertEquals(0, BigDecimal.ZERO.compareTo(gangaStmt.totalPayments))
-        assertEquals(0, BigDecimal("5000").compareTo(gangaStmt.closingOwed))
+        assertTrue(supplierBStmt.isEquationValid)
+        assertEquals(0, BigDecimal("5000").compareTo(supplierBStmt.openingOwed))
+        assertEquals(0, BigDecimal.ZERO.compareTo(supplierBStmt.totalPurchases))
+        assertEquals(0, BigDecimal.ZERO.compareTo(supplierBStmt.totalPayments))
+        assertEquals(0, BigDecimal("5000").compareTo(supplierBStmt.closingOwed))
 
         // Supplier with openingBalance + prior invoice + in-period activity satisfies equation
-        val yamunaStmt = ReportsDataEngine.buildSupplierStatement(
+        val supplierCStmt = ReportsDataEngine.buildSupplierStatement(
             supplier = listReport.rows[0].supplier,
             allInvoices = listOf(priorInv, decInv),
             allSupplierPayments = listOf(decPay),
             range = range
         )
-        assertTrue(yamunaStmt.isEquationValid)
-        assertEquals(0, BigDecimal("5000").compareTo(yamunaStmt.openingOwed))
-        assertEquals(0, BigDecimal("3000").compareTo(yamunaStmt.totalPurchases))
-        assertEquals(0, BigDecimal("2000").compareTo(yamunaStmt.totalPayments))
-        assertEquals(0, BigDecimal("6000").compareTo(yamunaStmt.closingOwed))
+        assertTrue(supplierCStmt.isEquationValid)
+        assertEquals(0, BigDecimal("5000").compareTo(supplierCStmt.openingOwed))
+        assertEquals(0, BigDecimal("3000").compareTo(supplierCStmt.totalPurchases))
+        assertEquals(0, BigDecimal("2000").compareTo(supplierCStmt.totalPayments))
+        assertEquals(0, BigDecimal("6000").compareTo(supplierCStmt.closingOwed))
     }
 
     @Test
@@ -564,9 +564,9 @@ class ReportsGuidelinesTest {
         val range = rangeDec1To9()
         val invTime = dateMillis(2026, 12, 4, 10)
         val invoice = PurchaseInvoice(
-            id = "inv_balaji",
-            wholesalerName = "Balaji Mills",
-            invoiceNumber = "BM-10",
+            id = "inv_d",
+            wholesalerName = "Supplier D",
+            invoiceNumber = "SD-10",
             totalInvoiceCost = BigDecimal("8000"),
             paidAmount = BigDecimal("2000"),
             date = invTime
@@ -575,7 +575,7 @@ class ReportsGuidelinesTest {
         val linkedPurchaseEntry = PurchaseEntry(
             id = "pe_linked",
             date = invTime + 500L,
-            wholesalerName = "Balaji Mills",
+            wholesalerName = "Supplier D",
             productId = "p1",
             quantityKg = BigDecimal("200"),
             totalPurchaseCost = BigDecimal("8000"),
@@ -586,7 +586,7 @@ class ReportsGuidelinesTest {
         val standaloneLegacy = PurchaseEntry(
             id = "pe_legacy",
             date = dateMillis(2026, 12, 6, 11),
-            wholesalerName = "Kisan Feeds",
+            wholesalerName = "Supplier E",
             productId = "p2",
             quantityKg = BigDecimal("150"),
             totalPurchaseCost = BigDecimal("4500"),
@@ -600,25 +600,25 @@ class ReportsGuidelinesTest {
             legacyPurchases = listOf(linkedPurchaseEntry, standaloneLegacy)
         )
         assertEquals(2, listReport.totalCount)
-        val balaji = listReport.rows.first { it.supplier.name == "Balaji Mills" }.supplier
-        val kisan = listReport.rows.first { it.supplier.name == "Kisan Feeds" }.supplier
-        assertEquals(0, BigDecimal("8000").compareTo(balaji.totalPurchases))
-        assertEquals(0, BigDecimal("6000").compareTo(balaji.amountOwed))
-        assertEquals(1, balaji.invoiceCount)
+        val supplierD = listReport.rows.first { it.supplier.name == "Supplier D" }.supplier
+        val supplierE = listReport.rows.first { it.supplier.name == "Supplier E" }.supplier
+        assertEquals(0, BigDecimal("8000").compareTo(supplierD.totalPurchases))
+        assertEquals(0, BigDecimal("6000").compareTo(supplierD.amountOwed))
+        assertEquals(1, supplierD.invoiceCount)
 
-        assertEquals(0, BigDecimal("4500").compareTo(kisan.totalPurchases))
-        assertEquals(0, BigDecimal("4500").compareTo(kisan.amountOwed))
+        assertEquals(0, BigDecimal("4500").compareTo(supplierE.totalPurchases))
+        assertEquals(0, BigDecimal("4500").compareTo(supplierE.amountOwed))
 
-        val kisanStmt = ReportsDataEngine.buildSupplierStatement(
-            supplier = kisan,
+        val supplierEStmt = ReportsDataEngine.buildSupplierStatement(
+            supplier = supplierE,
             allInvoices = listOf(invoice),
             allSupplierPayments = emptyList(),
             range = range,
             legacyPurchases = listOf(linkedPurchaseEntry, standaloneLegacy)
         )
-        assertTrue(kisanStmt.isEquationValid)
-        assertEquals(1, kisanStmt.rows.size)
-        assertEquals(0, BigDecimal("4500").compareTo(kisanStmt.closingOwed))
+        assertTrue(supplierEStmt.isEquationValid)
+        assertEquals(1, supplierEStmt.rows.size)
+        assertEquals(0, BigDecimal("4500").compareTo(supplierEStmt.closingOwed))
     }
 
     @Test
@@ -626,7 +626,7 @@ class ReportsGuidelinesTest {
         val range = rangeDec1To9()
         val upiInv = PurchaseInvoice(
             id = "inv_upi",
-            wholesalerName = "Sharma Agro Mills",
+            wholesalerName = "Supplier A",
             invoiceNumber = "SA-99",
             totalInvoiceCost = BigDecimal("5000"),
             paidAmount = BigDecimal("3200"),

@@ -1745,7 +1745,7 @@ private fun CallerPopupCustomPositionEditor(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "R",
+                                text = "C",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = KwGoldText
@@ -1753,14 +1753,14 @@ private fun CallerPopupCustomPositionEditor(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Rahul",
+                                text = "Customer Name",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = KwText,
                                 maxLines = 1
                             )
                             Text(
-                                text = "S/o Ramesh · Gohra",
+                                text = "S/o Guardian · Village",
                                 fontSize = 7.5.sp,
                                 color = KwTextSecondary,
                                 maxLines = 1,

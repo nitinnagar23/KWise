@@ -115,9 +115,9 @@ class AuditFixesRegressionTest {
         repo.saveCustomer(
             Customer(
                 id = custId,
-                name = "Ramesh Dairy",
-                phone = "9876543210",
-                village = "Jaipur"
+                name = "Party A",
+                phone = "9000000001",
+                village = "City A"
             )
         )
 
@@ -157,9 +157,9 @@ class AuditFixesRegressionTest {
         val bill = BillData(
             billNumber = "1042",
             date = System.currentTimeMillis(),
-            customerName = "Suresh Yadav",
-            customerPhone = "9876543210",
-            customerVillage = "Alwar",
+            customerName = "Customer A",
+            customerPhone = "9000000001",
+            customerVillage = "City B",
             items = listOf(
                 BillItem(
                     feedName = "Mustard Khal",
@@ -183,9 +183,9 @@ class AuditFixesRegressionTest {
 
         val fullText = BillGenerator.generateWhatsAppText(
             bill = bill,
-            shopName = "Shree Ram Pashu Aahar",
-            shopUpiId = "ram@upi",
-            shopGstin = "08ABCDE1234F1Z5",
+            shopName = "Sample Shop",
+            shopUpiId = "shop@bank",
+            shopGstin = "00AAAAA0000A1Z5",
             layoutConfig = BillLayoutConfig(
                 billPrefix = "INV-",
                 showGstin = true,
@@ -196,18 +196,18 @@ class AuditFixesRegressionTest {
             )
         )
         assertTrue(fullText.contains("INV-1042"))
-        assertTrue(fullText.contains("GSTIN: 08ABCDE1234F1Z5"))
+        assertTrue(fullText.contains("GSTIN: 00AAAAA0000A1Z5"))
         assertTrue(fullText.contains("Incl. GST"))
         assertTrue(fullText.contains("CGST"))
         assertTrue(fullText.contains("SGST"))
-        assertTrue(fullText.contains("ram@upi"))
-        assertTrue(fullText.contains("Suresh Yadav"))
+        assertTrue(fullText.contains("shop@bank"))
+        assertTrue(fullText.contains("Customer A"))
 
         val minimalText = BillGenerator.generateWhatsAppText(
             bill = bill,
-            shopName = "Shree Ram Pashu Aahar",
-            shopUpiId = "ram@upi",
-            shopGstin = "08ABCDE1234F1Z5",
+            shopName = "Sample Shop",
+            shopUpiId = "shop@bank",
+            shopGstin = "00AAAAA0000A1Z5",
             layoutConfig = BillLayoutConfig(
                 billPrefix = "#",
                 showGstin = false,
@@ -219,9 +219,9 @@ class AuditFixesRegressionTest {
         )
         assertTrue(minimalText.contains("#1042"))
         assertFalse(minimalText.contains("GSTIN:"))
-        assertFalse(minimalText.contains("Suresh Yadav"))
+        assertFalse(minimalText.contains("Customer A"))
         assertFalse(minimalText.contains("CGST"))
-        assertFalse(minimalText.contains("ram@upi"))
+        assertFalse(minimalText.contains("shop@bank"))
     }
 
     @Test
@@ -271,11 +271,11 @@ class AuditFixesRegressionTest {
             extraPrefs = extraPrefs,
             templateId = "overdue_notice",
             isHindi = false,
-            customerName = "Ramesh",
+            customerName = "Customer A",
             amountFormatted = "₹1,200",
             promiseDateFormatted = "10 May",
             balanceFormatted = "₹1,200",
-            shopName = "Shree Ram Store",
+            shopName = "Sample Shop",
             shopUpi = ""
         )
         assertFalse(renderedWithoutUpi.contains("{upi}"))
@@ -330,16 +330,16 @@ class AuditFixesRegressionTest {
             repository = repo,
             selectedPairs = listOf(p1 to 10, p2 to 60),
             metaMap = mapOf(
-                p1.id to InventoryItemMeta(supplierName = "Gupta Oil Mills"),
-                p2.id to InventoryItemMeta(supplierName = "Sharma Traders")
+                p1.id to InventoryItemMeta(supplierName = "Supplier A"),
+                p2.id to InventoryItemMeta(supplierName = "Supplier B")
             ),
             recordedByUserId = admin.id,
             performedByRole = Role.ADMINISTRATOR
         )
         assertEquals(2, createdInvoices.size)
         val allInvoices = repo.allPurchaseInvoices.first()
-        assertTrue(allInvoices.any { it.wholesalerName == "Gupta Oil Mills" })
-        assertTrue(allInvoices.any { it.wholesalerName == "Sharma Traders" })
+        assertTrue(allInvoices.any { it.wholesalerName == "Supplier A" })
+        assertTrue(allInvoices.any { it.wholesalerName == "Supplier B" })
 
         // 3. Local backup snapshot creation + JSON restore roundtrip
         val customers = repo.allCustomers.first()

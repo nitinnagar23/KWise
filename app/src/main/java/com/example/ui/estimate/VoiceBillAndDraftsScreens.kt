@@ -1275,7 +1275,7 @@ private fun parseVoiceTranscript(
 
     clauses.forEachIndexed { idx, clause ->
         val cLower = clause.lowercase(Locale.ROOT)
-        // Skip pure customer clauses like "Ramesh ke naam" or "Sunita ko udhari mein"
+        // Skip pure customer clauses like "Customer ke naam" or "Customer ko udhari mein"
         if (cLower.contains("ke naam") || cLower.contains("udhari mein")) {
             return@forEachIndexed
         }

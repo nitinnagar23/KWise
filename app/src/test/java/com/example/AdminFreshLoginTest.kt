@@ -16,13 +16,13 @@ class AdminFreshLoginTest {
     @Test
     fun parseRegisteredShop_returnsShopWhenRealProfileExists() {
         val data = mapOf<String, Any?>(
-            "shopName" to "Nagar Pashu Aahar",
-            "ownerName" to "Nitin Nagar",
-            "email" to "nitin@example.com",
-            "shopPhone" to "+91 9876543210",
-            "shopAddress" to "Gohra, Bulandshahr",
-            "shopGstin" to "09ABCDE1234F1Z5",
-            "shopUpiId" to "nitin@upi",
+            "shopName" to "Sample Feed Store",
+            "ownerName" to "Owner A",
+            "email" to "owner@example.com",
+            "shopPhone" to "+91 9000000001",
+            "shopAddress" to "Village A, District A",
+            "shopGstin" to "27AAAAA0000A1Z5",
+            "shopUpiId" to "owner@bank",
             "watchThreshold" to 2500.0,
             "criticalThreshold" to 6000.0,
             "updatedAt" to 1765000000000L
@@ -31,18 +31,18 @@ class AdminFreshLoginTest {
         val shop = AdminFreshLoginLogic.parseRegisteredShopFromMap(
             adminUid = "admin-uid-1",
             data = data,
-            accountEmail = "nitin@example.com",
-            accountDisplayName = "Nitin"
+            accountEmail = "owner@example.com",
+            accountDisplayName = "Owner A"
         )
 
         assertNotNull(shop)
         assertEquals("admin-uid-1", shop!!.shopId)
-        assertEquals("Nagar Pashu Aahar", shop.shopName)
-        assertEquals("Nitin Nagar", shop.ownerName)
-        assertEquals("+91 9876543210", shop.shopPhone)
-        assertEquals("Gohra, Bulandshahr", shop.shopAddress)
-        assertEquals("09ABCDE1234F1Z5", shop.shopGstin)
-        assertEquals("nitin@upi", shop.shopUpiId)
+        assertEquals("Sample Feed Store", shop.shopName)
+        assertEquals("Owner A", shop.ownerName)
+        assertEquals("+91 9000000001", shop.shopPhone)
+        assertEquals("Village A, District A", shop.shopAddress)
+        assertEquals("27AAAAA0000A1Z5", shop.shopGstin)
+        assertEquals("owner@bank", shop.shopUpiId)
         assertEquals(2500.0, shop.watchThreshold, 0.001)
         assertEquals(6000.0, shop.criticalThreshold, 0.001)
         assertEquals(1765000000000L, shop.updatedAtMillis)
@@ -82,7 +82,7 @@ class AdminFreshLoginTest {
     fun parseRegisteredShop_preservesDefaultNamedShopIfMetadataOrBusinessDataExists() {
         val placeholderWithPhone = mapOf<String, Any?>(
             "shopName" to "KhataWise Store",
-            "shopPhone" to "+91 9999988888"
+            "shopPhone" to "+91 9000000002"
         )
         val withPhone = AdminFreshLoginLogic.parseRegisteredShopFromMap(
             adminUid = "admin-uid-3",
@@ -93,7 +93,7 @@ class AdminFreshLoginTest {
         )
         assertNotNull(withPhone)
         assertEquals("KhataWise Store", withPhone!!.shopName)
-        assertEquals("+91 9999988888", withPhone.shopPhone)
+        assertEquals("+91 9000000002", withPhone.shopPhone)
 
         val placeholderWithCloudRecords = mapOf<String, Any?>(
             "shopName" to "Pashu Aahar Store"
@@ -113,13 +113,13 @@ class AdminFreshLoginTest {
     fun buildReadOnlyShopInfoRows_showsAllFieldsAndMarksMissingOptionalFields() {
         val shop = RegisteredShopInfo(
             shopId = "uid-10",
-            shopName = "Shree Balaji Feed Store",
-            ownerName = "Rahul Sharma",
-            accountEmail = "rahul@example.com",
-            shopPhone = "+91 9811122233",
-            shopAddress = "Gohra",
+            shopName = "Sample Shop B",
+            ownerName = "Owner B",
+            accountEmail = "ownerb@example.com",
+            shopPhone = "+91 9000000003",
+            shopAddress = "Village A",
             shopGstin = "",
-            shopUpiId = "rahul@okaxis",
+            shopUpiId = "ownerb@bank",
             updatedAtMillis = 0L
         )
 
@@ -131,15 +131,15 @@ class AdminFreshLoginTest {
 
         assertEquals(8, rows.size)
         val byKey = rows.associateBy { it.key }
-        assertEquals("Shree Balaji Feed Store", byKey["shop_name"]?.value)
+        assertEquals("Sample Shop B", byKey["shop_name"]?.value)
         assertFalse(byKey["shop_name"]!!.isMissing)
-        assertEquals("Rahul Sharma", byKey["owner_name"]?.value)
-        assertEquals("rahul@example.com", byKey["admin_email"]?.value)
-        assertEquals("+91 9811122233", byKey["shop_phone"]?.value)
-        assertEquals("Gohra", byKey["shop_address"]?.value)
+        assertEquals("Owner B", byKey["owner_name"]?.value)
+        assertEquals("ownerb@example.com", byKey["admin_email"]?.value)
+        assertEquals("+91 9000000003", byKey["shop_phone"]?.value)
+        assertEquals("Village A", byKey["shop_address"]?.value)
         assertEquals("Not set", byKey["shop_gstin"]?.value)
         assertTrue(byKey["shop_gstin"]!!.isMissing)
-        assertEquals("rahul@okaxis", byKey["shop_upi"]?.value)
+        assertEquals("ownerb@bank", byKey["shop_upi"]?.value)
         assertFalse(byKey["shop_upi"]!!.isMissing)
         assertEquals("Not set", byKey["last_updated"]?.value)
         assertTrue(byKey["last_updated"]!!.isMissing)
@@ -149,11 +149,11 @@ class AdminFreshLoginTest {
     fun stateTransitions_handleShopFoundReadOnlyReviewBackAndNoShopRegistered() {
         val sampleShop = RegisteredShopInfo(
             shopId = "uid-1",
-            shopName = "Kisan Feed Center",
-            ownerName = "Amit",
-            accountEmail = "amit@example.com",
-            shopPhone = "+91 9000011111",
-            shopAddress = "Aaghapur",
+            shopName = "Sample Shop C",
+            ownerName = "Owner C",
+            accountEmail = "ownerc@example.com",
+            shopPhone = "+91 9000000004",
+            shopAddress = "Village B",
             shopGstin = "",
             shopUpiId = ""
         )
@@ -201,6 +201,6 @@ class AdminFreshLoginTest {
         assertTrue(AdminFreshLoginLogic.isPlaceholderShopName("KhataWise Store"))
         assertTrue(AdminFreshLoginLogic.isPlaceholderShopName("  khatawise store  "))
         assertTrue(AdminFreshLoginLogic.isPlaceholderShopName("Pashu Aahar Store"))
-        assertFalse(AdminFreshLoginLogic.isPlaceholderShopName("Gohra Feed Mart"))
+        assertFalse(AdminFreshLoginLogic.isPlaceholderShopName("Sample Feed Mart"))
     }
 }

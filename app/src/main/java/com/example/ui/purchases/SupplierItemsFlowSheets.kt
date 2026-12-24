@@ -953,7 +953,7 @@ fun PurchaseNewItemScreen(
                         itemName = it
                         showNameRequiredError = false
                     },
-                    placeholder = tr("e.g. Cattle Feed Gold", "जैसे पशु आहार गोल्ड"),
+                    placeholder = tr("e.g. Item name", "जैसे आइटम का नाम"),
                     modifier = Modifier.testTag("new_item_name_input")
                 )
                 if (showNameRequiredError) {

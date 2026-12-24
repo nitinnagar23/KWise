@@ -53,12 +53,12 @@ class UpiQrFeatureTest {
     @Test
     fun linkFormat_for1450_and_0_50_exactSpecNoTnNoTr() {
         val link1450 = UpiQrLogic.buildUpiPaymentLink(
-            upiId = "sharma@okaxis",
-            payeeName = "Sharma Feeds",
+            upiId = "shop@bank",
+            payeeName = "Sample Shop",
             amount = BigDecimal("1450")
         )
         assertEquals(
-            "upi://pay?pa=sharma@okaxis&pn=Sharma%20Feeds&am=1450.00&cu=INR",
+            "upi://pay?pa=shop@bank&pn=Sample%20Shop&am=1450.00&cu=INR",
             link1450
         )
         assertFalse(link1450.contains("&tn="))
@@ -66,30 +66,30 @@ class UpiQrFeatureTest {
         assertFalse(link1450.contains("+"))
 
         val linkPaise = UpiQrLogic.buildUpiPaymentLink(
-            upiId = "sharma.dairy_1@ybl",
-            payeeName = "Sharma Dairy",
+            upiId = "shop.counter_1@bank",
+            payeeName = "Sample Shop B",
             amount = BigDecimal("0.5")
         )
         assertEquals(
-            "upi://pay?pa=sharma.dairy_1@ybl&pn=Sharma%20Dairy&am=0.50&cu=INR",
+            "upi://pay?pa=shop.counter_1@bank&pn=Sample%20Shop%20B&am=0.50&cu=INR",
             linkPaise
         )
     }
 
     @Test
     fun payeeName_withSpaces_HindiLetters_and30CharCap() {
-        val hindiName = "शर्मा पशु आहार भंडार"
+        val hindiName = "सैंपल पशु आहार भंडार"
         val link = UpiQrLogic.buildUpiPaymentLink(
-            upiId = "sharma@okhdfcbank",
+            upiId = "shop@bank",
             payeeName = "  $hindiName  ",
             amount = BigDecimal("750")
         )
-        assertTrue(link.startsWith("upi://pay?pa=sharma@okhdfcbank&pn="))
+        assertTrue(link.startsWith("upi://pay?pa=shop@bank&pn="))
         assertTrue(link.endsWith("&am=750.00&cu=INR"))
         assertFalse(link.contains("+"))
         assertTrue(link.contains("%20"))
 
-        val longName = "Shri Ganesh Pashu Aahar And Dairy Wholesale Center"
+        val longName = "Sample Wholesale Feed And Store Supply Center Name"
         val capped = UpiQrLogic.sanitizePayeeName(longName)
         assertTrue(capped.length <= UpiQrLogic.MAX_PAYEE_NAME_LENGTH)
     }
@@ -109,16 +109,16 @@ class UpiQrFeatureTest {
 
     @Test
     fun upiIdValidation_checksAllowedCharactersAndFormat() {
-        assertTrue(UpiQrLogic.validateUpiId("sharma@okaxis"))
+        assertTrue(UpiQrLogic.validateUpiId("shop@bank"))
         assertTrue(UpiQrLogic.validateUpiId("shop.counter_1-a@sbi"))
-        assertTrue(UpiQrLogic.validateUpiId("9876543210@ybl"))
+        assertTrue(UpiQrLogic.validateUpiId("9000000001@bank"))
 
         assertFalse(UpiQrLogic.validateUpiId(""))
-        assertFalse(UpiQrLogic.validateUpiId("sharma"))
-        assertFalse(UpiQrLogic.validateUpiId("@okaxis"))
-        assertFalse(UpiQrLogic.validateUpiId("sharma@"))
-        assertFalse(UpiQrLogic.validateUpiId("sharma @okaxis"))
-        assertFalse(UpiQrLogic.validateUpiId("sharma@@okaxis"))
+        assertFalse(UpiQrLogic.validateUpiId("sample"))
+        assertFalse(UpiQrLogic.validateUpiId("@bank"))
+        assertFalse(UpiQrLogic.validateUpiId("sample@"))
+        assertFalse(UpiQrLogic.validateUpiId("sample @bank"))
+        assertFalse(UpiQrLogic.validateUpiId("sample@@bank"))
         assertFalse(UpiQrLogic.validateUpiId("a@b"))
     }
 
@@ -126,9 +126,9 @@ class UpiQrFeatureTest {
     fun renderedGPayStyle1024Png_decodesBackToExactUpiLink_andHasWhiteQuietZone() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val linksToVerify = listOf(
-            UpiQrLogic.buildUpiPaymentLink("sharma@okaxis", "Sharma Feeds", BigDecimal("1450")),
-            UpiQrLogic.buildUpiPaymentLink("counter2@ybl", "Kisan Pashu Aahar", BigDecimal("0.50")),
-            UpiQrLogic.buildUpiPaymentLink("shop@oksbi", "शर्मा पशु आहार", BigDecimal("99999.50"))
+            UpiQrLogic.buildUpiPaymentLink("shop@bank", "Sample Shop", BigDecimal("1450")),
+            UpiQrLogic.buildUpiPaymentLink("counter2@bank", "Sample Store", BigDecimal("0.50")),
+            UpiQrLogic.buildUpiPaymentLink("shop2@bank", "सैंपल पशु आहार", BigDecimal("99999.50"))
         )
 
         for (expectedLink in linksToVerify) {
@@ -155,7 +155,7 @@ class UpiQrFeatureTest {
     fun shareQrImageOnly_savesExactFilename_noExtraText_andCleansOldCache() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val amount = BigDecimal("1450")
-        val link = UpiQrLogic.buildUpiPaymentLink("sharma@okaxis", "Sharma Feeds", amount)
+        val link = UpiQrLogic.buildUpiPaymentLink("shop@bank", "Sample Shop", amount)
 
         // Seed a stale >24h file to verify cleanup
         val cacheDir = UpiDevicePrefs.getQrCacheDir(context)
@@ -197,8 +197,8 @@ class UpiQrFeatureTest {
             currentDefaultId = null,
             editingId = null,
             label = "Shop UPI",
-            upiId = "sharma@okaxis",
-            payeeName = "Sharma Feeds",
+            upiId = "shop@bank",
+            payeeName = "Sample Shop",
             makeDefault = false, // First ID auto-becomes default even if false
             nowMillis = 1000L,
             newId = "upi_1"
@@ -211,8 +211,8 @@ class UpiQrFeatureTest {
             currentDefaultId = firstSave.deviceDefaultId,
             editingId = null,
             label = "Counter 2",
-            upiId = "counter2@ybl",
-            payeeName = "Sharma Counter 2",
+            upiId = "counter2@bank",
+            payeeName = "Sample Counter 2",
             makeDefault = false,
             nowMillis = 2000L,
             newId = "upi_2"
@@ -221,8 +221,8 @@ class UpiQrFeatureTest {
         assertEquals("upi_1", secondSave.deviceDefaultId)
 
         // Duplicate warning check (case-insensitive)
-        assertNotNull(UpiQrLogic.findDuplicateUpiAccount(secondSave.accounts, "SHARMA@OKAXIS"))
-        assertNull(UpiQrLogic.findDuplicateUpiAccount(secondSave.accounts, "SHARMA@OKAXIS", excludeId = "upi_1"))
+        assertNotNull(UpiQrLogic.findDuplicateUpiAccount(secondSave.accounts, "SHOP@BANK"))
+        assertNull(UpiQrLogic.findDuplicateUpiAccount(secondSave.accounts, "SHOP@BANK", excludeId = "upi_1"))
 
         // Two devices share the same synced list but have different local defaults (§5.3)
         val syncedJson = UpiQrLogic.serializeAccounts(secondSave.accounts)
@@ -251,13 +251,13 @@ class UpiQrFeatureTest {
     fun legacyShopUpiMigration_talkBackLabel_andPayerSplitCustomerOnlineShare() {
         val migrated = UpiQrLogic.resolveEffectiveAccounts(
             upiAccountsJson = "",
-            legacyShopUpiId = "legacy@okicici",
-            shopName = "Kisan Feeds"
+            legacyShopUpiId = "legacy@bank",
+            shopName = "Sample Store"
         )
         assertEquals(1, migrated.size)
-        assertEquals("legacy@okicici", migrated.first().upiId)
+        assertEquals("legacy@bank", migrated.first().upiId)
         assertEquals("Shop UPI", migrated.first().label)
-        assertEquals("Kisan Feeds", migrated.first().payeeName)
+        assertEquals("Sample Store", migrated.first().payeeName)
 
         // TalkBack label & Indian currency grouping (§7)
         assertEquals(
@@ -272,8 +272,8 @@ class UpiQrFeatureTest {
         val payerShare = BigDecimal("1200")
         val customerOnlineShare = billTotal.subtract(payerShare).max(BigDecimal.ZERO)
         val splitQrLink = UpiQrLogic.buildUpiPaymentLink(
-            upiId = "sharma@okaxis",
-            payeeName = "Sharma Feeds",
+            upiId = "shop@bank",
+            payeeName = "Sample Shop",
             amount = customerOnlineShare
         )
         assertTrue(splitQrLink.contains("am=800.00"))
@@ -284,10 +284,10 @@ class UpiQrFeatureTest {
     fun openAmountHomeQr_linkFormat_roundTripDecode_filename_andTalkBackLabel() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val openLink = UpiQrLogic.buildOpenAmountUpiPaymentLink(
-            upiId = "sharma@okaxis",
-            payeeName = "Sharma Feeds"
+            upiId = "shop@bank",
+            payeeName = "Sample Shop"
         )
-        assertEquals("upi://pay?pa=sharma@okaxis&pn=Sharma%20Feeds&cu=INR", openLink)
+        assertEquals("upi://pay?pa=shop@bank&pn=Sample%20Shop&cu=INR", openLink)
         assertFalse(openLink.contains("&am="))
         assertFalse(openLink.contains("&tn="))
         assertFalse(openLink.contains("&tr="))
@@ -345,22 +345,22 @@ class UpiQrFeatureTest {
 
         // Optional note: omitted when null/blank, included with %20 when provided
         val linkWithoutNote = UpiQrLogic.buildUpiPaymentLink(
-            upiId = "gurjar@upi",
-            payeeName = "Gurjar",
+            upiId = "payee@bank",
+            payeeName = "Payee",
             amount = BigDecimal("1500"),
             note = "   "
         )
-        assertEquals("upi://pay?pa=gurjar@upi&pn=Gurjar&am=1500.00&cu=INR", linkWithoutNote)
+        assertEquals("upi://pay?pa=payee@bank&pn=Payee&am=1500.00&cu=INR", linkWithoutNote)
         assertFalse(linkWithoutNote.contains("&tn="))
 
         val linkWithNote = UpiQrLogic.buildUpiPaymentLink(
-            upiId = "gurjar@upi",
-            payeeName = "Gurjar",
+            upiId = "payee@bank",
+            payeeName = "Payee",
             amount = BigDecimal("1500"),
             note = "Business payment"
         )
         assertEquals(
-            "upi://pay?pa=gurjar@upi&pn=Gurjar&am=1500.00&cu=INR&tn=Business%20payment",
+            "upi://pay?pa=payee@bank&pn=Payee&am=1500.00&cu=INR&tn=Business%20payment",
             linkWithNote
         )
     }

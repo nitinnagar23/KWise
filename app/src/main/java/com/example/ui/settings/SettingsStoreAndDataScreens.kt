@@ -243,7 +243,7 @@ class SettingsExtraPrefsStore(context: Context) {
         set(value) = prefs.edit().putString("legal_name", value).apply()
 
     var gstState: String
-        get() = prefs.getString("gst_state", "Rajasthan") ?: "Rajasthan"
+        get() = prefs.getString("gst_state", "") ?: ""
         set(value) = prefs.edit().putString("gst_state", value).apply()
 
     var defaultHsn: String
@@ -1255,7 +1255,7 @@ fun UpiAndGstSubScreen(
                                 OutlinedTextField(
                                     value = gstin,
                                     onValueChange = { gstin = it.uppercase().take(15) },
-                                    placeholder = { Text("08ABCDE1234F1Z5", color = KwTextMuted) },
+                                    placeholder = { Text("15-character GSTIN", color = KwTextMuted) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(12.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
@@ -1316,10 +1316,10 @@ fun UpiAndGstSubScreen(
                                                 horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
                                                 Text(
-                                                    text = gstState,
+                                                    text = gstState.ifBlank { tr("Select state", "राज्य चुनें") },
                                                     fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = KwTextPrimary,
+                                                    fontWeight = if (gstState.isBlank()) FontWeight.Normal else FontWeight.SemiBold,
+                                                    color = if (gstState.isBlank()) KwTextMuted else KwTextPrimary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )

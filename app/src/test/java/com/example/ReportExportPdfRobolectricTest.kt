@@ -26,9 +26,9 @@ import java.util.Calendar
 class ReportExportPdfRobolectricTest {
 
     private val shopHeader = ReportShopHeaderInfo(
-        shopName = "Nitin Pashu Aahar",
-        villageOrAddress = "Rampur Mandi",
-        phone = "9876543210"
+        shopName = "Sample Shop",
+        villageOrAddress = "Village A",
+        phone = "9000000001"
     )
 
     private fun dateMillis(day: Int): Long = Calendar.getInstance().apply {
@@ -47,10 +47,10 @@ class ReportExportPdfRobolectricTest {
 
         val hindiCustomer = Customer(
             id = "c_hi",
-            name = "रामेश्वर यादव",
-            fatherName = "श्री कृष्ण",
-            village = "रामपुर",
-            phone = "9876543210"
+            name = "ग्राहक ए",
+            fatherName = "अभिभावक ए",
+            village = "गाँव ए",
+            phone = "9000000001"
         )
         val manySales = (1..220).map { i ->
             val paid = if (i % 3 == 0) BigDecimal.ZERO else BigDecimal("1450")
@@ -91,7 +91,7 @@ class ReportExportPdfRobolectricTest {
         assertEquals("UTF-8 BOM byte 1", 0xBB.toByte(), bytes[1])
         assertEquals("UTF-8 BOM byte 2", 0xBF.toByte(), bytes[2])
         val text = String(bytes, StandardCharsets.UTF_8)
-        assertTrue("Hindi name preserved in CSV", text.contains("रामेश्वर यादव"))
+        assertTrue("Hindi name preserved in CSV", text.contains("ग्राहक ए"))
         assertTrue("Plain summable numbers without rupee sign", text.contains(",1450"))
         assertFalse("No rupee symbols in CSV", text.contains("₹"))
 

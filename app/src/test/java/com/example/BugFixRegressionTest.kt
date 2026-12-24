@@ -103,9 +103,9 @@ class BugFixRegressionTest {
         val bill = BillData(
             billNumber = "1042",
             date = 1_700_000_000_000L,
-            customerName = "Ramesh",
-            customerPhone = "9876543210",
-            customerVillage = "Gohra",
+            customerName = "Customer A",
+            customerPhone = "9000000001",
+            customerVillage = "Village A",
             items = listOf(
                 BillItem(
                     feedName = "Chokar",
@@ -124,8 +124,8 @@ class BugFixRegressionTest {
             staffName = "Admin"
         )
 
-        val text = BillGenerator.generateWhatsAppText(bill, "Shree Ram Pashu Aahar")
-        assertTrue(text.contains("SHREE RAM PASHU AAHAR"))
+        val text = BillGenerator.generateWhatsAppText(bill, "Sample Shop")
+        assertTrue(text.contains("SAMPLE SHOP"))
         val fallback = BillGenerator.generateWhatsAppText(bill, "   ")
         assertTrue(fallback.contains("KHATAWISE"))
     }
@@ -215,25 +215,25 @@ class BugFixRegressionTest {
     @Test
     fun newSaleBill_villageChipsAndFourFieldCustomerFilterSortAToZ() {
         val customers = listOf(
-            Customer(id = "c1", name = "Ramu", fatherName = "Tikam Nagar", village = "Gohra", phone = "9811001122"),
-            Customer(id = "c2", name = "Ajay", fatherName = "Mohan", village = "Kheri", phone = "9822003344"),
-            Customer(id = "c3", name = "Babu", fatherName = "Sohan", village = "Gohra", phone = "9833005566")
+            Customer(id = "c1", name = "Gamma", fatherName = "Guardian T", village = "Village A", phone = "9000000001"),
+            Customer(id = "c2", name = "Alpha", fatherName = "Guardian M", village = "Village B", phone = "9000003344"),
+            Customer(id = "c3", name = "Beta", fatherName = "Guardian S", village = "Village A", phone = "9000000003")
         )
         val chips = buildVillageChipCounts(customers)
         assertEquals("All · 3", chips.first().label)
-        assertEquals("Gohra · 2", chips[1].label)
+        assertEquals("Village A · 2", chips[1].label)
 
         // Default A-Z sort
         val allSorted = filterBillCustomers(customers, null, "")
-        assertEquals(listOf("Ajay", "Babu", "Ramu"), allSorted.map { it.name })
+        assertEquals(listOf("Alpha", "Beta", "Gamma"), allSorted.map { it.name })
 
         // Father's name search + village chip filter
-        val byFather = filterBillCustomers(customers, "Gohra", "Tikam")
-        assertEquals(listOf("Ramu"), byFather.map { it.name })
+        val byFather = filterBillCustomers(customers, "Village A", "Guardian T")
+        assertEquals(listOf("Gamma"), byFather.map { it.name })
 
         // Phone search
         val byPhone = filterBillCustomers(customers, null, "3344")
-        assertEquals(listOf("Ajay"), byPhone.map { it.name })
+        assertEquals(listOf("Alpha"), byPhone.map { it.name })
     }
 
     @Test
@@ -254,7 +254,7 @@ class BugFixRegressionTest {
         // Live bag rate is 50 * 35 = 1750 != 1600
         assertTrue(hasLineRateChangedSinceAdded(line, prod, cfg))
 
-        val cust = Customer(id = "c1", name = "Ramu", totalUdhari = BigDecimal("1000"), creditLimit = BigDecimal("2000"))
+        val cust = Customer(id = "c1", name = "Customer A", totalUdhari = BigDecimal("1000"), creditLimit = BigDecimal("2000"))
         assertNotNull(formatCreditGuardMessage(cust, isOverdue = true, newUdhariTotal = BigDecimal("1500"), isReviewStep = true))
 
         assertFalse(canProceedToSaveBill(0, true, null, false, false, false, false))
@@ -289,7 +289,7 @@ class BugFixRegressionTest {
 
     @Test
     fun newSaleBillV2_creditGuardIsQuietForClearUnderHalfLimitAndHiddenWhenClearNoLimitOrZeroDue() {
-        val clearWithLimit = Customer(id = "c1", name = "Ramu", totalUdhari = BigDecimal.ZERO, creditLimit = BigDecimal("10000"))
+        val clearWithLimit = Customer(id = "c1", name = "Customer A", totalUdhari = BigDecimal.ZERO, creditLimit = BigDecimal("10000"))
         val quietGuard = com.example.ui.billing.evaluateCreditGuard(
             customer = clearWithLimit,
             isWalkInCash = false,
@@ -311,7 +311,7 @@ class BugFixRegressionTest {
         assertEquals(null, zeroDueGuard)
 
         // Clear customer with NO limit -> no credit guard (fixes Bug #8!)
-        val clearNoLimit = Customer(id = "c2", name = "Rahul", totalUdhari = BigDecimal.ZERO, creditLimit = BigDecimal.ZERO)
+        val clearNoLimit = Customer(id = "c2", name = "Customer B", totalUdhari = BigDecimal.ZERO, creditLimit = BigDecimal.ZERO)
         val noLimitGuard = com.example.ui.billing.evaluateCreditGuard(
             customer = clearNoLimit,
             isWalkInCash = false,
@@ -322,7 +322,7 @@ class BugFixRegressionTest {
         assertEquals(null, noLimitGuard)
 
         // Overdue customer -> WARNING
-        val overdueCust = Customer(id = "c3", name = "Yogesh Nagar", totalUdhari = BigDecimal("3078"), creditLimit = BigDecimal("10000"))
+        val overdueCust = Customer(id = "c3", name = "Customer C", totalUdhari = BigDecimal("3078"), creditLimit = BigDecimal("10000"))
         val warnGuard = com.example.ui.billing.evaluateCreditGuard(
             customer = overdueCust,
             isWalkInCash = false,
@@ -332,7 +332,7 @@ class BugFixRegressionTest {
         )
         assertNotNull(warnGuard)
         assertEquals(com.example.ui.billing.CreditGuardLevel.WARNING, warnGuard!!.level)
-        assertTrue(warnGuard.message.contains("Yogesh Nagar"))
+        assertTrue(warnGuard.message.contains("Customer C"))
     }
 
     @Test
@@ -386,10 +386,10 @@ class BugFixRegressionTest {
         val bill = BillData(
             billNumber = "1005",
             date = 1_700_000_000_000L,
-            customerName = "Ramu",
-            customerFatherName = "Kajal",
-            customerPhone = "9811001122",
-            customerVillage = "Gohra",
+            customerName = "Customer A",
+            customerFatherName = "Guardian A",
+            customerPhone = "9000000001",
+            customerVillage = "Village A",
             items = listOf(
                 BillItem(
                     feedName = "Makka",
@@ -426,18 +426,18 @@ class BugFixRegressionTest {
         val accounts = listOf(
             com.example.upi.SavedUpiAccount(
                 id = "acc_1",
-                label = """Counter "upiId":"fake@upi", Main""",
-                upiId = "realshop@okaxis",
-                payeeName = """Gurjar "Feed" Store""",
+                label = """Counter "upiId":"dummy@bank", Main""",
+                upiId = "shop@bank",
+                payeeName = """Sample "Feed" Store""",
                 createdAt = 1_700_000_000_000L
             )
         )
         val serialized = com.example.upi.UpiQrLogic.serializeAccounts(accounts)
         val parsed = com.example.upi.UpiQrLogic.deserializeAccounts(serialized)
         assertEquals(1, parsed.size)
-        assertEquals("realshop@okaxis", parsed.first().upiId)
-        assertEquals("""Counter "upiId":"fake@upi", Main""", parsed.first().label)
-        assertEquals("""Gurjar "Feed" Store""", parsed.first().payeeName)
+        assertEquals("shop@bank", parsed.first().upiId)
+        assertEquals("""Counter "upiId":"dummy@bank", Main""", parsed.first().label)
+        assertEquals("""Sample "Feed" Store""", parsed.first().payeeName)
         assertEquals(1_700_000_000_000L, parsed.first().createdAt)
     }
 
@@ -471,7 +471,7 @@ class BugFixRegressionTest {
             displayText = "Today",
             fileTag = "Today"
         )
-        val customer = Customer(id = "c1", name = "Ramesh", phone = "9876543210", village = "Gohra")
+        val customer = Customer(id = "c1", name = "Customer A", phone = "9000000001", village = "Village A")
         val realPayment = com.example.model.PaymentEntry(
             id = "pay_real",
             date = now,
@@ -647,9 +647,9 @@ class BugFixRegressionTest {
     fun customerAccountHistory_openingAdvanceCreditSettlesCreditBillsFifo() {
         val customer = Customer(
             id = "c_adv",
-            name = "Suresh",
-            phone = "9812345678",
-            village = "Gohra",
+            name = "Customer A",
+            phone = "9000000002",
+            village = "Village A",
             phonesJson = """{"openingUdhari":"-500"}""",
             totalUdhari = BigDecimal("700")
         )
@@ -710,10 +710,10 @@ class BugFixRegressionTest {
         val advanceBill = BillData(
             billNumber = "INV/2026/01",
             date = 1_700_000_000_000L,
-            customerName = "Mohan",
+            customerName = "Customer A",
             customerFatherName = "",
-            customerPhone = "9811001122",
-            customerVillage = "Gohra",
+            customerPhone = "9000000001",
+            customerVillage = "Village A",
             items = listOf(
                 BillItem(
                     feedName = "Makka",
@@ -741,8 +741,8 @@ class BugFixRegressionTest {
         assertFalse(waText.contains("New udhari total"))
 
         val supplierAdvance = com.example.model.SupplierKhataSummary(
-            wholesalerName = "Aggarwal Feeds",
-            wholesalerPhone = "9811223344",
+            wholesalerName = "Supplier A",
+            wholesalerPhone = "9000000004",
             totalPurchases = BigDecimal("10000"),
             totalPaid = BigDecimal("11500"),
             balancePayable = BigDecimal("-1500")
@@ -778,7 +778,7 @@ class BugFixRegressionTest {
             id = "inv_bank_1",
             invoiceNumber = "PUR-88",
             date = now,
-            wholesalerName = "Aggarwal Feeds",
+            wholesalerName = "Supplier A",
             totalInvoiceCost = BigDecimal("5000"),
             paidAmount = BigDecimal("5000"),
             balanceAmount = BigDecimal.ZERO,

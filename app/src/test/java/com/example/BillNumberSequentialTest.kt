@@ -113,7 +113,7 @@ class BillNumberSequentialTest {
     fun legacyBlankBillNumbers_doNotResetTo1001InTodayFilterOrDateFilteredReports() {
         val day1 = 1_700_000_000_000L
         val day2 = day1 + 86_400_000L
-        val customer = Customer(id = "c1", name = "Ramu", village = "Gohra")
+        val customer = Customer(id = "c1", name = "Customer A", village = "Village A")
 
         val allSales = listOf(
             makeSale(id = "d1_1", customerId = "c1", date = day1 + 10_000L, billNumber = ""),

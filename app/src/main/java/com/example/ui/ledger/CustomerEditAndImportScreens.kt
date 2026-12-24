@@ -536,7 +536,7 @@ fun AddOrEditCustomerScreen(
                                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                     if (entry.number.isEmpty()) {
                                         Text(
-                                            text = "98765 43210",
+                                            text = tr("10-digit mobile number", "10 अंकों का मोबाइल नंबर"),
                                             fontSize = 15.sp,
                                             color = kw(0xFF94A3B8),
                                             maxLines = 1,

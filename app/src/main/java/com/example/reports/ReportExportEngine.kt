@@ -48,7 +48,7 @@ data class ReportShopHeaderInfo(
 data class PdfPartyBlock(
     val label: String,       // e.g. "CUSTOMER" or "SUPPLIER"
     val name: String,
-    val subtitleLine: String // e.g. "S/o Ram Lal · Rampur · 9876543210"
+    val subtitleLine: String // e.g. "S/o Guardian Name · Village · 0000000000"
 )
 
 data class PdfSummaryBox(

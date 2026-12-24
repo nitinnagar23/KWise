@@ -116,7 +116,7 @@ private val RELATION_PREFIX_REGEX = Regex("""^(s/o|w/o|d/o|c/o)\s+(.+)$""", Rege
 
 /**
  * Normalizes Latin-script names into clean title case while preserving Devanagari/other scripts
- * and multi-word spacing (e.g. "kajal" -> "Kajal", "tikam nagar" -> "Tikam Nagar").
+ * and multi-word spacing (e.g. "customer" -> "Customer", "sample name" -> "Sample Name").
  */
 fun normalizeDisplayName(raw: String): String {
     val trimmed = raw.trim().replace(Regex("\\s+"), " ")
@@ -176,7 +176,7 @@ fun encodeRelationName(prefix: String, rawGuardianName: String): String {
 
 /**
  * Formats a relation/guardian name with canonical prefix ("S/o", "W/o", "D/o", "C/o")
- * and title-cased name (e.g. "kajal" -> "S/o Kajal", "w/o ramesh" -> "W/o Ramesh").
+ * and title-cased name (e.g. "guardian" -> "S/o Guardian", "w/o sample" -> "W/o Sample").
  */
 fun formatRelationName(rawFatherOrGuardian: String): String {
     val cleaned = rawFatherOrGuardian.trim().replace(Regex("\\s+"), " ")
@@ -188,7 +188,7 @@ fun formatRelationName(rawFatherOrGuardian: String): String {
 
 /**
  * Deterministic muted warm pastel tint pair (background, foreground) for customer avatars
- * so adjacent customers with identical initials (e.g. Rahul & Ramu -> RA) stay visually distinct.
+ * so adjacent customers with identical initials (e.g. Sample A & Sample B -> SA) stay visually distinct.
  */
 fun customerAvatarColors(name: String, isDarkTheme: Boolean): Pair<Color, Color> {
     val lightPalette = listOf(
@@ -213,7 +213,7 @@ fun customerAvatarColors(name: String, isDarkTheme: Boolean): Pair<Color, Color>
 
 /**
  * Guidelines v2.1 §10 — Customer row Line 2:
- * Put relation ("S/o" / "W/o" / "D/o" / "C/o") name first, then village (e.g. "S/o Tikam Nagar · Gohra")
+ * Put relation ("S/o" / "W/o" / "D/o" / "C/o") name first, then village (e.g. "S/o Guardian Name · Village")
  * so the guardian's name is never truncated ahead of the village.
  */
 fun formatCustomerSubLine(fatherName: String, village: String, phone: String = ""): String {

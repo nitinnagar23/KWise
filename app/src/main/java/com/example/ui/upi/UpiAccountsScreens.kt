@@ -729,7 +729,7 @@ fun AddOrEditUpiIdScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     isError = showUpiError || showEmptyUpiError,
-                    placeholder = { Text("sharma@okaxis", color = KwTextMuted, fontSize = 14.sp) },
+                    placeholder = { Text("name@bank", color = KwTextMuted, fontSize = 14.sp) },
                     shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
                     colors = fieldColors,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
@@ -801,7 +801,7 @@ fun AddOrEditUpiIdScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("Sharma Feeds", color = KwTextMuted, fontSize = 14.sp) },
+                    placeholder = { Text("Your Shop Name", color = KwTextMuted, fontSize = 14.sp) },
                     shape = RoundedCornerShape(KwTokens.RADIUS_CONTROL_DP.dp),
                     colors = fieldColors,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)

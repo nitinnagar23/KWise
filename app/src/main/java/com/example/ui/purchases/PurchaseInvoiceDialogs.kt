@@ -322,7 +322,7 @@ fun AddEditSupplierScreen(
                         firmName = it
                         showFirmRequiredError = false
                     },
-                    placeholder = tr("e.g. Sharma Agro Mills", "जैसे शर्मा एग्रो मिल्स"),
+                    placeholder = tr("e.g. Supplier Firm Name", "जैसे सप्लायर फर्म का नाम"),
                     modifier = Modifier.testTag("supplier_firm_name_input")
                 )
                 if (showFirmRequiredError) {
@@ -371,7 +371,7 @@ fun AddEditSupplierScreen(
                             onValueChange = { updated ->
                                 phonesState[idx] = phoneItem.copy(number = updated.filter { it.isDigit() || it == ' ' })
                             },
-                            placeholder = "98290 40012",
+                            placeholder = tr("10-digit mobile number", "10 अंकों का मोबाइल नंबर"),
                             prefixText = "+91",
                             keyboardType = KeyboardType.Phone,
                             isTabular = true,
@@ -423,7 +423,7 @@ fun AddEditSupplierScreen(
                 KwBillFocusInputBox(
                     value = city,
                     onValueChange = { city = it },
-                    placeholder = tr("e.g. Jaipur Mandi", "जैसे जयपुर मंडी")
+                    placeholder = tr("e.g. City or area", "जैसे शहर या क्षेत्र")
                 )
             }
 
@@ -441,7 +441,7 @@ fun AddEditSupplierScreen(
                         gstin = raw.uppercase(Locale.ROOT).filter { it.isLetterOrDigit() }.take(15)
                         gstinError = null
                     },
-                    placeholder = "08ABCDE1234F1Z5",
+                    placeholder = "15-character GSTIN",
                     isTabular = true,
                     modifier = Modifier.testTag("supplier_gstin_input")
                 )
@@ -749,7 +749,7 @@ fun AddEditSupplierScreen(
                     modifier = Modifier.weight(1f)
                 )
                 val invalidGstinMessage = tr(
-                    "Enter a valid 15-character GSTIN (e.g. 08ABCDE1234F1Z5)",
+                    "Enter a valid 15-character GSTIN",
                     "कृपया 15 अक्षरों का सही GSTIN दर्ज करें"
                 )
                 KwPrimaryButton(

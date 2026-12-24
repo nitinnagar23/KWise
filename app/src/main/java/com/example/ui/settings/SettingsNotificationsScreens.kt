@@ -1253,7 +1253,7 @@ fun EditMessageTemplateSubScreen(
     val variables = listOf("{name}", "{amount}", "{date}", "{shop}", "{upi}", "{balance}")
 
     val shopNameForPreview = settings?.shopName?.ifBlank { "Shop Name" } ?: "Shop Name"
-    val upiForPreview = settings?.shopUpiId?.ifBlank { "shop@upi" } ?: "shop@upi"
+    val upiForPreview = settings?.shopUpiId?.ifBlank { "name@bank" } ?: "name@bank"
 
     val renderedSamplePreview = remember(messageBody, shopNameForPreview, upiForPreview) {
         messageBody

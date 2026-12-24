@@ -47,7 +47,7 @@ class CustomerAccountHistoryTest {
         mode: String = "CASH"
     ): SaleEntry = SaleEntry(
         id = id,
-        customerId = "c_rahul",
+        customerId = "c_1",
         productId = "p1",
         quantityKg = BigDecimal("50"),
         pricePerKgAtSale = BigDecimal("30"),
@@ -63,13 +63,13 @@ class CustomerAccountHistoryTest {
     )
 
     @Test
-    fun rahulWorkedExample_fifoBillsAndRepaymentsMatchMockups() {
-        val rahul = Customer(
-            id = "c_rahul",
-            name = "Rahul",
-            fatherName = "Ramesh",
-            village = "Gohra",
-            phone = "9999454545",
+    fun sampleCustomerWorkedExample_fifoBillsAndRepaymentsMatchMockups() {
+        val customerA = Customer(
+            id = "c_1",
+            name = "Customer A",
+            fatherName = "Guardian A",
+            village = "Village A",
+            phone = "9000000001",
             creditLimit = BigDecimal("10000"),
             totalUdhari = BigDecimal("515")
         )
@@ -131,7 +131,7 @@ class CustomerAccountHistoryTest {
         val payments = listOf(
             PaymentEntry(
                 id = "pay_1",
-                customerId = "c_rahul",
+                customerId = "c_1",
                 amount = BigDecimal("500"),
                 paymentMode = "CASH",
                 note = "[Cash] Paid at shop",
@@ -140,7 +140,7 @@ class CustomerAccountHistoryTest {
             ),
             PaymentEntry(
                 id = "pay_2",
-                customerId = "c_rahul",
+                customerId = "c_1",
                 amount = BigDecimal("200"),
                 paymentMode = "UPI",
                 note = "[UPI] Paid at shop",
@@ -150,7 +150,7 @@ class CustomerAccountHistoryTest {
         )
 
         val snapshot = buildCustomerAccountHistory(
-            customer = rahul,
+            customer = customerA,
             groupedBills = listOf(novOpenBill, novClearedBill, octBill),
             payments = payments,
             billNoMap = emptyMap(),
@@ -230,7 +230,7 @@ class CustomerAccountHistoryTest {
         assertEquals("Binola Khal / Cottonseed (50kg) + 2 items", formatCustomerBillProductSummary(threeItemBill, prod))
         assertEquals("Binola Khal / Cottonseed (50kg)", formatCustomerBillProductSummary(oneItemBill, prod))
 
-        val customer = Customer(id = "c_rahul", name = "Rahul", totalUdhari = BigDecimal("515"))
+        val customer = Customer(id = "c_1", name = "Customer A", totalUdhari = BigDecimal("515"))
         val overdueSnapshot = buildCustomerAccountHistory(
             customer = customer,
             groupedBills = listOf(twoItemBill),
@@ -265,14 +265,14 @@ class CustomerAccountHistoryTest {
         )
         val payment = PaymentEntry(
             id = "pay_450",
-            customerId = "c_rahul",
+            customerId = "c_1",
             amount = BigDecimal("450"),
             paymentMode = "ONLINE",
             note = "",
             collectedByUserId = "u1",
             date = dateMillis(2026, Calendar.DECEMBER, 8, 19, 30)
         )
-        val customer = Customer(id = "c_rahul", name = "Rahul", totalUdhari = BigDecimal.ZERO)
+        val customer = Customer(id = "c_1", name = "Customer A", totalUdhari = BigDecimal.ZERO)
         val snap = buildCustomerAccountHistory(
             customer = customer,
             groupedBills = listOf(

@@ -138,7 +138,7 @@ object ReportExportBuilders {
     // Columns: Date | Customer name | Amount (NO bill numbers!)
     // Four boxes above list (Opening due, Bills, Paid, Closing due)
     // Boxed Balance due below list, 13 pt row text size.
-    // File name: Sharma-Dairy_Payer-statement_1Dec-31Dec2026.pdf
+    // File name: Payer-Name_Payer-statement_1Dec-31Dec2026.pdf
     // ------------------------------------------------------------------------
     fun buildPayerStatementPdf(
         report: PayerStatementReport,

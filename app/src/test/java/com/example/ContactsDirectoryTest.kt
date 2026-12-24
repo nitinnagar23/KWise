@@ -28,64 +28,64 @@ class ContactsDirectoryTest {
     private fun sampleCustomers(): List<Customer> = listOf(
         Customer(
             id = "c1",
-            name = "Rahul",
-            fatherName = "Ramesh",
-            phone = "9999454545",
-            village = "Gohra",
+            name = "Rho One",
+            fatherName = "Guardian R1",
+            phone = "9000000001",
+            village = "Area B",
             createdAt = 1000L
         ),
         Customer(
             id = "c2",
-            name = "Ramu",
-            fatherName = "Ramu",
-            phone = "9811111111",
-            village = "Gohra",
+            name = "Rho Two",
+            fatherName = "Guardian R2",
+            phone = "9000000002",
+            village = "Area B",
             createdAt = 2000L
         ),
         Customer(
             id = "c3",
-            name = "Sumit Nagar",
-            fatherName = "Tikam Nagar",
-            phone = "9822222222",
-            village = "Gohra",
+            name = "Sigma One",
+            fatherName = "Guardian T",
+            phone = "9000000003",
+            village = "Area B",
             createdAt = 3000L
         ),
         Customer(
             id = "c4",
-            name = "Yogesh Nagar",
-            fatherName = "Tikam Nagar",
-            phone = "9833333333",
-            village = "Gohra",
+            name = "Yota One",
+            fatherName = "Guardian T",
+            phone = "9000000004",
+            village = "Area B",
             createdAt = 4000L
         ),
         Customer(
             id = "c5",
-            name = "Anil Kumar",
-            fatherName = "Mohan Lal",
-            phone = "9844444444",
-            village = "Gohra",
+            name = "Alpha One",
+            fatherName = "Guardian M",
+            phone = "9000000005",
+            village = "Area B",
             createdAt = 5000L
         ),
         Customer(
             id = "c6",
-            name = "Bharat Singh",
-            fatherName = "Harish",
-            phone = "9855555555",
+            name = "Beta One",
+            fatherName = "Guardian A",
+            phone = "9000000006",
             phonesJson = Customer.serializeCustomerMeta(
                 phones = listOf(
-                    TaggedMobileNumber("9855555555", "Self"),
-                    TaggedMobileNumber("9900112233", "Son")
+                    TaggedMobileNumber("9000000006", "Self"),
+                    TaggedMobileNumber("9000000016", "Son")
                 )
             ),
-            village = "Aaghapur",
+            village = "Area A",
             createdAt = 6000L
         ),
         Customer(
             id = "c7",
-            name = "Deepak",
-            fatherName = "Suresh",
-            phone = "9866666666",
-            village = "Aaghapur",
+            name = "Delta One",
+            fatherName = "Guardian S",
+            phone = "9000000007",
+            village = "Area A",
             createdAt = 7000L
         ),
         // Deleted customer should always be excluded
@@ -94,7 +94,7 @@ class ContactsDirectoryTest {
             name = "Deleted Person",
             fatherName = "Nobody",
             phone = "9000000000",
-            village = "Gohra",
+            village = "Area B",
             isDeleted = true
         )
     )
@@ -105,34 +105,34 @@ class ContactsDirectoryTest {
         assertEquals(3, chips.size)
         assertEquals("All · 7", chips[0].displayText)
         assertNull(chips[0].key)
-        assertEquals("Gohra · 5", chips[1].displayText)
-        assertEquals("gohra", chips[1].key)
-        assertEquals("Aaghapur · 2", chips[2].displayText)
-        assertEquals("aaghapur", chips[2].key)
+        assertEquals("Area B · 5", chips[1].displayText)
+        assertEquals("area b", chips[1].key)
+        assertEquals("Area A · 2", chips[2].displayText)
+        assertEquals("area a", chips[2].key)
     }
 
     @Test
     fun search_coversNameFatherVillageAndTaggedPhone() {
         val all = sampleCustomers()
 
-        assertEquals(listOf("Rahul"), filterContactsDirectory(all, "rahul", null).map { it.name })
+        assertEquals(listOf("Rho One"), filterContactsDirectory(all, "rho one", null).map { it.name })
         assertEquals(
-            listOf("Sumit Nagar", "Yogesh Nagar"),
-            filterContactsDirectory(all, "Tikam", null).map { it.name }
+            listOf("Sigma One", "Yota One"),
+            filterContactsDirectory(all, "Guardian T", null).map { it.name }
         )
         assertEquals(
-            listOf("Bharat Singh", "Deepak"),
-            filterContactsDirectory(all, "Aaghapur", null).map { it.name }
+            listOf("Beta One", "Delta One"),
+            filterContactsDirectory(all, "Area A", null).map { it.name }
         )
         // Secondary tagged phone match
         assertEquals(
-            listOf("Bharat Singh"),
-            filterContactsDirectory(all, "9900112233", null).map { it.name }
+            listOf("Beta One"),
+            filterContactsDirectory(all, "9000000016", null).map { it.name }
         )
         // Village chip filter combined with query
         assertEquals(
-            listOf("Deepak"),
-            filterContactsDirectory(all, "Suresh", "aaghapur").map { it.name }
+            listOf("Delta One"),
+            filterContactsDirectory(all, "Guardian S", "area a").map { it.name }
         )
     }
 
@@ -144,32 +144,32 @@ class ContactsDirectoryTest {
         assertTrue(ContactsSortOption.NAME_AZ.showsAlphaRail)
         val az = buildContactsSections(active, ContactsSortOption.NAME_AZ)
         assertEquals(listOf("A", "B", "D", "R", "S", "Y"), az.map { it.headerTitle })
-        assertEquals(listOf("Rahul", "Ramu"), az.first { it.headerTitle == "R" }.customers.map { it.name })
+        assertEquals(listOf("Rho One", "Rho Two"), az.first { it.headerTitle == "R" }.customers.map { it.name })
 
         // 2. Name Z–A: reverse letter headers and shows A-Z rail
         assertTrue(ContactsSortOption.NAME_ZA.showsAlphaRail)
         val za = buildContactsSections(active, ContactsSortOption.NAME_ZA)
         assertEquals(listOf("Y", "S", "R", "D", "B", "A"), za.map { it.headerTitle })
-        assertEquals(listOf("Ramu", "Rahul"), za.first { it.headerTitle == "R" }.customers.map { it.name })
+        assertEquals(listOf("Rho Two", "Rho One"), za.first { it.headerTitle == "R" }.customers.map { it.name })
 
         // 3. Village (grouped): hides A-Z rail, groups alphabetically by village
         assertFalse(ContactsSortOption.VILLAGE.showsAlphaRail)
         val byVillage = buildContactsSections(active, ContactsSortOption.VILLAGE)
-        assertEquals(listOf("Aaghapur", "Gohra"), byVillage.map { it.headerTitle })
-        assertEquals(listOf("Bharat Singh", "Deepak"), byVillage[0].customers.map { it.name })
+        assertEquals(listOf("Area A", "Area B"), byVillage.map { it.headerTitle })
+        assertEquals(listOf("Beta One", "Delta One"), byVillage[0].customers.map { it.name })
 
         // 4. Father's name: hides A-Z rail, flat ungrouped sorted by father's name
         assertFalse(ContactsSortOption.FATHER_NAME.showsAlphaRail)
         val byFather = buildContactsSections(active, ContactsSortOption.FATHER_NAME)
         assertEquals(1, byFather.size)
         assertNull(byFather[0].headerTitle)
-        assertEquals("Bharat Singh", byFather[0].customers.first().name) // S/o Harish
+        assertEquals("Beta One", byFather[0].customers.first().name) // S/o Guardian A
 
         // 5. Recently added: hides A-Z rail, newest createdAt first
         assertFalse(ContactsSortOption.RECENTLY_ADDED.showsAlphaRail)
         val recentAdded = buildContactsSections(active, ContactsSortOption.RECENTLY_ADDED)
-        assertEquals("Deepak", recentAdded[0].customers.first().name)
-        assertEquals("Rahul", recentAdded[0].customers.last().name)
+        assertEquals("Delta One", recentAdded[0].customers.first().name)
+        assertEquals("Rho One", recentAdded[0].customers.last().name)
 
         // 6. Recently billed: hides A-Z rail, latest billed customer first, never-billed last
         assertFalse(ContactsSortOption.RECENTLY_BILLED.showsAlphaRail)
@@ -221,17 +221,17 @@ class ContactsDirectoryTest {
         )
         val lastBilled = buildCustomerLastBilledMap(sales)
         val recentBilled = buildContactsSections(active, ContactsSortOption.RECENTLY_BILLED, lastBilled)
-        assertEquals("Yogesh Nagar", recentBilled[0].customers[0].name)
-        assertEquals("Rahul", recentBilled[0].customers[1].name)
+        assertEquals("Yota One", recentBilled[0].customers[0].name)
+        assertEquals("Rho One", recentBilled[0].customers[1].name)
     }
 
     @Test
     fun contactSubLineAndTrustTier_matchSpec() {
-        val rahul = Customer(id = "c1", name = "Rahul", fatherName = "Ramesh", village = "Gohra", phone = "9999454545")
-        assertEquals("S/o Ramesh · Gohra", formatContactDirectorySubLine(rahul))
+        val sample = Customer(id = "c1", name = "Customer A", fatherName = "Guardian A", village = "Area B", phone = "9000000001")
+        assertEquals("S/o Guardian A · Area B", formatContactDirectorySubLine(sample))
 
-        val noFather = Customer(id = "c2", name = "Monu", fatherName = "", village = "Gohra")
-        assertEquals("Gohra", formatContactDirectorySubLine(noFather))
+        val noFather = Customer(id = "c2", name = "Customer B", fatherName = "", village = "Area B")
+        assertEquals("Area B", formatContactDirectorySubLine(noFather))
 
         // Bug #2 check: "Trust 73 · Good" must classify as POSITIVE (green), never terracotta!
         assertEquals(CustomerTrustTier.POSITIVE, resolveCustomerTrustTier(73, "Good"))

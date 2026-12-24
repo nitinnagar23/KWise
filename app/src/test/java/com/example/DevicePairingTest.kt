@@ -14,7 +14,7 @@ class DevicePairingTest {
         val activeToken = DevicePairingToken(
             code = "482915",
             adminUid = "admin_uid_123",
-            storeName = "Kisan Feed & Traders",
+            storeName = "Sample Store",
             assignedRole = "CASHIER",
             status = "ACTIVE",
             createdAt = now,
@@ -40,13 +40,13 @@ class DevicePairingTest {
         val claimedToken = DevicePairingToken(
             code = "829104",
             adminUid = "admin_uid_123",
-            storeName = "Kisan Feed & Traders",
+            storeName = "Sample Store",
             assignedRole = "MANAGER",
             status = "CLAIMED",
             createdAt = now,
             expiresAt = now + 15 * 60 * 1000L,
             claimedByUid = "staff_uid_456",
-            claimedByName = "Ramesh Staff",
+            claimedByName = "Staff User",
             claimedAt = now + 60000L
         )
 

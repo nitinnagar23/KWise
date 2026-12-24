@@ -39,7 +39,7 @@ class SuppliersFeatureTest {
             id = id,
             invoiceNumber = "PUR-$id",
             date = baseDayMillis + dateOffsetDays * SuppliersLogic.DAY_MS,
-            wholesalerName = "Sharma Mill",
+            wholesalerName = "Supplier A",
             itemsJson = PurchaseInvoice.serializeItems(items),
             goodsSubtotal = totalBd,
             totalInvoiceCost = totalBd,
@@ -59,7 +59,7 @@ class SuppliersFeatureTest {
         return SupplierPayment(
             id = id,
             date = baseDayMillis + dateOffsetDays * SuppliersLogic.DAY_MS,
-            wholesalerName = "Sharma Mill",
+            wholesalerName = "Supplier A",
             amount = BigDecimal(amount),
             paymentMode = mode,
             isDeleted = isDeleted
@@ -74,7 +74,7 @@ class SuppliersFeatureTest {
         assertEquals(billDate + 15 * SuppliersLogic.DAY_MS, SuppliersLogic.computeBillDueDateMillis(billDate, 15))
         assertEquals("Cash only", SuppliersLogic.formatCreditPeriodLabel(0))
         assertEquals("15 days credit", SuppliersLogic.formatCreditPeriodLabel(15))
-        assertEquals("Jaipur · 15 days credit", SuppliersLogic.formatSupplierListMetaLine("Jaipur", 15))
+        assertEquals("City A · 15 days credit", SuppliersLogic.formatSupplierListMetaLine("City A", 15))
         assertEquals("Cash only", SuppliersLogic.formatSupplierListMetaLine("   ", 0))
     }
 
@@ -103,7 +103,7 @@ class SuppliersFeatureTest {
         val inv1 = makeInvoice(id = "1", dateOffsetDays = 0, total = "12000")
         // 15-day credit -> due on day 15. Check on day 19 -> overdue 4 days
         val overdueInfo = SuppliersLogic.computeSupplierDueInfo(
-            wholesalerName = "Sharma Mill",
+            wholesalerName = "Supplier A",
             openingBalance = BigDecimal.ZERO,
             invoices = listOf(inv1),
             payments = emptyList(),
@@ -117,7 +117,7 @@ class SuppliersFeatureTest {
 
         // Check on exact day 15 -> Due today
         val todayInfo = SuppliersLogic.computeSupplierDueInfo(
-            wholesalerName = "Sharma Mill",
+            wholesalerName = "Supplier A",
             openingBalance = BigDecimal.ZERO,
             invoices = listOf(inv1),
             payments = emptyList(),
@@ -129,7 +129,7 @@ class SuppliersFeatureTest {
 
         // Overpayment -> Advance
         val advanceInfo = SuppliersLogic.computeSupplierDueInfo(
-            wholesalerName = "Sharma Mill",
+            wholesalerName = "Supplier A",
             openingBalance = BigDecimal.ZERO,
             invoices = listOf(inv1),
             payments = listOf(makePayment("p1", 1, "15000")),
@@ -143,7 +143,7 @@ class SuppliersFeatureTest {
 
         // Exact payment -> Clear
         val clearInfo = SuppliersLogic.computeSupplierDueInfo(
-            wholesalerName = "Sharma Mill",
+            wholesalerName = "Supplier A",
             openingBalance = BigDecimal.ZERO,
             invoices = listOf(inv1),
             payments = listOf(makePayment("p2", 1, "12000")),
@@ -264,11 +264,11 @@ class SuppliersFeatureTest {
     fun gstinValidation_allowsBlank_validates15CharIndianFormatOnlyWhenEntered() {
         assertTrue(SuppliersLogic.validateGstin(""))
         assertTrue(SuppliersLogic.validateGstin("   "))
-        assertTrue(SuppliersLogic.validateGstin("08AABCU9603R1ZM"))
-        assertTrue(SuppliersLogic.validateGstin("27aapfu0939f1zv"))
-        assertFalse(SuppliersLogic.validateGstin("08AABCU9603R1Z")) // 14 chars
+        assertTrue(SuppliersLogic.validateGstin("00AAAAA0000A1Z5"))
+        assertTrue(SuppliersLogic.validateGstin("00bbbbb1111b1z5"))
+        assertFalse(SuppliersLogic.validateGstin("00AAAAA0000A1Z")) // 14 chars
         assertFalse(SuppliersLogic.validateGstin("INVALIDGSTIN123"))
-        assertFalse(SuppliersLogic.validateGstin("08AABCU9603R1ZM9")) // 16 chars
+        assertFalse(SuppliersLogic.validateGstin("00AAAAA0000A1Z59")) // 16 chars
     }
 
     @Test

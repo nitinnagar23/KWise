@@ -263,40 +263,6 @@ abstract class AppDatabase : RoomDatabase() {
         private fun seedDefaultDataSql(db: SupportSQLiteDatabase) {
             try {
                 ensureDefaultSettingsSql(db)
-
-                var count = 0
-                db.query("SELECT COUNT(*) FROM `products`").use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        count = cursor.getInt(0)
-                    }
-                }
-                if (count == 0) {
-                    val now = System.currentTimeMillis()
-                    val defaults = listOf(
-                        arrayOf<Any>("prod_choker_40", "Choker Wheat Bran (40kg)", "kg", "40", "2000", "42.00", "49.00", "50.00", 0),
-                        arrayOf<Any>("prod_kapila_50", "Kapila Pashu Aahar (50kg)", "kg", "50", "2500", "24.50", "29.00", "30.00", 0),
-                        arrayOf<Any>("prod_amul_50", "Amul Dan Buffalo Special (50kg)", "kg", "50", "1800", "26.00", "31.00", "32.00", 0),
-                        arrayOf<Any>("prod_sarson_50", "Khal Mustard / Sarson (50kg)", "kg", "50", "1200", "32.00", "37.00", "38.00", 0),
-                        arrayOf<Any>("prod_binola_50", "Binola Khal / Cottonseed (50kg)", "kg", "50", "1500", "34.00", "40.00", "42.00", 0),
-                        arrayOf<Any>("prod_chana_loose", "Chana (चना / Desi Gram)", "kg", "1", "800", "58.00", "65.00", "65.00", 1),
-                        arrayOf<Any>("prod_chilka_40", "Chana Chilka / Churi", "kg", "40", "1000", "30.00", "35.00", "36.00", 0),
-                        arrayOf<Any>("prod_bajra_loose", "Bajra (बाजरा / Pearl Millet)", "kg", "1", "1200", "22.00", "26.00", "26.00", 1),
-                        arrayOf<Any>("prod_makka_loose", "Makka (मक्का / Yellow Maize Grain)", "kg", "1", "1500", "23.50", "28.00", "28.00", 1),
-                        arrayOf<Any>("prod_mineral_1", "Mineral Mixture Chelated (1kg)", "kg", "1", "150", "85.00", "110.00", "110.00", 1)
-                    )
-                    for (row in defaults) {
-                        db.execSQL(
-                            """
-                            INSERT OR IGNORE INTO `products` (
-                                `id`, `feedName`, `baseUnit`, `kgPerBag`, `currentStockKg`,
-                                `averagePurchaseCostPerKg`, `sellingPricePerKg`, `looseSellingPricePerKg`,
-                                `isLooseOnly`, `createdAt`, `updatedAt`, `isDeleted`, `syncStatus`
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'PENDING')
-                            """.trimIndent(),
-                            arrayOf<Any>(row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], now, now)
-                        )
-                    }
-                }
             } catch (e: Throwable) {
                 Log.w(TAG, "seedDefaultDataSql failed: ${e.message}")
             }

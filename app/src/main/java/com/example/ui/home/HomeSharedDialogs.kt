@@ -668,7 +668,7 @@ fun QuickAddCustomerDialog(
                                     },
                                     placeholder = {
                                         Text(
-                                            "+91 98765 43210",
+                                            "+91 00000 00000",
                                             color = FlatTextMuted,
                                             fontSize = 14.sp,
                                             maxLines = 1,

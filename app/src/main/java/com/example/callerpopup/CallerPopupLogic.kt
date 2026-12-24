@@ -170,9 +170,9 @@ object CallerPopupLogic {
     }
 
     val SAMPLE_TEST_PAYLOAD = CallerPopupPayload(
-        name = "Rahul",
-        fatherName = "Ramesh",
-        village = "Gohra",
+        name = "Customer Name",
+        fatherName = "Guardian",
+        village = "Village",
         direction = CallDirection.INCOMING
     )
 
@@ -364,8 +364,8 @@ object CallerPopupLogic {
 
     /**
      * Builds the TalkBack polite live-region announcement per §3 Accessibility:
-     * Incoming: "Customer calling: Rahul, son of Ramesh, Gohra."
-     * Outgoing: "Customer being called: Rahul, son of Ramesh, Gohra."
+     * Incoming: "Customer calling: Customer Name, son of Guardian, Village."
+     * Outgoing: "Customer being called: Customer Name, son of Guardian, Village."
      */
     fun buildTalkBackAnnouncement(
         payload: CallerPopupPayload,

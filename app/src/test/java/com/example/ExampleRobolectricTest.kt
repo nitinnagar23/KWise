@@ -93,10 +93,10 @@ class ExampleRobolectricTest {
         assertFalse(can(Role.STAFF, Permission.EDIT_CREDIT_LIMIT))
         assertFalse(can(Role.STAFF, Permission.ACCESS_INVENTORY))
 
-        val staffUser = User(id = "staff-1", name = "Raju", role = Role.STAFF)
-        val managerUser = User(id = "mgr-1", name = "Suresh", role = Role.MANAGER)
-        val ownCustomer = Customer(id = "c1", name = "Ram", phone = "9999999999", village = "G1", createdByUserId = "staff-1")
-        val otherCustomer = Customer(id = "c2", name = "Shyam", phone = "8888888888", village = "G2", createdByUserId = "admin-1")
+        val staffUser = User(id = "staff-1", name = "Staff A", role = Role.STAFF)
+        val managerUser = User(id = "mgr-1", name = "Manager A", role = Role.MANAGER)
+        val ownCustomer = Customer(id = "c1", name = "Customer A", phone = "9000000001", village = "G1", createdByUserId = "staff-1")
+        val otherCustomer = Customer(id = "c2", name = "Customer B", phone = "9000000002", village = "G2", createdByUserId = "admin-1")
 
         assertTrue(canEditCustomerBasic(staffUser, ownCustomer))
         assertFalse(canEditCustomerBasic(staffUser, otherCustomer))
@@ -218,7 +218,7 @@ class ExampleRobolectricTest {
     fun `test EstimateDraft serialization and deserialization`() {
         val draft = EstimateDraft(
             id = "draft-1",
-            title = "Ramesh - ₹500 Mix",
+            title = "Customer A - ₹500 Mix",
             itemsJson = EstimateDraft.serializeItems(
                 listOf(
                     EstimateDraftLineItem(
@@ -386,11 +386,11 @@ class ExampleRobolectricTest {
 
         // 3. Subsequent store profile, theme, language, and sync timestamp updates must never clobber activeUserId
         repo.updateStoreProfile(
-            shopName = "Shree Ganesh Pashu Aahar",
+            shopName = "Sample Shop",
             shopAddress = "Main Mandi Road",
-            shopPhone = "9876543210",
+            shopPhone = "9000000001",
             shopGstin = "",
-            shopUpiId = "ganesh@upi",
+            shopUpiId = "shop@bank",
             watchThreshold = BigDecimal("2000"),
             criticalThreshold = BigDecimal("5000"),
             actor = savedUser
@@ -417,7 +417,7 @@ class ExampleRobolectricTest {
         }
 
         // 2. Logged in startup -> renders MainActivity Scaffold + HomeScreen without crashing
-        val admin = repo.setupInitialAdmin("Ramesh Owner", "1234")
+        val admin = repo.setupInitialAdmin("Owner A", "1234")
         assertEquals(Role.ADMINISTRATOR, admin.role)
         org.robolectric.Robolectric.buildActivity(MainActivity::class.java).use { controller ->
             controller.setup()
@@ -446,9 +446,9 @@ class ExampleRobolectricTest {
 
         val cust = Customer(
             id = "sync-cust-1",
-            name = "Mahesh Ji",
-            phone = "9876543210",
-            village = "Gohra",
+            name = "Customer A",
+            phone = "9000000001",
+            village = "Village A",
             totalUdhari = BigDecimal.ZERO,
             creditLimit = BigDecimal("10000.00"),
             syncStatus = com.example.model.SyncStatus.SYNCED
@@ -493,7 +493,7 @@ class ExampleRobolectricTest {
         var staffUpiBlocked = false
         try {
             repo.saveUpiAccounts(
-                accounts = listOf(com.example.upi.SavedUpiAccount(id = "u1", label = "Fake", upiId = "attacker@upi", payeeName = "Fake")),
+                accounts = listOf(com.example.upi.SavedUpiAccount(id = "u1", label = "Fake", upiId = "other@bank", payeeName = "Fake")),
                 actor = staff
             )
         } catch (_: SecurityException) {
@@ -555,7 +555,7 @@ class ExampleRobolectricTest {
         )
         db.productDao().insertProduct(prod)
 
-        val cust = Customer(id = "prec-cust-1", name = "Suresh", phone = "9876543210", village = "Kheri")
+        val cust = Customer(id = "prec-cust-1", name = "Customer A", phone = "9000000001", village = "Village A")
         db.customerDao().insertCustomer(cust)
 
         val sale = com.example.model.SaleEntry(
@@ -694,7 +694,7 @@ class ExampleRobolectricTest {
         assertTrue(tombstone!!.isDeleted)
 
         // addLineItemToExistingBill preserves 4-decimal per-kg rate (₹1,000 / 30 kg = 33.3333 -> ₹1,000.00, not ₹999.90)
-        val customer = Customer(id = "cust-prec-1", name = "Sohan", phone = "9876543210", village = "Kheri")
+        val customer = Customer(id = "cust-prec-1", name = "Customer A", phone = "9000000001", village = "Village A")
         db.customerDao().insertCustomer(customer)
         val prod = com.example.model.Product(
             id = "prod-prec-1",
@@ -776,12 +776,12 @@ class ExampleRobolectricTest {
         val supplierPrefs = context.getSharedPreferences("supplier_metadata_prefs", Context.MODE_PRIVATE)
         supplierPrefs.edit().putString(
             "profiles_json",
-            """[{"firmName":"Sharma Feeds","openingBalance":"500"},{"firmName":"Verma Mills","openingBalance":""}]"""
+            """[{"firmName":"Supplier A","openingBalance":"500"},{"firmName":"Supplier B","openingBalance":""}]"""
         ).commit()
         val loadedSuppliers = com.example.ui.purchases.SupplierMetadataStore.loadAll(context)
         assertEquals(2, loadedSuppliers.size)
-        assertEquals(0, BigDecimal("500").compareTo(loadedSuppliers["sharma feeds"]!!.openingBalance))
-        assertEquals(0, BigDecimal.ZERO.compareTo(loadedSuppliers["verma mills"]!!.openingBalance))
+        assertEquals(0, BigDecimal("500").compareTo(loadedSuppliers["supplier a"]!!.openingBalance))
+        assertEquals(0, BigDecimal.ZERO.compareTo(loadedSuppliers["supplier b"]!!.openingBalance))
 
         // 3. clearAllLocalDataAndSignOut clears supplier_metadata_prefs and khatawise_settings_extra_prefs
         val extraSettingsPrefs = context.getSharedPreferences("khatawise_settings_extra_prefs", Context.MODE_PRIVATE)

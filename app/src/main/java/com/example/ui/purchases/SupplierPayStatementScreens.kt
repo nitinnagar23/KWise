@@ -1549,7 +1549,7 @@ fun EditSupplierPaymentSheet(
 }
 
 // ============================================================================
-// PAGE 4: SUPPLIER STATEMENT SCREEN ("Statement · Sharma Traders")
+// PAGE 4: SUPPLIER STATEMENT SCREEN ("Statement · Supplier Name")
 // ============================================================================
 private data class StatementRowItem(
     val dateMillis: Long,
@@ -1844,7 +1844,7 @@ fun SupplierStatementScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Bar: <- Statement (Sharma Traders) ... A4
+            // Top Bar: <- Statement (Supplier Name) ... A4
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically

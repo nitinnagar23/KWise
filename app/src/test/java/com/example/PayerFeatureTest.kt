@@ -68,7 +68,7 @@ class PayerFeatureTest {
         monthEndDay: Int? = null
     ): Customer {
         val meta = Customer.serializeCustomerMeta(
-            phones = listOf(com.example.model.TaggedMobileNumber("9876543210", "Self")),
+            phones = listOf(com.example.model.TaggedMobileNumber("9000000001", "Self")),
             openingUdhari = openingUdhari,
             payerPerCustomerLimit = perCustomerLimit,
             payerTotalLimit = totalLimit,
@@ -78,8 +78,8 @@ class PayerFeatureTest {
             id = id,
             name = name,
             fatherName = fatherName,
-            village = "Rampur",
-            phone = "9876543210",
+            village = "Village A",
+            phone = "9000000001",
             phonesJson = meta
         )
     }
@@ -127,8 +127,8 @@ class PayerFeatureTest {
     // Checklist #1, #2, #3, #13: Payer & split validation + Walk-in blocked + self-payer blocked
     @Test
     fun splitBillValidation_andWalkInExclusion_andSelfPayerBlocked() {
-        val payer = makeCustomer("payer_1", "Sharma Dairy")
-        val cust = makeCustomer("cust_1", "Rahul")
+        val payer = makeCustomer("payer_1", "Payer A")
+        val cust = makeCustomer("cust_1", "Customer A")
         val total = BigDecimal("1450")
 
         // Full payer bill: valid
@@ -188,28 +188,28 @@ class PayerFeatureTest {
     @Test
     fun payerLimits_serializationAndLimitLineFormatting() {
         val now = dateMillis(2026, 12, 10)
-        val rahul = makeCustomer("c1", "Rahul")
-        val noLimitPayer = makeCustomer("p0", "No Limit Dairy")
+        val customerA = makeCustomer("c1", "Customer A")
+        val noLimitPayer = makeCustomer("p0", "No Limit Payer")
         assertFalse(noLimitPayer.hasAnyPayerLimit())
         val s0 = PayerLogic.computePayerLimitStatus(noLimitPayer, "c1", emptyList(), now)
-        assertNull(PayerLogic.formatLimitLine("Rahul", s0))
-        assertNull(PayerLogic.evaluatePayerLimitWarning(noLimitPayer, rahul, BigDecimal("5000"), s0))
+        assertNull(PayerLogic.formatLimitLine("Customer A", s0))
+        assertNull(PayerLogic.evaluatePayerLimitWarning(noLimitPayer, customerA, BigDecimal("5000"), s0))
 
-        val perCustOnly = makeCustomer("p1", "Sharma Dairy", perCustomerLimit = BigDecimal("5000"))
+        val perCustOnly = makeCustomer("p1", "Payer A", perCustomerLimit = BigDecimal("5000"))
         assertEquals(BigDecimal("5000"), perCustOnly.getPayerPerCustomerLimit())
         assertNull(perCustOnly.getPayerTotalLimit())
         val s1 = PayerLogic.computePayerLimitStatus(perCustOnly, "c1", emptyList(), now)
-        assertEquals("Rahul limit left ₹5,000", PayerLogic.formatLimitLine("Rahul", s1))
+        assertEquals("Customer A limit left ₹5,000", PayerLogic.formatLimitLine("Customer A", s1))
 
-        val totalOnly = makeCustomer("p2", "Verma Dairy", totalLimit = BigDecimal("25000"))
+        val totalOnly = makeCustomer("p2", "Payer B", totalLimit = BigDecimal("25000"))
         assertNull(totalOnly.getPayerPerCustomerLimit())
         assertEquals(BigDecimal("25000"), totalOnly.getPayerTotalLimit())
         val s2 = PayerLogic.computePayerLimitStatus(totalOnly, "c1", emptyList(), now)
-        assertEquals("Total left ₹25,000", PayerLogic.formatLimitLine("Rahul", s2))
+        assertEquals("Total left ₹25,000", PayerLogic.formatLimitLine("Customer A", s2))
 
         val both = makeCustomer(
             "p3",
-            "Sharma Dairy",
+            "Payer A",
             perCustomerLimit = BigDecimal("5000"),
             totalLimit = BigDecimal("25000"),
             monthEndDay = 14
@@ -225,20 +225,20 @@ class PayerFeatureTest {
             payerAmount = "1600"
         )
         val s3 = PayerLogic.computePayerLimitStatus(both, "c1", listOf(priorSale), now)
-        assertEquals("Rahul limit left ₹3,400 · Total left ₹23,400", PayerLogic.formatLimitLine("Rahul", s3))
+        assertEquals("Customer A limit left ₹3,400 · Total left ₹23,400", PayerLogic.formatLimitLine("Customer A", s3))
     }
 
     // Checklist #6: Limit exceeded warning (soft warning, non-blocking)
     @Test
     fun limitExceeded_producesExactWarningCopy() {
         val now = dateMillis(2026, 12, 10)
-        val payer = makeCustomer("p1", "Sharma Dairy", perCustomerLimit = BigDecimal("2000"), totalLimit = BigDecimal("10000"))
-        val rahul = makeCustomer("c1", "Rahul")
+        val payer = makeCustomer("p1", "Payer A", perCustomerLimit = BigDecimal("2000"), totalLimit = BigDecimal("10000"))
+        val customerA = makeCustomer("c1", "Customer A")
         val existing = makeSale("s1", "1001", "c1", dateMillis(2026, 12, 5), "1500", payerCustomerId = "p1", payerAmount = "1500")
         val status = PayerLogic.computePayerLimitStatus(payer, "c1", listOf(existing), now)
-        val warning = PayerLogic.evaluatePayerLimitWarning(payer, rahul, BigDecimal("1000"), status)
+        val warning = PayerLogic.evaluatePayerLimitWarning(payer, customerA, BigDecimal("1000"), status)
         assertNotNull(warning)
-        assertEquals("Over Rahul's limit", warning!!.title)
+        assertEquals("Over Customer A's limit", warning!!.title)
         assertTrue(warning.isPerCustomer)
         assertEquals(BigDecimal("500"), warning.overAmount)
     }
@@ -259,7 +259,7 @@ class PayerFeatureTest {
         assertTrue(dateMillis(2027, 1, 14, 23) <= c2.endMillis)
 
         // Bill on Dec 10 is NOT counted in the Dec 15 .. Jan 14 cycle
-        val payer = makeCustomer("p1", "Sharma Dairy", totalLimit = BigDecimal("5000"), monthEndDay = 14)
+        val payer = makeCustomer("p1", "Payer A", totalLimit = BigDecimal("5000"), monthEndDay = 14)
         val oldBill = makeSale("s1", "1001", "c1", dec10, "3000", payerCustomerId = "p1", payerAmount = "3000")
         val statusAfterReset = PayerLogic.computePayerLimitStatus(payer, "c1", listOf(oldBill), dec15)
         assertEquals(BigDecimal.ZERO, statusAfterReset.totalUsed)
@@ -276,7 +276,7 @@ class PayerFeatureTest {
     @Test
     fun payerOwnPurchases_udhariCountsTowardTotalLimit_cashDoesNot() {
         val now = dateMillis(2026, 12, 10)
-        val payer = makeCustomer("p1", "Sharma Dairy", totalLimit = BigDecimal("10000"))
+        val payer = makeCustomer("p1", "Payer A", totalLimit = BigDecimal("10000"))
 
         val coveredBill = makeSale("s1", "1001", "c1", dateMillis(2026, 12, 2), "1600", payerCustomerId = "p1", payerAmount = "1600")
         val ownUdhariBill = makeSale("s2", "1002", "p1", dateMillis(2026, 12, 4), "2000", paid = "0", paymentMode = "UDHARI")
@@ -296,9 +296,9 @@ class PayerFeatureTest {
     // Checklist #2 & #14: Customer Account (covered customer) shows Paid by sub-lines, unchanged Due, and monthly Paid by payers
     @Test
     fun coveredCustomerAccount_sublinesDueExclusion_andMonthlyPaidByPayers() {
-        val payer = makeCustomer("p1", "Sharma Dairy")
-        val rahul = makeCustomer("c1", "Rahul", fatherName = "Ramesh")
-        val customersById = mapOf(payer.id to payer, rahul.id to rahul)
+        val payer = makeCustomer("p1", "Payer A")
+        val customerA = makeCustomer("c1", "Customer A", fatherName = "Guardian A")
+        val customersById = mapOf(payer.id to payer, customerA.id to customerA)
 
         val fullPayerSale = makeSale(
             id = "s1",
@@ -337,7 +337,7 @@ class PayerFeatureTest {
         val grouped = groupSalesIntoBills(allSales, descending = true)
 
         val history = buildCustomerAccountHistory(
-            customer = rahul,
+            customer = customerA,
             groupedBills = grouped,
             payments = emptyList(),
             billNoMap = emptyMap(),
@@ -347,19 +347,19 @@ class PayerFeatureTest {
         )
 
         assertTrue(history.billsSummary.hasAnyPayerBill)
-        // Only Rahul's own udhari part (400 from bill 1043) counts toward Rahul's Due
+        // Only Customer A's own udhari part (400 from bill 1043) counts toward Customer A's Due
         assertEquals(BigDecimal("400"), history.billsSummary.totalDue)
         // Paid by payers this month: 1600 + 1000 + 800 = 3400
         assertEquals(BigDecimal("3400"), history.billsSummary.paidByPayersThisMonth)
 
         val byNo = history.billsDesc.associateBy { it.shortBillNo }
-        assertEquals("Paid by Sharma Dairy", formatCustomerBillPaymentCaption(byNo["1041"]!!))
-        assertEquals("Sharma Dairy ₹1,000 · Cash ₹450", formatCustomerBillPaymentCaption(byNo["1042"]!!))
-        assertEquals("Sharma Dairy ₹800 · Unpaid ₹400", formatCustomerBillPaymentCaption(byNo["1043"]!!))
+        assertEquals("Paid by Payer A", formatCustomerBillPaymentCaption(byNo["1041"]!!))
+        assertEquals("Payer A ₹1,000 · Cash ₹450", formatCustomerBillPaymentCaption(byNo["1042"]!!))
+        assertEquals("Payer A ₹800 · Unpaid ₹400", formatCustomerBillPaymentCaption(byNo["1043"]!!))
 
-        // Role check (#14): Sharma Dairy is a payer; Rahul is not
+        // Role check (#14): Payer A is a payer; Customer A is not
         assertTrue(PayerLogic.isCustomerAPayer(payer.id, allSales))
-        assertFalse(PayerLogic.isCustomerAPayer(rahul.id, allSales))
+        assertFalse(PayerLogic.isCustomerAPayer(customerA.id, allSales))
 
         // Payer's own ledger rows include covered bills so running balance = 3400
         val payerLedger = buildCustomerLedgerRows(
@@ -376,10 +376,10 @@ class PayerFeatureTest {
     // Checklist #9, #10, #11, #15: Payer Statement (app & PDF), oldest-first, own purchase, no bill numbers in PDF, no S/o when blank, Hindi names, equation check
     @Test
     fun payerStatement_appAndPdf_andPeriodOpeningDue_andBlankFatherName_andHindiNames() {
-        val payer = makeCustomer("p1", "Sharma Dairy", totalLimit = BigDecimal("25000"))
-        val rahul = makeCustomer("c1", "Rahul", fatherName = "Ramesh")
-        val noFatherCust = makeCustomer("c2", "सीता देवी", fatherName = "")
-        val customersById = mapOf(payer.id to payer, rahul.id to rahul, noFatherCust.id to noFatherCust)
+        val payer = makeCustomer("p1", "Payer A", totalLimit = BigDecimal("25000"))
+        val customerA = makeCustomer("c1", "Customer A", fatherName = "Guardian A")
+        val noFatherCust = makeCustomer("c2", "ग्राहक बी", fatherName = "")
+        val customersById = mapOf(payer.id to payer, customerA.id to customerA, noFatherCust.id to noFatherCust)
 
         // Prior month bill (Nov 20): should land in Opening due for December
         val novCovered = makeSale(
@@ -452,23 +452,23 @@ class PayerFeatureTest {
         // Oldest first order
         assertEquals(4, report.rows.size)
         assertEquals("1041", report.rows[0].billNumber)
-        assertEquals("Rahul", report.rows[0].customerName)
+        assertEquals("Customer A", report.rows[0].customerName)
         assertEquals("1044", report.rows[1].billNumber)
-        assertEquals("Sharma Dairy", report.rows[1].customerName) // Own purchase shows payer's own name
+        assertEquals("Payer A", report.rows[1].customerName) // Own purchase shows payer's own name
         assertTrue(report.rows[1].isOwnPurchase)
         assertTrue(report.rows[2].isPayment)
         assertEquals("Payment received", report.rows[2].customerName)
         assertEquals("1050", report.rows[3].billNumber)
-        assertEquals("सीता देवी", report.rows[3].customerName)
+        assertEquals("ग्राहक बी", report.rows[3].customerName)
         assertEquals("", report.rows[3].customerFatherName)
 
         // Build PDF spec (§5.2)
-        val shop = ReportShopHeaderInfo("Kisan Feed Store", "Rampur", "9876543210")
+        val shop = ReportShopHeaderInfo("Sample Shop", "Village A", "9000000001")
         val pdfResult = ReportExportBuilders.buildPayerStatementPdf(report, shop)
         assertTrue(pdfResult.isSuccess)
         val spec = pdfResult.getOrThrow()
 
-        assertEquals("Sharma-Dairy_Payer-statement_1Dec-31Dec2026.pdf", spec.fileName)
+        assertEquals("Payer-A_Payer-statement_1Dec-31Dec2026.pdf", spec.fileName)
         assertEquals(13f, spec.rowFontSizePt, 0.01f)
         assertEquals(listOf("Date", "Customer name", "Amount"), spec.columns.map { it.title })
         assertEquals(4, spec.summaryBoxes.size)
@@ -482,12 +482,12 @@ class PayerFeatureTest {
         assertFalse(allPdfText.contains("1044"))
         assertFalse(allPdfText.contains("1050"))
 
-        // Row 0 has S/o Ramesh; Row 2 is Payment received with minus sign; Row 3 has Hindi name with NO S/o and NO trailing newline
-        assertEquals("Rahul\nS/o Ramesh", spec.rows[0][1])
-        assertEquals("Sharma Dairy", spec.rows[1][1])
+        // Row 0 has S/o Guardian A; Row 2 is Payment received with minus sign; Row 3 has Hindi name with NO S/o and NO trailing newline
+        assertEquals("Customer A\nS/o Guardian A", spec.rows[0][1])
+        assertEquals("Payer A", spec.rows[1][1])
         assertEquals("Payment received", spec.rows[2][1])
         assertEquals("−₹1,500", spec.rows[2][2])
-        assertEquals("सीता देवी", spec.rows[3][1])
+        assertEquals("ग्राहक बी", spec.rows[3][1])
         assertFalse(spec.rows[3][1].contains("S/o"))
         assertFalse(spec.rows[3][1].contains("\n"))
 
@@ -528,9 +528,9 @@ class PayerFeatureTest {
     // §6 Reports integration: Sales counts full bill total; Cashbook never counts payer part until payer pays
     @Test
     fun reportsIntegration_salesAndCashbookRespectPayerRules() {
-        val payer = makeCustomer("p1", "Sharma Dairy")
-        val rahul = makeCustomer("c1", "Rahul")
-        val customersById = mapOf(payer.id to payer, rahul.id to rahul)
+        val payer = makeCustomer("p1", "Payer A")
+        val customerA = makeCustomer("c1", "Customer A")
+        val customersById = mapOf(payer.id to payer, customerA.id to customerA)
         val range = decRange(2026)
 
         val splitBill = makeSale(

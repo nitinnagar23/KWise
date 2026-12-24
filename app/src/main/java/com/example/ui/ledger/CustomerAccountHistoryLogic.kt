@@ -141,7 +141,7 @@ fun formatCustomerBillProductSummary(bill: GroupedSaleBill, primaryProduct: Prod
 
 /**
  * Formats the secondary payment line on a Customer Account bill card:
- * - Payer bills: "Paid by Sharma Dairy" or "Sharma Dairy ₹1,000 · Cash ₹450"
+ * - Payer bills: "Paid by Payer Name" or "Payer Name ₹1,000 · Cash ₹450"
  * - "Paid ₹140 · ₹700 collected later" when upfront payment + later repayments exist
  * - "₹700 collected later" when bill started as full udhari and had repayments applied later
  * - "Paid ₹1,000 · Cash" when upfront payment was recorded at billing

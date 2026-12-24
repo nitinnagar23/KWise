@@ -105,7 +105,7 @@ import kotlinx.coroutines.launch
  * - Only name, "S/o father", and village on each row (no udhari hero card, amounts, or status pills;
  *   money & collections live in the Ledger tab).
  * - Search covers name, father's name, village, and phone numbers.
- * - Horizontally scrolling village chips ("All · N", "Gohra · 5", ...) + Sort button ("A–Z").
+ * - Horizontally scrolling village chips ("All · N", "Village · 5", ...) + Sort button ("A–Z").
  * - Flat rows grouped under wheat-gold letter headers with an interactive A–Z rail on the right
  *   (shown only for Name A–Z and Name Z–A sorts).
  * - Import stays in the header; Add customer stays as the single green bottom button.

@@ -350,7 +350,7 @@ class CalculatorV1Test {
     @Test
     fun estimateShareText_containsEstimateLabelAndExcludesBillAndUdhari() {
         val text = BillGenerator.generateEstimateText(
-            shopName = "Nagar Pashu Aahar",
+            shopName = "Sample Shop",
             dateMillis = 1_760_000_000_000L,
             items = listOf(
                 BillGenerator.EstimateShareItem(
